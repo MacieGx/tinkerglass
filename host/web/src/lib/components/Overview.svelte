@@ -1,6 +1,7 @@
 <script lang="ts">
   // Installed: what runs, start at power-on, the mods with their settings; logs and the rest
-  // (pause, developer, uninstall) one tab away.
+  // (developer, uninstall) one tab away. No pause switch: Stop plus start at power-on off does the
+  // same; the kill switch (`tg safe on`) still shows here, with Resume, when it is on.
   import { app } from "#web/app.svelte.ts";
   import BootStart from "./BootStart.svelte";
   import Developer from "./Developer.svelte";
@@ -25,7 +26,9 @@
   const fwOk = $derived(app.fw?.status === "supported");
 
   const without = (id: string) => app.install(installedMods.map((m) => m.id).filter((x) => x !== id), { ram: false });
-  const update = () => app.install(app.selection(), { ram: false });
+  // a full install of the installed mods (a new version, switched as a whole: no half-updated mix)
+  const update = () => app.install(app.update?.selection ?? app.selection(), { ram: false });
+  const upd = $derived(app.update);
   // a crash notice can be dismissed; it comes back only for a different crash
   const dismissedKey = "tg.crash.dismissed";
   let dismissed = $state((() => { try { return localStorage.getItem(dismissedKey); } catch { return null; } })());
@@ -44,7 +47,7 @@
             {#if phase === "running" && app.finalCheck}Find them in the goggles' menu. A last check runs for about 30 s; if the mods fail it, the previous version comes back by itself.
             {:else if phase === "running"}Find them in the goggles' menu{s?.ram ? " until the goggles restart (this is a try)" : app.bootState === "on" ? ", now and after every power-on" : " until you switch the goggles off"}.
             {:else if phase === "starting"}The goggles' menu is restarting with the mods.
-            {:else if phase === "paused"}The kill switch is on: no mods start, not even at power-on.
+            {:else if phase === "paused"}The kill switch is on (<code>tg safe on</code>): no mods start, not even at power-on.
             {:else}The goggles show their normal menu. Start the mods to use them.{/if}
           </p>
         </div>
@@ -91,11 +94,18 @@
     </div>
   {/if}
 
-  {#if app.updateAvailable}
+  {#if upd}
     <div class="note info upd">
       <Icon name="sparkle" />
-      <strong>Update available: {s?.version} → {app.bundle?.meta.version}</strong>
-      <span>Your settings{app.bootState === "on" ? " and start at power-on" : ""} stay as they are.</span>
+      <strong>Update available{upd.from !== upd.to ? `: ${upd.from} → ${upd.to}` : ""}</strong>
+      {#if upd.changed.length || upd.core}
+        <ul class="small">
+          {#each upd.changed as c (c.id)}<li>{c.name} {c.from} → {c.to}</li>{/each}
+          {#if upd.core}<li>tinkerglass' core</li>{/if}
+        </ul>
+      {/if}
+      {#if upd.gone.length}<span>Not in this version any more, so the update removes it: <strong>{upd.gone.join(", ")}</strong>.</span>{/if}
+      <span>Everything is installed anew, as one piece. Your settings{app.bootState === "on" ? " and start at power-on" : ""} stay as they are.</span>
       <div><button class="primary" onclick={update} disabled={!!app.busy}><Icon name="download" size={18} /> Update</button></div>
     </div>
   {/if}
@@ -123,15 +133,6 @@
     <Logs />
   {:else}
     <div class="stack">
-      <div class="card">
-        <div class="row between">
-          <div class="stack tight">
-            <h3>Pause all mods</h3>
-            <p class="muted small">Stops the mods and keeps them from starting, also at power-on, until you resume.</p>
-          </div>
-          <button onclick={() => app.safeMode(!s?.disabled)} disabled={!!app.busy}><Icon name={s?.disabled ? "play" : "pause"} size={18} /> {s?.disabled ? "Resume mods" : "Pause mods"}</button>
-        </div>
-      </div>
       <div class="card">
         <div class="row between">
           <div class="stack tight">
@@ -186,14 +187,18 @@
   .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: 16px; }
   /* a long word (a command-line flag) must not widen a card past its column */
   .grid > :global(*) { min-width: 0; }
-  .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin-top: 8px; overflow-x: auto; }
-  .tabs button { background: none; border: none; border-radius: 10px 10px 0 0; padding: 12px 16px; color: var(--muted); min-height: 46px; position: relative; }
-  .tabs button::after { content: ""; position: absolute; inset: auto 8px -1px; height: 3px; border-radius: 3px 3px 0 0; background: var(--grad); transform: scaleX(0); transition: transform 0.2s; }
+  /* scrolls sideways if it must, never up and down: the line is a shadow, the indicator and the
+     focus ring stay inside the bar (overflow-x: auto makes the y axis scroll on any overhang) */
+  .tabs { display: flex; gap: 4px; box-shadow: inset 0 -1px var(--line); margin-top: 8px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+  .tabs button { background: none; border: none; border-radius: 10px 10px 0 0; padding: 12px 16px; color: var(--muted); min-height: 46px; position: relative; flex: none; }
+  .tabs button:focus-visible { outline-offset: -2px; }
+  .tabs button::after { content: ""; position: absolute; inset: auto 8px 0; height: 3px; border-radius: 3px 3px 0 0; background: var(--grad); transform: scaleX(0); transition: transform 0.2s; }
   .tabs button:hover:not(:disabled) { color: var(--ink); background: color-mix(in srgb, var(--accent-soft) 60%, transparent); }
   .tabs button.active { color: var(--accent); }
   .tabs button.active::after { transform: scaleX(1); }
   .empty { justify-items: center; text-align: center; padding: 32px; }
   .empty .ico { display: inline-grid; place-items: center; width: 48px; height: 48px; border-radius: 14px; background: var(--surface-2); color: var(--muted); }
+  .upd ul { margin: 0; padding-left: 20px; }
   .danger-zone { border-color: color-mix(in srgb, var(--bad) 35%, var(--line)); }
   @media (max-width: 600px) {
     .state { width: 36px; height: 36px; }

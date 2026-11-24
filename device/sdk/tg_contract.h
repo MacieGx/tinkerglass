@@ -21,6 +21,7 @@
 #define TG_PATH_RUN "/data/vendor/tinkerglass/run"
 #define TG_PATH_STAGE "/data/vendor/tinkerglass/stage"
 #define TG_PATH_UI_BINARY "/system/bin/dji_glasses"
+#define TG_PATH_SHELL "/system/bin/sh"
 #define TG_PATH_INPUT_DIR "/dev/input"
 #define TG_PATH_LEGACY_NATARTOS "/vendor/natartos"
 #define TG_PATH_DEV_TMP "/data/local/tmp/tinkerglass-dev"

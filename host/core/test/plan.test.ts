@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { buildHostTgd } from "../../../device/runtime/tgd/test/hostbuild.ts";
 import { readBundle, sha256Hex, writeBundle, type BundleMeta, type FileEntry } from "../src/bundle.ts";
 import { validateManifest, configText, needsReload, parseConfig, type Manifest } from "../src/manifest.ts";
-import { defaultSelection, makePlan, menuText, resolveSelection } from "../src/plan.ts";
+import { defaultSelection, makePlan, menuText, resolveSelection, updateFor } from "../src/plan.ts";
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const TMP = mkdtempSync(join(tmpdir(), "plan-"));
@@ -136,4 +136,27 @@ test("live settings: validated, and only a change of a non-live key needs a relo
   const bad = structuredClone(m) as unknown as { config: Record<string, { live: unknown }> };
   bad.config.tone.live = "yes";
   assert.throws(() => validateManifest(bad), /live must be true or false/);
+});
+
+test("update: offered for a new tinkerglass version, a changed mod or core, a mod the bundle dropped", async () => {
+  const b = await fixture();
+  const core = [{ id: "core.menu", version: "1.0.0", kind: "core" as const }, { id: "core.display", version: "1.0.0", kind: "core" as const }];
+  const st = (version: string, mods: { id: string; version: string }[], c = core) =>
+    ({ version, mods: [...c, ...mods.map((m) => ({ ...m, kind: "mod" as const }))] });
+  // the same build: nothing to do
+  assert.equal(updateFor(st("0.1.0", [{ id: "pcdisplay", version: "0.4.0" }]), b), null);
+  assert.equal(updateFor(null, b), null);
+  // only a mod changed (tinkerglass' version is the same)
+  const u = updateFor(st("0.1.0", [{ id: "pcdisplay", version: "0.3.0" }, { id: "background", version: "2.1.0" }]), b)!;
+  assert.deepEqual(u.changed, [{ id: "pcdisplay", name: "PC Display", from: "0.3.0", to: "0.4.0" }]);
+  assert.deepEqual(u.selection, ["pcdisplay", "background"]);
+  assert.equal(u.core, false);
+  // only the core changed
+  assert.equal(updateFor(st("0.1.0", [], [{ ...core[0], version: "0.9.0" }, core[1]]), b)?.core, true);
+  // a new version, e.g. a PR build over a release
+  assert.deepEqual(updateFor(st("0.1.0-pr-3-abcdef1", []), b), { from: "0.1.0-pr-3-abcdef1", to: "0.1.0", changed: [], core: false, gone: [], selection: [] });
+  // a mod this bundle no longer has: the update leaves it out instead of failing
+  const g = updateFor(st("0.1.0", [{ id: "old", version: "1" }, { id: "pcdisplay", version: "0.4.0" }]), b)!;
+  assert.deepEqual(g.gone, ["old"]);
+  assert.deepEqual(g.selection, ["pcdisplay"]);
 });

@@ -44,6 +44,12 @@ export const devPath = (dir: keyof typeof device.paths, name?: string) =>
   name ? `${device.paths[dir]}/${name}` : device.paths[dir];
 
 export const TGD = `${device.paths.current}/${device.files.tgd}`;
+
+/** The command for an interactive root shell (web terminal, `tg shell` without a command).
+ * DJI's /system/etc/mkshrc, which every interactive mksh runs, loops on `check_secure_debug` on
+ * production units ("[sec_debug_state:206] secure debug value 0x0") and waits for a debug
+ * password; ENV=/dev/null gives the shell an empty rc instead, and PS1 a prompt. */
+export const INTERACTIVE_SHELL = `ENV=/dev/null PS1='tg:$PWD # ' exec ${device.paths.shell} -i`;
 export const STAGE_TGD = `${device.paths.stage}/files/${device.files.tgd}`;
 
 /** Formal version from the module build (ro.dji.build.version), when ADB is
