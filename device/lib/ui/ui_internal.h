@@ -2,6 +2,7 @@
 #ifndef TG_UI_INTERNAL_H
 #define TG_UI_INTERNAL_H
 
+#include "tg_popup.h"
 #include <pthread.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -22,8 +23,6 @@ typedef struct {
 #define POP_Y 70
 #define POP_W 1240
 #define POP_H 940
-#define POPUP_MAGIC 0x55504754u              /* "TGPU" */
-typedef struct { uint32_t magic, seq; int32_t x, y, w, h; } ui_popup_hdr;
 
 struct tg_ui {
     char app[32];
@@ -36,7 +35,7 @@ struct tg_ui {
     int lease_fd;
     /* popup mode: shared frame file and its lock (core.display shows it) */
     int popup, popup_fd, popup_lock;
-    ui_popup_hdr *popup_map;
+    tg_popup_hdr *popup_map;
     size_t popup_len;
     /* display */
     void *ion, *dev, *disp;

@@ -102,7 +102,7 @@ test("choices wrap around; the popup goes to core.display, which also answers sc
   run(r, "OK,DOWN,RIGHT,EXIT");
   assert.equal(conf(r), "screensaver=DJI pictures\npicture=tinkerglass\n");
   assert.ok(existsSync(join(r, "data/vendor/tinkerglass/run/display/screencap.req")), "left for core.display");
-  // the frame file: "TGPU", a sequence number, the card's place and size, then its pixels
+  // the frame file (device/sdk/tg_popup.h) is the app's while it runs
   const pop = join(r, "data/vendor/tinkerglass/run/display/popup");
   assert.ok(!existsSync(pop), "removed when the app closed");
 });
