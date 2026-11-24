@@ -56,7 +56,7 @@ machine.
   or `./tg push` from the CLI. Without goggles, `/app/?demo=<screen>` on the dev server shows
   each screen with made-up state (`install`, `upload`, `settle`, `health`, `final`, `overview`,
   `boot-on`, `boot-paused`, `crash`, `update`, `error`, `fwdialog`, `natartos`, `connecting`,
-  `needclick`; append `-untested` for the firmware warning, `#logs`/`#more` for a tab).
+  `needclick`, `disconnected`; append `-untested` for the firmware warning, `#logs`/`#more` for a tab).
 - Someone's PR, no checkout: `./tg web --pr=<n>` serves the site CI built for it (Connect, then
   "Try"), or `./tg push --pr=<n>` installs its bundle from the CLI. Both install into RAM; restarting
   the goggles brings back the previous state. Each PR gets its own localhost port, so it never

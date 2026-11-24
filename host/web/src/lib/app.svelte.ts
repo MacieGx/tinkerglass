@@ -36,6 +36,8 @@ function storedNumber(key: string): number | null {
 
 class App {
   screen = $state<Screen>("start");
+  /** the user disconnected this page (the start screen says what that did and didn't do) */
+  disconnected = $state(false);
   stage = $state<ConnectStage>("usb");
   dev = $state<WebAdbDevice | null>(null);
   fw = $state<FirmwareInfo | null>(null);
@@ -141,6 +143,7 @@ class App {
 
   /** Connect: use a granted ADB device, else enable ADB over DUML first. */
   connect = () => this.guard("Connecting", async () => {
+    this.disconnected = false;
     this.screen = "connecting";
     this.stage = "usb";
     this.needClick = false;
@@ -334,9 +337,14 @@ class App {
     return inst.length ? inst : this.bundle ? defaultSelection(this.bundle) : [];
   }
 
+  /** Let go of the USB connection, nothing else: no command goes to the goggles, the mods and
+   *  every setting stay as they are. Other programs (adb, ./tg, eyepiece-pc) can use the goggles
+   *  afterwards. A PC Display stream from this page ends with the connection. */
   disconnect = async () => {
     await this.dev?.close();
     this.dev = null;
+    this.disconnected = true;
+    this.error = null;
     this.status = null;
     this.fwAccepted = false;
     connection.connected = false;
