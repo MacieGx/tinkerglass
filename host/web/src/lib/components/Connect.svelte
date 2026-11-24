@@ -26,6 +26,16 @@
     </div>
   </div>
 
+  {#if app.disconnected && !connecting && !app.needClick}
+    <div class="note info" role="status">
+      <Icon name="unlink" />
+      <strong>Disconnected</strong>
+      <span>This page let go of the USB connection, nothing else. Nothing on the goggles changed: the mods, start at
+        power-on and every setting are as they were. Other programs (adb, ./tg, eyepiece-pc) can use the connection now.
+        Connect again any time.</span>
+    </div>
+  {/if}
+
   {#if app.needClick}
     <p>The goggles restarted their USB connection in a new mode. {mobile ? "Tap" : "Click"} below and choose them in the list once more
       (they may show up under a different name).</p>

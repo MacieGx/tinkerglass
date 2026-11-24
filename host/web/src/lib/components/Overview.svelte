@@ -66,6 +66,12 @@
       <span class="chip"><Icon name="chip" size={15} /> tinkerglass {s?.version ?? ""}{s?.ram ? " · try" : ""}</span>
     </div>
     <BootStart />
+    <div class="conn small">
+      <Icon name="plug" size={15} />
+      <span>Connected over USB.</span>
+      <button class="link" onclick={app.disconnect} disabled={!!app.busy}>Disconnect</button>
+      <span class="muted">Only lets go of the USB connection, so other programs can use it. Nothing on the goggles changes.</span>
+    </div>
   </div>
 
   {#if app.progress && app.op && (app.op.kind === "restart" || app.op.kind === "save")}<Working compact />{/if}
@@ -149,7 +155,6 @@
           </div>
         {/if}
       </div>
-      <div><button class="ghost" onclick={app.disconnect} disabled={!!app.busy}><Icon name="unlink" size={18} /> Disconnect</button></div>
     </div>
   {/if}
 </div>
@@ -174,6 +179,8 @@
   .tight { gap: 4px; }
   .acts { gap: 8px; }
   .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .conn { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding-top: 14px; border-top: 1px solid var(--line); }
+  .conn .muted { flex-basis: 100%; }
   .chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border-radius: 999px; font-size: 13px; font-weight: 600; background: var(--surface-2); color: var(--muted); }
   .chip.warn { background: var(--warn-soft); color: var(--warn); }
   .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: 16px; }
