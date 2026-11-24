@@ -20,7 +20,7 @@ import { screenshot } from "../../core/src/screen.ts";
 import { sessionView } from "../../core/src/session.ts";
 import { ensureEnforcing, ensurePermissive, kernelLog, selinuxMode } from "../../core/src/selinux.ts";
 import { adbAvailable, adbDevices, connectDevice } from "./adb.ts";
-import { build, findNdk } from "./build.ts";
+import { build, buildVersion, findNdk } from "./build.ts";
 import { ROOT, register, type Args, type Out } from "./registry.ts";
 import { ciBundle } from "./web.ts";
 
@@ -315,7 +315,7 @@ register("config", {
     const [mod, ...sets] = a.pos;
     if (!mod) throw new Error("usage: tg config <mod> [key=value ...]");
     const dev = await connectDevice(serial(a));
-    const bundle = await readBundle(new Uint8Array(readFileSync(join(ROOT, `out/tinkerglass-${JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).version}.zip`))), "local").catch(() => null);
+    const bundle = await readBundle(new Uint8Array(readFileSync(join(ROOT, `out/tinkerglass-${buildVersion(ROOT)}.zip`))), "local").catch(() => null);
     const m = bundle?.meta.mods.find((x) => x.manifest.id === mod)?.manifest;
     if (!m) throw new Error(`no manifest for ${mod} in out/ (run ./tg build)`);
     const cur = (await dev.sh(`cat ${shq(devPath("config", `${mod}.conf`))} 2>/dev/null`)).out;

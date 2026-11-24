@@ -85,6 +85,17 @@ export function discoverMods(root: string): { dir: string; manifest: Manifest }[
   });
 }
 
+/** The version a build gets: package.json's, plus TG_VERSION_SUFFIX when set (CI sets
+ * `pr-<n>-<commit>` for pull requests, so a PR build never shares a version with a release or
+ * with another push of the same PR). */
+export function buildVersion(root: string): string {
+  const base = (JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { version: string }).version;
+  const suffix = process.env.TG_VERSION_SUFFIX?.trim();
+  if (!suffix) return base;
+  if (!/^[a-z0-9][a-z0-9.-]{0,39}$/.test(suffix)) throw new Error(`TG_VERSION_SUFFIX ${JSON.stringify(suffix)}: only a-z, 0-9, "." and "-", at most 40`);
+  return `${base}-${suffix}`;
+}
+
 export async function build(
   root: string,
   opts: { out?: string; only?: string[]; experimental?: boolean; pc?: string; log?: (s: string) => void } = {},
@@ -96,8 +107,7 @@ export async function build(
   const ndk = findNdk();
   if (!ndk) throw new Error("Android NDK not found: set ANDROID_NDK_HOME (r25 or newer) or run ./tg doctor");
   const tc = toolchain(ndk);
-  const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { version: string };
-  const version = pkg.version;
+  const version = buildVersion(root);
   const out = opts.out ?? join(root, "out");
   const stage = join(out, "build/files");
   const objs = join(out, "build/tmp");
