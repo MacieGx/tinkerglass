@@ -86,6 +86,13 @@ export async function demo(name: string) {
     case "update": connect(); app.status = status({ version: "0.0.9", armed: true, last_boot: "2026-11-22T19:02:11.000Z bypassed: BACK at power-on" }); app.screen = "overview"; break;
     case "error": connect(); app.status = status(); app.screen = "overview"; app.error = "The mods started, but stopped before their final check (most likely pcdisplay). The previous version is back."; break;
     case "disconnected": app.disconnected = true; break;
+    case "mod-update": {
+      // the same tinkerglass version, an older mod on the goggles
+      connect();
+      const s = status();
+      s.mods = s.mods?.map((m, i) => (m.kind === "mod" && i === s.mods!.findIndex((x) => x.kind === "mod") ? { ...m, version: "0.0.1" } : m));
+      app.status = s; app.screen = "overview"; break;
+    }
     case "more": connect(); app.status = status(); app.screen = "overview"; app.setDevMode(true); break;
   }
 }

@@ -26,7 +26,9 @@
   const fwOk = $derived(app.fw?.status === "supported");
 
   const without = (id: string) => app.install(installedMods.map((m) => m.id).filter((x) => x !== id), { ram: false });
-  const update = () => app.install(app.selection(), { ram: false });
+  // a full install of the installed mods (a new version, switched as a whole: no half-updated mix)
+  const update = () => app.install(app.update?.selection ?? app.selection(), { ram: false });
+  const upd = $derived(app.update);
   // a crash notice can be dismissed; it comes back only for a different crash
   const dismissedKey = "tg.crash.dismissed";
   let dismissed = $state((() => { try { return localStorage.getItem(dismissedKey); } catch { return null; } })());
@@ -134,15 +136,6 @@
       <div class="card">
         <div class="row between">
           <div class="stack tight">
-            <h3>Pause all mods</h3>
-            <p class="muted small">Stops the mods and keeps them from starting, also at power-on, until you resume.</p>
-          </div>
-          <button onclick={() => app.safeMode(!s?.disabled)} disabled={!!app.busy}><Icon name={s?.disabled ? "play" : "pause"} size={18} /> {s?.disabled ? "Resume mods" : "Pause mods"}</button>
-        </div>
-      </div>
-      <div class="card">
-        <div class="row between">
-          <div class="stack tight">
             <h3>Developer mode</h3>
             <p class="muted small">A root terminal, the goggles' screen with remote buttons, raw status, experimental mods.</p>
           </div>
@@ -205,6 +198,7 @@
   .tabs button.active::after { transform: scaleX(1); }
   .empty { justify-items: center; text-align: center; padding: 32px; }
   .empty .ico { display: inline-grid; place-items: center; width: 48px; height: 48px; border-radius: 14px; background: var(--surface-2); color: var(--muted); }
+  .upd ul { margin: 0; padding-left: 20px; }
   .danger-zone { border-color: color-mix(in srgb, var(--bad) 35%, var(--line)); }
   @media (max-width: 600px) {
     .state { width: 36px; height: 36px; }

@@ -165,3 +165,45 @@ export function defaultSelection(bundle: Bundle): string[] {
     .filter((m) => !isCore(m.manifest.id) && m.manifest.default && !m.manifest.experimental)
     .map((m) => m.manifest.id);
 }
+
+export interface ModChange { id: string; name: string; from: string; to: string }
+export interface Update {
+  /** tinkerglass' version on the goggles and in the bundle */
+  from: string;
+  to: string;
+  /** installed mods (not core) whose version differs in the bundle */
+  changed: ModChange[];
+  /** the core changes too (a core module's version differs) */
+  core: boolean;
+  /** installed mods this bundle no longer has: an update leaves them out */
+  gone: string[];
+  /** what an update installs: the installed mods this bundle still has */
+  selection: string[];
+}
+
+/** What an update to `bundle` would change on the goggles, or null when they already run it.
+ * An update is a full install of the installed mods (a new version directory, verified and
+ * switched as a whole), so it never leaves a half-updated mix behind. Besides tinkerglass'
+ * version, every installed mod's version counts: a mod may change in a build that keeps
+ * tinkerglass' version. */
+export function updateFor(
+  installed: { version?: string; mods?: { id: string; version: string; kind: "core" | "mod" }[] } | null,
+  bundle: Bundle,
+): Update | null {
+  if (!installed?.version) return null;
+  const byId = new Map(bundle.meta.mods.map((m) => [m.manifest.id, m.manifest]));
+  const changed: ModChange[] = [];
+  const gone: string[] = [];
+  const selection: string[] = [];
+  let core = false;
+  for (const m of installed.mods ?? []) {
+    const b = byId.get(m.id);
+    if (m.kind === "core" || isCore(m.id)) { if (b?.version !== m.version) core = true; continue; }
+    if (!b) { gone.push(m.id); continue; }
+    selection.push(m.id);
+    if (b.version !== m.version) changed.push({ id: m.id, name: b.name, from: m.version, to: b.version });
+  }
+  const from = installed.version, to = bundle.meta.version;
+  if (from === to && !changed.length && !core && !gone.length) return null;
+  return { from, to, changed, core, gone, selection };
+}

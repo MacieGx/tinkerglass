@@ -9,7 +9,7 @@ import { tgd, isHealthy, log as tgdLog, status, suspect, type TgdStatus } from "
 import { install, readStatus, reloadSession, setBootStart, setSafeMode, startSession, uninstall, writeConfig, writeData, type SessionOpts, type SessionResult } from "#core/install.ts";
 import { isCore } from "#core/manifest.ts";
 import { detectLegacy, type LegacyInstall } from "#core/legacy.ts";
-import { defaultSelection } from "#core/plan.ts";
+import { defaultSelection, updateFor, type Update } from "#core/plan.ts";
 import { selinuxMode, type SelinuxMode } from "#core/selinux.ts";
 import { isRunning } from "#core/session.ts";
 import { enableAdb } from "#core/usb.ts";
@@ -69,8 +69,9 @@ class App {
   /** running for display: healthy, or the early report says so */
   get running() { return isRunning(this.status); }
   get suspect() { return suspect(this.status); }
-  get updateAvailable() {
-    return !!this.status?.installed && !!this.bundle && this.bundle.meta.version !== this.status.version;
+  /** what this site's bundle would change on the goggles (a new version, a changed mod), or null */
+  get update(): Update | null {
+    return this.status?.installed && this.bundle ? updateFor(this.status, this.bundle) : null;
   }
   get bootState(): BootStartState { return bootStartState(this.status, !!this.fw?.bootStart); }
   /** "Try" first: on PR previews (nothing there is reviewed) */
