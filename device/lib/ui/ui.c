@@ -110,13 +110,13 @@ static int popup_open(tg_ui *ui) {
         ui_log(ui, 'W', "popup: another app has one open");
         return -1;
     }
-    ui->popup_len = sizeof(ui_popup_hdr) + (size_t)POP_W * POP_H * 4;
+    ui->popup_len = sizeof(tg_popup_hdr) + (size_t)POP_W * POP_H * 4;
     ui->popup_fd = open(p, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
     if (ui->popup_fd < 0 || ftruncate(ui->popup_fd, (off_t)ui->popup_len) < 0) return -1;
     void *m = mmap(NULL, ui->popup_len, PROT_READ | PROT_WRITE, MAP_SHARED, ui->popup_fd, 0);
     if (m == MAP_FAILED) return -1;
     ui->popup_map = m;
-    *ui->popup_map = (ui_popup_hdr){ POPUP_MAGIC, 0, POP_X, POP_Y, POP_W, POP_H };
+    *ui->popup_map = (tg_popup_hdr){ .magic = TG_POPUP_MAGIC, .x = POP_X, .y = POP_Y, .w = POP_W, .h = POP_H };
     ui->popup = 1;
     return 0;
 }
@@ -135,23 +135,10 @@ static void popup_close(tg_ui *ui) {
     ui->popup = 0;
 }
 
-/* the card's pixels, premultiplied (the UI's bitmaps are), then a new sequence number */
+/* the card's changed pixels, premultiplied (the UI's bitmaps are), published with the changed
+ * area so core.display copies and redraws only that (tg_popup.h) */
 static int popup_present(tg_ui *ui) {
-    uint32_t *o = (uint32_t *)(ui->popup_map + 1);
-    for (int y = 0; y < POP_H; y++) {
-        const uint32_t *s = ui->px + (size_t)(POP_Y + y) * TG_UI_W + POP_X;
-        uint32_t *d = o + (size_t)y * POP_W;
-        for (int x = 0; x < POP_W; x++) {
-            uint32_t p = s[x], a = p >> 24;
-            if (a == 255) { d[x] = p; continue; }
-            uint32_t r = (((p >> 16) & 255) * a + 127) / 255, g = (((p >> 8) & 255) * a + 127) / 255,
-                     b = ((p & 255) * a + 127) / 255;
-            d[x] = a << 24 | r << 16 | g << 8 | b;
-        }
-    }
-    uint32_t seq = ui->popup_map->seq + 1;
-    __atomic_store_n(&ui->popup_map->seq, seq ? seq : 1, __ATOMIC_RELEASE);
-    if (!ui->pushed++) ui_log(ui, 'I', "first popup frame");
+    if (tg_popup_write(ui->popup_map, ui->px, TG_UI_W) && !ui->pushed++) ui_log(ui, 'I', "first popup frame");
     return 0;
 }
 

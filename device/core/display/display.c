@@ -22,10 +22,11 @@
  *    through the PLT, is interposed; queued functions run after it.
  *  - Popups (tg_ui's popup mode, e.g. the settings): an app holds
  *    flock(LOCK_EX) on run/display/popup.lock and draws into the shared file
- *    run/display/popup (header + premultiplied BGRA). The UI itself shows it:
- *    a group with an image view, added to the UI's root group (the root is
- *    what the main loop passes to CoreRoot__DoesNeedUpdate) and raised to the
- *    top; the image's bitmap gets every new frame.
+ *    run/display/popup (tg_popup.h: header + premultiplied BGRA). The UI itself
+ *    shows it: a group with an image view, added to the UI's root group (the
+ *    root is what the main loop passes to CoreRoot__DoesNeedUpdate) and raised
+ *    to the top. Each new frame's changed part is copied from the file into the
+ *    image's bitmap on the UI thread, and only that part is redrawn.
  *    The GUI stays visible around it; the buttons are kept from
  *    the UI as with the GUI-hide lease. The view goes when the lock does.
  *
@@ -52,6 +53,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "tg_popup.h"
 #include "tg.h"
 #include "keyfilter.h"
 
@@ -274,8 +276,6 @@ static int api_ui_post(void (*fn)(void *), void *arg);
 typedef struct { int x, y; } XPoint;
 typedef struct { int x1, y1, x2, y2; } XRect;
 #define EW_FMT_RGBA 0
-#define POPUP_MAGIC 0x55504754u              /* "TGPU" */
-typedef struct { uint32_t magic, seq; int32_t x, y, w, h; } popup_hdr;
 
 static char g_pop[256], g_pop_lock[256];
 static void *volatile g_root;                /* the UI's root group (CoreRoot) */
@@ -292,10 +292,15 @@ static struct {
     void (*invalidate)(void *group, XRect r);
 } E;
 static int g_ew_ok = -1;
+/* The mapped frame file of one popup. The worker creates it; popup_remove (UI thread, posted
+ * after every apply that uses it) unmaps and frees it. */
+typedef struct { tg_popup_hdr *map; size_t len; int fd; ino_t ino; } popmap;
+static popmap *g_pm;                         /* worker only */
+static volatile int g_pop_pending;           /* an apply is queued */
+static volatile uint32_t g_pop_have;         /* the frame the bitmap holds (0: none usable) */
 /* UI thread only */
 static void *g_pop_view, *g_pop_raw, *g_pop_group, *g_pop_parent;
-static int g_pop_w, g_pop_h;
-static XRect g_pop_rect;
+static popmap *g_pop_pm;                     /* the popup the view shows */
 
 typedef int (*needs_update_fn)(void *root);
 __attribute__((visibility("default"))) int CoreRoot__DoesNeedUpdate(void *root) {
@@ -328,43 +333,57 @@ static void popup_ack(int on) {
 }
 
 static void popup_remove(void *arg) {
-    (void)arg;
-    popup_ack(0);
-    if (g_pop_group && g_pop_parent) E.remove(g_pop_parent, g_pop_group);
-    /* the group, the view, its ResourcesBitmap and the bitmap are the UI's garbage now */
-    g_pop_group = g_pop_view = g_pop_raw = NULL;
+    popmap *pm = arg;
+    if (pm == g_pop_pm) {
+        popup_ack(0);
+        if (g_pop_group && g_pop_parent) E.remove(g_pop_parent, g_pop_group);
+        /* the group, the view, its ResourcesBitmap and the bitmap are the UI's garbage now */
+        g_pop_group = g_pop_view = g_pop_raw = NULL;
+        g_pop_pm = NULL;
+        __atomic_store_n(&g_pop_have, 0, __ATOMIC_RELAXED);
+    }
+    munmap(pm->map, pm->len);
+    close(pm->fd);
+    free(pm);
 }
 
-/* the frame's pixels into the bitmap (BGRA in memory, as the frame has them) */
-static int popup_fill(void *raw, const popup_hdr *hd) {
-    XRect area = { 0, 0, hd->w, hd->h };
+/* Copy `a` of the frame straight from the frame file into the bitmap (BGRA in memory on both
+ * sides). The lock's pixel pointer is the area's first pixel. */
+static int popup_copy(void *raw, const tg_popup_hdr *hd, tg_popup_rect a) {
+    XRect area = { a.x0, a.y0, a.x1, a.y1 };
     unsigned char *lk = E.lock_bmp(raw, 0, area, 0, 1);
     if (!lk) return -1;
     unsigned char *px = *(unsigned char **)lk;
     int pitch_x = *(int *)(lk + 8), pitch_y = *(int *)(lk + 12);
-    int ok = px && pitch_x == 4 && pitch_y >= hd->w * 4;
-    const unsigned char *src = (const unsigned char *)(hd + 1);
-    for (int y = 0; ok && y < hd->h; y++)
-        memcpy(px + (size_t)y * pitch_y, src + (size_t)y * hd->w * 4, (size_t)hd->w * 4);
+    size_t row = (size_t)(a.x1 - a.x0) * 4;
+    int ok = px && pitch_x == 4 && (size_t)pitch_y >= row;
+    const uint32_t *src = tg_popup_pixels((tg_popup_hdr *)hd);
+    for (int y = a.y0; ok && y < a.y1; y++)
+        memcpy(px + (size_t)(y - a.y0) * pitch_y, src + (size_t)y * hd->w + a.x0, row);
     E.unlock_bmp(lk);
     return ok ? 0 : -1;
 }
 
-/* buf: a popup_hdr and its pixels, malloc'd by the worker; freed here */
+/* UI thread: show the popup's newest frame, copying only what changed since the one the
+ * bitmap holds */
 static void popup_apply(void *arg) {
-    popup_hdr *hd = arg;
+    popmap *pm = arg;
+    const tg_popup_hdr *hd = pm->map;
     void *root = __atomic_load_n(&g_root, __ATOMIC_RELAXED);
-    if (!root || ew_load() <= 0) { free(arg); return; }
-    if (g_pop_view && (hd->w != g_pop_w || hd->h != g_pop_h)) popup_remove(NULL);
-    XRect r = { hd->x, hd->y, hd->x + hd->w, hd->y + hd->h };
+    uint32_t seq = tg_popup_begin(hd);
+    if (!root || ew_load() <= 0 || !seq) goto out;
+    if (g_pop_view && g_pop_pm != pm) goto out;   /* not reached: the old popup's remove runs first */
+    tg_popup_rect a = { 0, 0, hd->w, hd->h };
     if (!g_pop_view) {
         XPoint sz = { hd->w, hd->h }, dl = { 0, 0 };
         void *raw = E.create_bmp(EW_FMT_RGBA, sz, dl, 1);
         unsigned char *res = raw ? E.new_obj(E.vmt_res_bmp, 0) : NULL;
         void *view = res ? E.new_obj(E.vmt_image, 0) : NULL;
         void *group = view ? E.new_obj(E.vmt_group, 0) : NULL;
-        if (!group) { TG_LOG(H, TG_WARN, "popup: no bitmap, view or group"); free(arg); return; }
-        if (popup_fill(raw, hd) < 0) { TG_LOG(H, TG_WARN, "popup: bitmap not writable"); free(arg); return; }
+        /* a failure is not retried for this frame (no log line every 20 ms); no ack, so the app
+         * goes full screen */
+        if (!group) { TG_LOG(H, TG_WARN, "popup: no bitmap, view or group"); goto failed; }
+        if (popup_copy(raw, hd, a) < 0) { TG_LOG(H, TG_WARN, "popup: bitmap not writable"); goto failed; }
         /* a ResourcesBitmap around the raw bitmap, as core.menu does for its icons */
         unsigned char *rb = raw;
         *(void **)(res + 40) = raw;
@@ -372,73 +391,78 @@ static void popup_apply(void *arg) {
         *(int *)(res + 52) = *(int *)(rb + 20);
         memcpy(res + 56, rb + 4, 8);
         res[65] = 1;
-        XRect local = { 0, 0, hd->w, hd->h };
+        XRect r = { hd->x, hd->y, hd->x + hd->w, hd->y + hd->h }, local = { 0, 0, hd->w, hd->h };
         E.set_bounds(group, r);
         E.set_bounds(view, local);
         E.set_bitmap(view, res);
         E.add(group, view, 0);
-        void *parent = root;
-        E.add(parent, group, 0);
-        g_pop_parent = parent;
-        g_pop_group = group; g_pop_view = view; g_pop_raw = raw;
-        g_pop_w = hd->w; g_pop_h = hd->h;
+        E.add(root, group, 0);
+        g_pop_parent = root;
+        g_pop_group = group; g_pop_view = view; g_pop_raw = raw; g_pop_pm = pm;
         TG_LOG(H, TG_INFO, "popup shown (%dx%d at %d,%d)", hd->w, hd->h, hd->x, hd->y);
         popup_ack(1);
     } else {
-        popup_fill(g_pop_raw, hd);
-        if (memcmp(&r, &g_pop_rect, sizeof r)) E.set_bounds(g_pop_group, r);
+        a = tg_popup_area(hd, seq, __atomic_load_n(&g_pop_have, __ATOMIC_RELAXED));
+        if (popup_copy(g_pop_raw, hd, a) < 0) goto out;
     }
-    g_pop_rect = r;
+    /* torn (the app wrote meanwhile): the next frame is copied whole */
+    __atomic_store_n(&g_pop_have, tg_popup_end(hd, seq) ? seq : 0, __ATOMIC_RELAXED);
     { void (*top)(void *, void *) = dlsym(RTLD_DEFAULT, "CoreGroup__RestackTop");
-      if (top && g_pop_parent) top(g_pop_parent, g_pop_group); }
-    XRect local = { 0, 0, hd->w, hd->h };
-    E.invalidate(g_pop_group, local);
-    free(arg);
+      if (top) top(g_pop_parent, g_pop_group); }
+    XRect dirty = { a.x0, a.y0, a.x1, a.y1 };
+    E.invalidate(g_pop_group, dirty);
+    goto out;
+failed:
+    __atomic_store_n(&g_pop_have, seq, __ATOMIC_RELAXED);
+out:
+    __atomic_store_n(&g_pop_pending, 0, __ATOMIC_RELEASE);
 }
 
-/* worker: the popup lock and new frames */
+/* worker: open the frame file of a new popup (NULL: none, or not a valid one yet) */
+static popmap *popup_map(void) {
+    int fd = open(g_pop, O_RDONLY | O_CLOEXEC);
+    struct stat st;
+    if (fd < 0) return NULL;
+    if (fstat(fd, &st) < 0 || (size_t)st.st_size < sizeof(tg_popup_hdr)) { close(fd); return NULL; }
+    tg_popup_hdr *m = mmap(NULL, (size_t)st.st_size, PROT_READ, MAP_SHARED, fd, 0);
+    if (m == MAP_FAILED) { close(fd); return NULL; }
+    tg_popup_hdr h = *m;             /* magic and placement never change after the app opened it */
+    if (h.magic != TG_POPUP_MAGIC || h.w <= 0 || h.h <= 0 || h.x < 0 || h.y < 0 ||
+        h.x + h.w > TG_SCREEN_W || h.y + h.h > TG_SCREEN_H ||
+        sizeof h + (size_t)h.w * h.h * 4 > (size_t)st.st_size) {
+        munmap(m, (size_t)st.st_size);
+        close(fd);
+        return NULL;
+    }
+    popmap *pm = malloc(sizeof *pm);
+    if (!pm) { munmap(m, (size_t)st.st_size); close(fd); return NULL; }
+    *pm = (popmap){ m, (size_t)st.st_size, fd, st.st_ino };
+    return pm;
+}
+
+/* worker: the popup lock, and new frames (posted to the UI thread one at a time) */
 static void popup_poll(void) {
-    static int fd = -1;
-    static popup_hdr *map;
-    static size_t map_len;
-    static uint32_t seen;
     int held = lock_held(g_pop_lock, "popup");
+    struct stat st;
+    /* a mapping of a file that is gone (closed, or replaced by the next app's) ends */
+    if (g_pm && (!held || stat(g_pop, &st) < 0 || st.st_ino != g_pm->ino)) {
+        if (api_ui_post(popup_remove, g_pm) < 0) return;   /* queue full: next round */
+        g_pm = NULL;
+    }
     if (held != g_popup_now) {
         __atomic_store_n(&g_popup_now, held, __ATOMIC_RELAXED);
         if (!held) {
-            if (map) { munmap(map, map_len); map = NULL; }
-            if (fd >= 0) { close(fd); fd = -1; }
-            seen = 0;
-            api_ui_post(popup_remove, NULL);
             unsigned long kept = __atomic_exchange_n(&g_kf_dropped, 0, __ATOMIC_RELAXED);
             TG_LOG(H, TG_INFO, "popup closed (%lu button events kept from the UI)", kept);
         }
     }
     if (!held) return;
-    if (!map) {
-        fd = open(g_pop, O_RDONLY | O_CLOEXEC);
-        struct stat st;
-        if (fd < 0 || fstat(fd, &st) < 0 || (size_t)st.st_size < sizeof(popup_hdr)) {
-            if (fd >= 0) { close(fd); fd = -1; }
-            return;
-        }
-        map_len = (size_t)st.st_size;
-        map = mmap(NULL, map_len, PROT_READ, MAP_SHARED, fd, 0);
-        if (map == MAP_FAILED) { map = NULL; close(fd); fd = -1; return; }
-    }
-    uint32_t seq = __atomic_load_n(&map->seq, __ATOMIC_ACQUIRE);
-    if (map->magic != POPUP_MAGIC || seq == seen || !seq) return;
-    popup_hdr h = *map;
-    if (h.w <= 0 || h.h <= 0 || h.w > TG_SCREEN_W || h.h > TG_SCREEN_H || h.x < 0 || h.y < 0 ||
-        h.x + h.w > TG_SCREEN_W || h.y + h.h > TG_SCREEN_H ||
-        sizeof h + (size_t)h.w * h.h * 4 > map_len) return;
-    size_t n = sizeof h + (size_t)h.w * h.h * 4;
-    popup_hdr *buf = malloc(n);
-    if (!buf) return;
-    memcpy(buf, map, n);
-    if (__atomic_load_n(&map->seq, __ATOMIC_ACQUIRE) != seq) { free(buf); return; }   /* torn: next round */
-    seen = seq;
-    if (api_ui_post(popup_apply, buf) < 0) { free(buf); seen = 0; }
+    if (!g_pm && !(g_pm = popup_map())) return;
+    uint32_t seq = tg_popup_begin(g_pm->map);
+    if (!seq || seq == __atomic_load_n(&g_pop_have, __ATOMIC_RELAXED) ||
+        __atomic_load_n(&g_pop_pending, __ATOMIC_ACQUIRE)) return;
+    __atomic_store_n(&g_pop_pending, 1, __ATOMIC_RELAXED);
+    if (api_ui_post(popup_apply, g_pm) < 0) __atomic_store_n(&g_pop_pending, 0, __ATOMIC_RELAXED);
 }
 
 /* ---- screenshot ----------------------------------------------------------- */
