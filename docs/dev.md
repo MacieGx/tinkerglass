@@ -65,7 +65,10 @@ machine.
 ## CI, releases
 
 - [ci.yml](../.github/workflows/ci.yml): checks, tests, device build, static site; artifacts
-  `bundle` and `site`.
+  `bundle` and `site`. It runs once per push to a pull request and on main; a branch without a PR
+  runs by hand (`gh workflow run ci.yml --ref <branch>`). PR builds are versioned
+  `<version>-pr-<n>-<commit>` (`TG_VERSION_SUFFIX`; locally `./tg build` leaves it off), so the
+  goggles, the logs and the app's update check never mix them up with a release or another push.
 - Release: bump `version` in `package.json`, tag `v<version>`, push the tag →
   [release.yml](../.github/workflows/release.yml). Every release file gets a build-provenance attestation: `gh attestation verify tinkerglass-<v>.zip -R
   tinkerglass-org/tinkerglass` shows the commit and workflow run that built it (no signing keys involved).
