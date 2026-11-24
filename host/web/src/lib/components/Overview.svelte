@@ -1,6 +1,7 @@
 <script lang="ts">
   // Installed: what runs, start at power-on, the mods with their settings; logs and the rest
-  // (pause, developer, uninstall) one tab away.
+  // (developer, uninstall) one tab away. No pause switch: Stop plus start at power-on off does the
+  // same; the kill switch (`tg safe on`) still shows here, with Resume, when it is on.
   import { app } from "#web/app.svelte.ts";
   import BootStart from "./BootStart.svelte";
   import Developer from "./Developer.svelte";
@@ -44,7 +45,7 @@
             {#if phase === "running" && app.finalCheck}Find them in the goggles' menu. A last check runs for about 30 s; if the mods fail it, the previous version comes back by itself.
             {:else if phase === "running"}Find them in the goggles' menu{s?.ram ? " until the goggles restart (this is a try)" : app.bootState === "on" ? ", now and after every power-on" : " until you switch the goggles off"}.
             {:else if phase === "starting"}The goggles' menu is restarting with the mods.
-            {:else if phase === "paused"}The kill switch is on: no mods start, not even at power-on.
+            {:else if phase === "paused"}The kill switch is on (<code>tg safe on</code>): no mods start, not even at power-on.
             {:else}The goggles show their normal menu. Start the mods to use them.{/if}
           </p>
         </div>
@@ -91,11 +92,18 @@
     </div>
   {/if}
 
-  {#if app.updateAvailable}
+  {#if upd}
     <div class="note info upd">
       <Icon name="sparkle" />
-      <strong>Update available: {s?.version} → {app.bundle?.meta.version}</strong>
-      <span>Your settings{app.bootState === "on" ? " and start at power-on" : ""} stay as they are.</span>
+      <strong>Update available{upd.from !== upd.to ? `: ${upd.from} → ${upd.to}` : ""}</strong>
+      {#if upd.changed.length || upd.core}
+        <ul class="small">
+          {#each upd.changed as c (c.id)}<li>{c.name} {c.from} → {c.to}</li>{/each}
+          {#if upd.core}<li>tinkerglass' core</li>{/if}
+        </ul>
+      {/if}
+      {#if upd.gone.length}<span>Not in this version any more, so the update removes it: <strong>{upd.gone.join(", ")}</strong>.</span>{/if}
+      <span>Everything is installed anew, as one piece. Your settings{app.bootState === "on" ? " and start at power-on" : ""} stay as they are.</span>
       <div><button class="primary" onclick={update} disabled={!!app.busy}><Icon name="download" size={18} /> Update</button></div>
     </div>
   {/if}

@@ -30,7 +30,7 @@ menu.
 | 2 | the start never becomes healthy (35 s) | nothing | stock menu; the log names the suspected module |
 | 3 | 2 boots in a row that never ran stably: not healthy, a crash loop, a hang, power-cycling within 35 s, or anything that ends the boot within 2.5 min of a healthy start without an orderly shutdown (a kernel panic, a hard reset) | nothing | boot start pauses until re-armed |
 | 4 | tap BACK repeatedly from power-on until about 25 s in (the stock menu shows from ~10 s, `tgd boot` looks for BACK at ~17–20 s; under enforcing it sees key events, not a held key, since the policy blocks `EVIOCGKEY` and the keys have no autorepeat) | the goggles | stock menu for this boot |
-| 5 | the app: Stop, Pause (kill switch), Uninstall | PC/phone + USB | stock menu |
+| 5 | the app: Stop, start at power-on off, Uninstall; `tg safe on` (kill switch: no start at all, also refused from the host, until `tg safe off`) | PC/phone + USB | stock menu |
 
 **Health** = 35 s after start, the `dji_glasses` that `tgd` started is still running and the loader
 reports that every expected module initialised. Frames pushed by the UI are logged but not
