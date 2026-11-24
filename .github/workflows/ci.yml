@@ -1,13 +1,23 @@
-# Build and test everything on every push and pull request. The "bundle"
-# artifact is what `./tg push --pr=<n>` and `./tg web` (without an NDK) download;
-# "site" is what `./tg web --pr=<n>` serves locally. Artifacts expire after
-# 14 days.
+# Build and test everything on pushes to main and on pull requests (once per push: a branch is
+# built through its PR, not twice; a branch without a PR gets a run by hand: Actions → ci → Run
+# workflow, or `gh workflow run ci.yml --ref <branch>`). The "bundle" artifact is what
+# `./tg push --pr=<n>` and `./tg web` (without an NDK) download; "site" is what
+# `./tg web --pr=<n>` serves locally. Artifacts expire after 14 days.
+#
+# PR builds are versioned <package.json version>-pr-<n>-<commit> (TG_VERSION_SUFFIX), so the
+# goggles, the logs and the app's update check tell them apart from a release and from each other.
 name: ci
 on:
   push:
+    branches: [main]
   pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
+# a new push to a PR cancels its older run (whose preview would be stale anyway); main runs all
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -19,6 +29,12 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Version suffix of a pull request build
+        if: github.event_name == 'pull_request'
+        env:
+          PR: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+        run: echo "TG_VERSION_SUFFIX=pr-${PR}-${SHA::7}" >> "$GITHUB_ENV"
       # eyepiece-pc keeps a generated copy of the PC Display protocol; the two repositories change
       # one after the other, so a difference is a warning, not a failure
       - name: eyepiece-pc has the same PC Display protocol
@@ -47,6 +63,7 @@ jobs:
         env:
           VITE_TG_SOURCE: ${{ github.event_name == 'pull_request' && 'preview' || 'official' }}
           VITE_TG_PR: ${{ github.event.pull_request.number }}
+          VITE_TG_PR_TITLE: ${{ github.event.pull_request.title }}
           VITE_TG_REPO: ${{ github.server_url }}/${{ github.repository }}
       - name: The built site works offline (service worker precaches all of it, manifest and icons)
         run: ./node_modules/.bin/tsx --test host/web/test/site.test.ts

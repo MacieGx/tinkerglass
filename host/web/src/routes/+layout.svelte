@@ -9,7 +9,7 @@
   import { connection } from "#web/connection.svelte.ts";
   import { firmwareWarning } from "#web/firmware.ts";
   import { COLORS, DARK } from "#web/pwa.ts";
-  import { PREVIEW_PR, PREVIEW_URL, SOURCE } from "#web/site.ts";
+  import { PREVIEW_PR, PREVIEW_TITLE, PREVIEW_URL, SOURCE } from "#web/site.ts";
   import { updates } from "#web/update.svelte.ts";
   let { children } = $props();
 
@@ -33,8 +33,9 @@
   {#if SOURCE === "preview"}
     <div class="preview" role="alert">
       <details class="wrap" bind:open={explain}>
-        <summary><Icon name="alert" size={18} /><strong>Unchecked code: a preview of
-          {#if PREVIEW_URL}<a href={PREVIEW_URL} target="_blank" rel="noopener">pull request #{PREVIEW_PR}</a>{:else}a pull request{PREVIEW_PR ? ` (#${PREVIEW_PR})` : ""}{/if}.</strong></summary>
+        <summary><Icon name="alert" size={18} /><span class="pv-head"><strong>Unchecked code: a preview of
+          {#if PREVIEW_URL}<a href={PREVIEW_URL} target="_blank" rel="noopener">pull request #{PREVIEW_PR}</a>{:else}a pull request{PREVIEW_PR ? ` (#${PREVIEW_PR})` : ""}{/if}.</strong>
+          {#if PREVIEW_TITLE}<span class="pv-title" title={PREVIEW_TITLE}>{PREVIEW_TITLE}</span>{/if}</span></summary>
         <span>Nobody has reviewed it yet. Use it only if you trust the change. "Try" runs it until the goggles restart.</span>
       </details>
     </div>
@@ -107,6 +108,9 @@
   .preview summary { font-weight: inherit; padding-block: 4px; display: flex; gap: 8px; align-items: center; color: var(--ink); }
   .preview summary :global(svg) { color: var(--warn); }
   .preview span { display: block; padding-bottom: 4px; }
+  /* the PR's title on a second line, one line long (the full title on hover and on the PR) */
+  .preview .pv-head { display: flex; flex-direction: column; min-width: 0; padding-bottom: 0; }
+  .preview .pv-title { padding-bottom: 0; font-size: 0.93em; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .fw { background: var(--warn); color: var(--surface); padding-block: 12px; box-shadow: 0 4px 14px rgb(0 0 0 / 0.15); }
   .fw summary { display: flex; gap: 12px; align-items: center; font-weight: inherit; list-style: none; }
   .fw summary::-webkit-details-marker { display: none; }

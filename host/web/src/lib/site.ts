@@ -5,6 +5,8 @@ import type { Source } from "#core/bundle.ts";
 /** "official" on the production site, "preview" on PR previews (set at build time). */
 export const SOURCE: Source = import.meta.env.VITE_TG_SOURCE === "preview" ? "preview" : "official";
 export const PREVIEW_PR: string | undefined = import.meta.env.VITE_TG_PR || undefined;
+/** the pull request's title when the preview was built (shown in the preview banner) */
+export const PREVIEW_TITLE: string | undefined = import.meta.env.VITE_TG_PR_TITLE?.trim() || undefined;
 /** this site's source repository (CI sets it) */
 export const SOURCE_URL: string | undefined = import.meta.env.VITE_TG_REPO || undefined;
 /** the pull request a preview was built from */
