@@ -19,6 +19,7 @@
     "run": "/data/vendor/tinkerglass/run",
     "stage": "/data/vendor/tinkerglass/stage",
     "ui_binary": "/system/bin/dji_glasses",
+    "shell": "/system/bin/sh",
     "input_dir": "/dev/input",
     "legacy_natartos": "/vendor/natartos",
     "dev_tmp": "/data/local/tmp/tinkerglass-dev"

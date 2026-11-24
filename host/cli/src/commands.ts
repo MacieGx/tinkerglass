@@ -4,7 +4,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { readBundle, type Bundle } from "../../core/src/bundle.ts";
-import { device, devPath, firmwareFromBuild, firmwareInfo, type FirmwareInfo } from "../../core/src/contract.ts";
+import { device, devPath, firmwareFromBuild, firmwareInfo, INTERACTIVE_SHELL, type FirmwareInfo } from "../../core/src/contract.ts";
 import { shq, sleep, type Device } from "../../core/src/device.ts";
 import { tgd, isHealthy, log as tgdLog, status, suspect, type TgdStatus } from "../../core/src/tgd.ts";
 import { bootStartText } from "../../core/src/bootstart.ts";
@@ -339,7 +339,8 @@ register("shell", {
   summary: "run a command in the goggles' root shell, stdout and stderr together (no args: interactive adb shell); --permissive: in a short permissive window (kill or read what the shell may not under enforcing), the previous mode is restored",
   usage: "tg shell [--permissive] [command...]",
   run: async (a, out) => {
-    if (!a.pos.length) return spawnSync("adb", [...(serial(a) ? ["-s", serial(a)!] : []), "shell"], { stdio: "inherit" }).status ?? 1;
+    // -t: a terminal even with a command (the command skips DJI's debug-password rc)
+    if (!a.pos.length) return spawnSync("adb", [...(serial(a) ? ["-s", serial(a)!] : []), "shell", "-t", INTERACTIVE_SHELL], { stdio: "inherit" }).status ?? 1;
     const dev = await connectDevice(serial(a));
     const fw = a.flags.has("permissive") ? await deviceFirmware(dev) : null;
     const switched = fw ? await ensurePermissive(dev, fw) : false;

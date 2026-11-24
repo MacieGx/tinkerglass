@@ -1,17 +1,25 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
   import { app } from "#web/app.svelte.ts";
+  import { INTERACTIVE_SHELL } from "#core/contract.ts";
   import Icon from "./Icon.svelte";
   import Remote from "./Remote.svelte";
 
   let termEl: HTMLDivElement | undefined = $state();
   let remoteOpen = $state(false);
   let term = $state<{ dispose(): void } | null>(null);
+  /** the shell in `term` ended; its last output stays until a new one opens */
+  let ended = $state(false);
+  /** the root terminal's warning was read and accepted (this page view only) */
+  let rootOk = $state(false);
   let path = $state("/data/vendor/tinkerglass/state/last_crash");
   let scan = $state((() => { try { return localStorage.getItem("tg.scan") === "1"; } catch { return false; } })());
 
   async function openTerminal() {
-    if (!app.dev || term || !termEl) return;
+    if (!app.dev || (term && !ended) || !termEl) return;
+    term?.dispose();
+    term = null;
+    ended = false;
     const [{ Terminal }, { FitAddon }] = await Promise.all([import("@xterm/xterm"), import("@xterm/addon-fit")]);
     await import("@xterm/xterm/css/xterm.css");
     const t = new Terminal({ fontSize: 13, cursorBlink: true, convertEol: true });
@@ -19,12 +27,15 @@
     t.loadAddon(fit);
     t.open(termEl);
     fit.fit();
+    term = t;
     const sp = app.dev.adb.subprocess.shellProtocol;
     if (!sp) { t.writeln("this device has no shell protocol (v2)"); return; }
-    const pty = await sp.pty({ terminalType: "xterm-256color" });
+    // not a plain login shell: DJI's rc asks production units for a debug password (contract.ts)
+    const pty = await sp.pty({ command: INTERACTIVE_SHELL, terminalType: "xterm-256color" });
     const w = pty.input.getWriter();
     t.onData((d) => void w.write(new TextEncoder().encode(d)));
     t.onResize(({ rows, cols }) => void pty.resize(rows, cols));
+    await pty.resize(t.rows, t.cols);
     void (async () => {
       const r = pty.output.getReader();
       for (;;) {
@@ -32,8 +43,11 @@
         if (done) break;
         t.write(value);
       }
-    })();
-    term = t;
+    })().catch(() => {});
+    void pty.exited.then((code) => `exit ${code}`, (e) => (e instanceof Error ? e.message : String(e))).then((why) => {
+      t.writeln(`\r\n[shell ended: ${why}]`);
+      if (term === t) ended = true;
+    });
   }
   onDestroy(() => term?.dispose());
 
@@ -75,8 +89,33 @@
 
   <details>
     <summary>Root terminal</summary>
-    <div class="term" bind:this={termEl}></div>
-    {#if !term}<button onclick={openTerminal}>Open terminal</button>{/if}
+    {#if !rootOk}
+      <div class="note bad root-warn" role="alert">
+        <Icon name="alert" />
+        <strong>A root shell can brick the goggles for good.</strong>
+        <span>Every command runs as root, with nothing in between to check it or undo it. A wrong
+          command can damage the goggles permanently, with no known way to repair them, not even by DJI's
+          own update. In particular:</span>
+        <ul>
+          <li><strong>Never write to <code>/system</code></strong> (no remount, no new files): its integrity check
+            reboots the goggles on any change, again and again.</li>
+          <li>Don't <code>dd</code> to partitions in <code>/dev/block</code>, don't remount <code>/vendor</code>
+            (only tinkerglass' installer changes it), don't format or delete things in <code>/data</code> or <code>/cache</code>.</li>
+          <li>Don't run DJI's test scripts (<code>test_fan*.sh</code>, <code>*production_check*</code>,
+            <code>*temperature*.sh</code>): they drive the fan and sensors outside their limits.</li>
+          <li>Be careful with <code>setprop</code>, <code>kill</code> and anything in <code>/sys</code> or <code>/proc</code>:
+            they change the running system.</li>
+        </ul>
+        <span>Use it only if you know exactly what each command does. Reading (<code>ls</code>, <code>cat</code>,
+          <code>ps</code>) is safe.</span>
+        <div><button class="danger" onclick={() => (rootOk = true)}>I understand the risk</button></div>
+      </div>
+    {:else}
+      <p class="small muted">Runs as root in the ADB shell's SELinux domain: under enforcing some files and
+        processes stay out of reach. <code>exit</code> ends it.</p>
+      <div class="term" bind:this={termEl}></div>
+      {#if !term || ended}<div><button class="danger" onclick={openTerminal}><Icon name="terminal" size={18} /> {ended ? "Open a new root terminal" : "Open root terminal"}</button></div>{/if}
+    {/if}
   </details>
 
   <details>
@@ -93,6 +132,9 @@
 <style>
   .dev h3 { display: inline-flex; gap: 8px; align-items: center; }
   .term { min-height: 320px; margin-top: 8px; }
+  .term:empty { min-height: 0; }
+  .root-warn { margin-top: 8px; }
+  .root-warn ul { margin: 4px 0; padding-left: 20px; display: grid; gap: 4px; }
   /* width 100 %: an input's own width would otherwise widen the card past a phone screen */
   #dev-path { flex: 1 1 16em; width: 100%; min-width: 0; }
 </style>
