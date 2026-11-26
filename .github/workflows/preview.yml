@@ -2,8 +2,8 @@
 #
 # Each PR gets its own origin, https://pr-<n>.tinkerglass-prs.pages.dev/app/, so a
 # preview never shares the browser's USB permission or stored ADB key with
-# production or with another PR. Every push updates the same address and the
-# same PR comment. Without it, `./tg web --pr=<n>` serves a PR's site locally.
+# production or with another PR. Every push updates the same address; the PR
+# shows it as a GitHub deployment. Without it, `./tg web --pr=<n>` serves a PR's site locally.
 #
 # Setup (done once):
 #   1. Pages project for direct uploads, never the production site's project:
@@ -29,7 +29,7 @@ on:
     types: [completed]
 permissions:
   actions: read
-  pull-requests: write
+  deployments: write
 jobs:
   deploy:
     if: >-
@@ -77,7 +77,11 @@ jobs:
             pages deploy site --project-name=${{ vars.CF_PAGES_PROJECT }}
             --branch=pr-${{ steps.pr.outputs.n }}
             --commit-hash=${{ github.event.workflow_run.head_sha }} --commit-dirty=true
-      - name: Comment the address on the PR (one comment, edited on every push)
+      # A GitHub deployment on the PR's head commit: the PR shows "deployed to preview-pr-<n>" with a
+      # View deployment button, updated on every push. (Created by hand rather than with `environment:`
+      # on the job: a workflow_run job runs on main's commit, so that deployment would not show on the PR.)
+      # A fork's commit is not in this repository and cannot be deployed to; the run summary has the link.
+      - name: Record a GitHub deployment and the address in the run summary
         if: steps.ready.outputs.ok == 'true'
         uses: actions/github-script@v9
         env:
@@ -86,12 +90,17 @@ jobs:
           SHA: ${{ github.event.workflow_run.head_sha }}
         with:
           script: |
-            const marker = "<!-- tinkerglass-preview -->";
-            const body = `${marker}\n**Preview:** ${process.env.URL}\n\nBuilt from ${process.env.SHA.slice(0, 8)}. ` +
-              `"Try" runs it from the goggles' RAM; a restart brings back what was installed. ` +
-              `Its own origin: it never sees the USB permission or ADB key of the production site.`;
-            const issue_number = Number(process.env.PR);
-            const { data } = await github.rest.issues.listComments({ ...context.repo, issue_number, per_page: 100 });
-            const old = data.find((c) => c.body?.includes(marker));
-            if (old) await github.rest.issues.updateComment({ ...context.repo, comment_id: old.id, body });
-            else await github.rest.issues.createComment({ ...context.repo, issue_number, body });
+            const { PR, URL, SHA } = process.env;
+            try {
+              const { data: d } = await github.rest.repos.createDeployment({
+                ...context.repo, ref: SHA, environment: `preview-pr-${PR}`, description: `Preview of pull request #${PR}`,
+                auto_merge: false, required_contexts: [], transient_environment: true, production_environment: false,
+              });
+              await github.rest.repos.createDeploymentStatus({
+                ...context.repo, deployment_id: d.id, state: "success", environment_url: URL, auto_inactive: false,
+                description: `Built from ${SHA.slice(0, 8)}. Untested code, potentially unsafe.`,
+              });
+            } catch (e) {
+              core.warning(`No GitHub deployment recorded: ${e.message}`);
+            }
+            await core.summary.addRaw(`**Preview:** ${URL}\n\nBuilt from ${SHA.slice(0, 8)}. This code is untested and potentially unsafe.`, true).write();
