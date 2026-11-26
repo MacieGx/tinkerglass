@@ -14,7 +14,7 @@
   let { children } = $props();
 
   onMount(() => void updates.start());
-  // phones: the warning stays on screen, its explanation opens on a tap
+  // phones: the firmware warning stays on screen, its explanation opens on a tap
   let explain = $state(typeof matchMedia === "undefined" || matchMedia("(min-width: 600px)").matches);
   const fwWarn = $derived(firmwareWarning(connection.fw, connection.connected));
   const here = (p: string) => page.url.pathname.endsWith(p) ? "page" : undefined;
@@ -32,12 +32,12 @@
 <div class="banners">
   {#if SOURCE === "preview"}
     <div class="preview" role="alert">
-      <details class="wrap" bind:open={explain}>
-        <summary><Icon name="alert" size={18} /><span class="pv-head"><strong>Unchecked code: a preview of
+      <div class="wrap">
+        <div class="pv-top"><Icon name="alert" size={18} /><span class="pv-head"><strong>Unchecked code: a preview of
           {#if PREVIEW_URL}<a href={PREVIEW_URL} target="_blank" rel="noopener">pull request #{PREVIEW_PR}</a>{:else}a pull request{PREVIEW_PR ? ` (#${PREVIEW_PR})` : ""}{/if}.</strong>
-          {#if PREVIEW_TITLE}<span class="pv-title" title={PREVIEW_TITLE}>{PREVIEW_TITLE}</span>{/if}</span></summary>
-        <span>Nobody has reviewed it yet. Use it only if you trust the change. "Try" runs it until the goggles restart.</span>
-      </details>
+          {#if PREVIEW_TITLE}<span class="pv-title" title={PREVIEW_TITLE}>{PREVIEW_TITLE}</span>{/if}</span></div>
+        <span class="pv-body">Nobody has reviewed it yet. Use it only if you trust the change. "Try" runs it until the goggles restart.</span>
+      </div>
     </div>
   {/if}
   {#if fwWarn}
@@ -105,9 +105,11 @@
   .banners { position: sticky; top: 0; z-index: 10; }
   .preview { background: var(--warn-soft); color: var(--ink); font-size: 15px; padding-block: 8px; border-bottom: 3px solid var(--warn); }
   .preview a { color: inherit; text-decoration: underline; }
-  .preview summary { font-weight: inherit; padding-block: 4px; display: flex; gap: 8px; align-items: center; color: var(--ink); }
-  .preview summary :global(svg) { color: var(--warn); }
+  .preview .pv-top { padding-block: 4px; display: flex; gap: 8px; align-items: center; color: var(--ink); }
+  .preview .pv-top :global(svg) { color: var(--warn); flex: none; }
   .preview span { display: block; padding-bottom: 4px; }
+  /* always shown (the banner does not collapse), lined up with the text next to the icon */
+  .preview .pv-body { padding-left: 26px; }
   /* the PR's title on a second line, one line long (the full title on hover and on the PR) */
   .preview .pv-head { display: flex; flex-direction: column; min-width: 0; padding-bottom: 0; }
   .preview .pv-title { padding-bottom: 0; font-size: 0.93em; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
