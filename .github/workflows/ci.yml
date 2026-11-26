@@ -1,12 +1,13 @@
 # Build and test everything on pushes to main and on pull requests (once per push: a branch is
-# built through its PR, not twice; a branch without a PR gets a run by hand: Actions → ci → Run
+# built through its PR, not twice; a branch without a PR gets a run by hand: Actions → CI → Run
 # workflow, or `gh workflow run ci.yml --ref <branch>`). The "bundle" artifact is what
 # `./tg push --pr=<n>` and `./tg web` (without an NDK) download; "site" is what
 # `./tg web --pr=<n>` serves locally. Artifacts expire after 14 days.
 #
 # PR builds are versioned <package.json version>-pr-<n>-<commit> (TG_VERSION_SUFFIX), so the
 # goggles, the logs and the app's update check tell them apart from a release and from each other.
-name: ci
+name: CI
+run-name: ${{ github.event_name == 'pull_request' && format('CI · PR #{0} · {1}', github.event.pull_request.number, github.event.pull_request.title) || format('CI · {0} · {1}', github.ref_name, github.event_name) }}
 on:
   push:
     branches: [main]
