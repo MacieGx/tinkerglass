@@ -46,14 +46,14 @@
         </defs>
         <rect x="18" y="58" width="324" height="140" rx="58" fill="var(--surface)" stroke="var(--line-strong)" stroke-width="2" />
         <path d="M150 198c8-16 18-24 30-24s22 8 30 24" fill="var(--bg)" stroke="var(--line-strong)" stroke-width="2" />
-        <rect x="44" y="82" width="120" height="92" rx="40" fill="url(#lens)" />
-        <rect x="196" y="82" width="120" height="92" rx="40" fill="url(#lens)" />
+        <rect class="lens" x="44" y="82" width="120" height="92" rx="40" fill="url(#lens)" />
+        <rect class="lens" x="196" y="82" width="120" height="92" rx="40" fill="url(#lens)" />
         <g fill="var(--accent-ink)" opacity="0.95">
           <rect x="70" y="106" width="68" height="8" rx="4" />
           <rect x="70" y="122" width="48" height="8" rx="4" opacity="0.7" />
           <rect x="70" y="138" width="58" height="8" rx="4" opacity="0.5" />
         </g>
-        <circle cx="256" cy="128" r="22" fill="none" stroke="var(--accent-ink)" stroke-width="6" />
+        <circle class="ring" cx="256" cy="128" r="22" fill="none" stroke="var(--accent-ink)" stroke-width="6" />
         <circle cx="256" cy="128" r="8" fill="var(--accent-ink)" />
         <rect x="170" y="20" width="20" height="40" rx="6" fill="var(--surface-2)" stroke="var(--line-strong)" stroke-width="2" />
         <path d="M180 20V6" stroke="var(--line-strong)" stroke-width="4" stroke-linecap="round" />
@@ -102,7 +102,7 @@
     <ul>
       <li>DJI Goggles 3 with firmware {firmware.latest} (update with DJI Fly first)</li>
       <li>Chrome or Edge on a computer, or Chrome on Android, and a USB-C cable. iPhone and iPad can't connect (iOS has no WebUSB).</li>
-      <li>On Windows: the WinUSB driver for the goggles, once (<a href="https://zadig.akeo.ie">Zadig</a>)</li>
+      <li>On Windows: the WinUSB driver for the goggles' <b>BULK Interface (Interface 4)</b>, once (<a href="https://zadig.akeo.ie">Zadig</a>)</li>
     </ul>
   </div>
   <p class="small muted fine">
@@ -113,6 +113,11 @@
 </section>
 
 <style>
+  /* a faint HUD grid that fades out towards the edges, behind the glow */
+  .hero::before { content: ""; position: absolute; inset: 0; pointer-events: none;
+    background-image: linear-gradient(var(--grid) 1px, transparent 1px), linear-gradient(90deg, var(--grid) 1px, transparent 1px);
+    background-size: 44px 44px; -webkit-mask-image: radial-gradient(70% 90% at 70% 40%, #000, transparent 75%); mask-image: radial-gradient(70% 90% at 70% 40%, #000, transparent 75%); }
+  .hero-in { position: relative; }
   .hero { position: relative; overflow: hidden; border-bottom: 1px solid var(--line);
     background: radial-gradient(55% 75% at 80% 30%, var(--hero-glow), transparent 70%), radial-gradient(45% 60% at 100% 100%, var(--hero-glow-2), transparent 70%),
       radial-gradient(40% 60% at 0% 100%, var(--hero-glow-2), transparent 70%), radial-gradient(50% 50% at 10% 0%, var(--hero-glow), transparent 70%); }
@@ -120,15 +125,27 @@
   .copy { display: grid; gap: 20px; }
   .lede { font-size: 18.5px; color: var(--muted); line-height: 1.55; }
   .cta { gap: 12px; }
-  .art svg { display: block; max-width: 420px; margin-inline: auto; filter: drop-shadow(0 24px 40px var(--hero-glow)); }
+  .art svg { display: block; max-width: 420px; margin-inline: auto; filter: drop-shadow(0 24px 40px var(--hero-glow)); animation: float 6s ease-in-out infinite; }
+  .art :global(.lens) { filter: drop-shadow(0 0 10px var(--hero-glow)); }
+  .art :global(.ring) { transform-box: fill-box; transform-origin: center; animation: pulse 3s ease-in-out infinite; }
+  @keyframes float { 50% { transform: translateY(-8px); } }
+  @keyframes pulse { 50% { transform: scale(1.12); opacity: 0.75; } }
   .block { padding-top: 56px; display: grid; gap: 20px; }
+  /* section headings: a short gradient bar above */
+  .block > h2::before { content: ""; display: block; width: 36px; height: 4px; border-radius: 4px; background: var(--grad); margin-bottom: 12px; }
   .grid { display: grid; gap: 16px; }
   .three { grid-template-columns: repeat(auto-fit, minmax(min(250px, 100%), 1fr)); }
   .two { grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr)); gap: 24px 32px; }
   .ico { display: inline-grid; place-items: center; width: 40px; height: 40px; border-radius: 11px; background: var(--accent-soft); color: var(--accent); flex: none; }
   .feature .ico { background: var(--accent) var(--grad); color: var(--accent-ink); box-shadow: var(--glow); }
   .feature { gap: 10px; transition: transform 0.2s, box-shadow 0.2s, border-color 0.2s; }
-  .feature:hover { box-shadow: var(--shadow-lg); border-color: color-mix(in srgb, var(--accent) 35%, var(--line)); }
+  .feature { position: relative; overflow: hidden; }
+  .feature::after { content: ""; position: absolute; inset: -40% -20% auto auto; width: 160px; height: 160px; border-radius: 50%; pointer-events: none;
+    background: radial-gradient(circle, var(--hero-glow), transparent 70%); opacity: 0; transition: opacity 0.3s; }
+  .feature:hover { transform: translateY(-3px); box-shadow: var(--shadow-lg); border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+  .feature:hover::after { opacity: 1; }
+  .safe { padding: 14px; border-radius: var(--r-sm); border: 1px solid var(--line); background: var(--surface); transition: border-color 0.2s; }
+  .safe:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
   .steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(250px, 100%), 1fr)); gap: 16px; }
   .steps li { display: flex; gap: 14px; align-items: flex-start; }
   .n { display: inline-grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: var(--accent) var(--grad); color: var(--accent-ink); font-weight: 750; flex: none; box-shadow: var(--glow); }

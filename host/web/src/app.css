@@ -1,34 +1,35 @@
 /* tinkerglass — one sheet, tokens first. System fonts: the site makes no third-party requests.
-   Violet is the accent (actions, focus, progress), fuchsia its partner in gradients (--grad:
-   primary buttons, the App pill, marks); amber warns, vermilion means trouble, green means
-   running. Every text/background pair below is WCAG AA (4.5:1) in both schemes, white or
+   Teal is the accent (actions, focus, progress), as on the goggles; sky blue its partner in
+   gradients (--grad: primary buttons, the App pill, marks); amber warns, vermilion means
+   trouble, green means running. The dark scheme is the goggles' palette itself. Every text/background pair below is WCAG AA (4.5:1) in both schemes, white or
    --accent-ink on either end of --grad included.
    lib/pwa.ts copies bg, accent, accent-ink, warn and warn-soft (a test keeps them equal). */
 :root {
-  --bg: #f6f5ff;
+  --bg: #eef6f6;
   --surface: #ffffff;
-  --surface-2: #efedfc;
-  --ink: #17132f;
-  --muted: #555073;
-  --line: #e3e0f5;
-  --line-strong: #c8c3e8;
-  --accent: #5b3df5;
-  --accent-2: #b41fc8;
+  --surface-2: #e2efef;
+  --ink: #0c1c1f;
+  --muted: #476164;
+  --line: #d3e5e5;
+  --line-strong: #b2cccd;
+  --accent: #0a7266;
+  --accent-2: #0b64a0;
   --accent-ink: #ffffff;
-  --accent-soft: #ece8ff;
-  --accent-hover: #4a2be0;
-  --grad: linear-gradient(120deg, var(--accent) 0%, #8a33e6 55%, var(--accent-2) 100%);
-  --ok: #157a40;
-  --ok-soft: #dcf5e6;
+  --accent-soft: #d6f0ec;
+  --accent-hover: #075c52;
+  --grad: linear-gradient(120deg, var(--accent) 0%, var(--accent-2) 100%);
+  --ok: #1a7a3a;
+  --ok-soft: #dcf5e3;
   --warn: #8a5300;
   --warn-soft: #fbf1de;
   --bad: #b8360f;
   --bad-soft: #fde9e2;
-  --shadow: 0 1px 2px rgb(45 30 120 / 0.06), 0 6px 20px rgb(45 30 120 / 0.07);
-  --shadow-lg: 0 2px 6px rgb(45 30 120 / 0.08), 0 20px 50px rgb(45 30 120 / 0.16);
-  --glow: 0 6px 22px rgb(91 61 245 / 0.32);
-  --hero-glow: rgb(91 61 245 / 0.18);
-  --hero-glow-2: rgb(192 38 211 / 0.14);
+  --shadow: 0 1px 2px rgb(6 50 52 / 0.06), 0 6px 20px rgb(6 50 52 / 0.07);
+  --shadow-lg: 0 2px 6px rgb(6 50 52 / 0.08), 0 20px 50px rgb(6 50 52 / 0.16);
+  --glow: 0 6px 22px rgb(10 114 102 / 0.32);
+  --hero-glow: rgb(10 114 102 / 0.16);
+  --hero-glow-2: rgb(11 100 160 / 0.12);
+  --grid: rgb(10 114 102 / 0.10);
   --f-ui: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --f-mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
   --r: 14px;
@@ -37,30 +38,32 @@
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #131030;
-    --surface: #1d1946;
-    --surface-2: #29245a;
-    --ink: #f3f1ff;
-    --muted: #b7b1dc;
-    --line: #342e6b;
-    --line-strong: #4b4496;
-    --accent: #a898ff;
-    --accent-2: #f07ad9;
-    --accent-ink: #160c47;
-    --accent-soft: #33297a;
-    --accent-hover: #c0b4ff;
-    --grad: linear-gradient(120deg, var(--accent) 0%, #c98af5 55%, var(--accent-2) 100%);
-    --ok: #6fe0a0;
-    --ok-soft: #153a32;
+    /* the goggles' own palette (tinkerglass/device/lib/ui/draw.c): deep teal-black, teal accent */
+    --bg: #0c1416;
+    --surface: #131e21;
+    --surface-2: #1a2a2d;
+    --ink: #e2ecec;
+    --muted: #91a6a8;
+    --line: #223539;
+    --line-strong: #35494d;
+    --accent: #5fd4c4;
+    --accent-2: #5ab4f0;
+    --accent-ink: #062320;
+    --accent-soft: #17353a;
+    --accent-hover: #8fe6da;
+    --grad: linear-gradient(120deg, var(--accent) 0%, var(--accent-2) 100%);
+    --ok: #86e08f;
+    --ok-soft: #14301f;
     --warn: #f2b74f;
     --warn-soft: #33270f;
     --bad: #ff9470;
-    --bad-soft: #3f1d2a;
-    --shadow: 0 1px 2px rgb(5 2 25 / 0.5), 0 6px 20px rgb(5 2 25 / 0.35);
-    --shadow-lg: 0 2px 6px rgb(5 2 25 / 0.5), 0 20px 50px rgb(5 2 25 / 0.55);
-    --glow: 0 6px 24px rgb(168 152 255 / 0.35);
-    --hero-glow: rgb(140 120 255 / 0.30);
-    --hero-glow-2: rgb(240 122 217 / 0.20);
+    --bad-soft: #3a1f1c;
+    --shadow: 0 1px 2px rgb(0 0 0 / 0.5), 0 6px 20px rgb(0 0 0 / 0.35);
+    --shadow-lg: 0 2px 6px rgb(0 0 0 / 0.5), 0 20px 50px rgb(0 0 0 / 0.55);
+    --glow: 0 6px 24px rgb(95 212 196 / 0.30);
+    --hero-glow: rgb(95 212 196 / 0.20);
+    --hero-glow-2: rgb(90 180 240 / 0.14);
+    --grid: rgb(95 212 196 / 0.09);
     color-scheme: dark;
   }
 }
@@ -91,7 +94,9 @@ code { overflow-wrap: anywhere; }
 .between { justify-content: space-between; }
 .muted { color: var(--muted); }
 .small { font-size: 13.5px; }
-.eyebrow { font: 700 12px/1.2 var(--f-ui); letter-spacing: 0.1em; text-transform: uppercase; color: var(--accent); }
+.eyebrow { font: 700 12px/1.2 var(--f-ui); letter-spacing: 0.1em; text-transform: uppercase; color: var(--accent);
+  display: inline-flex; align-items: center; gap: 10px; }
+.eyebrow::before { content: ""; width: 22px; height: 2px; border-radius: 2px; background: var(--grad); }
 /* large headline words in the accent gradient (3:1 is enough for text this size; both ends pass 4.5:1 anyway) */
 .grad-text { background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
 @supports not (background-clip: text) { .grad-text { color: var(--accent); } }

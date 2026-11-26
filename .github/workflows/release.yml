@@ -1,5 +1,6 @@
 # Tag v* → GitHub release with the bundle and the static site.
-name: release
+name: Release
+run-name: Release · ${{ github.ref_name }}
 on:
   push:
     tags: ["v*"]
