@@ -89,7 +89,7 @@ jobs:
             const marker = "<!-- tinkerglass-preview -->";
             const body = `${marker}\n**Preview:** ${process.env.URL}\n\nBuilt from ${process.env.SHA.slice(0, 8)}. ` +
               `"Try" runs it from the goggles' RAM; a restart brings back what was installed. ` +
-              `Its own origin: it never sees the USB permission or ADB key of the production site.`;
+              `**Warning:** this code is untested and potentially unsafe. Use it at your own risk.`;
             const issue_number = Number(process.env.PR);
             const { data } = await github.rest.issues.listComments({ ...context.repo, issue_number, per_page: 100 });
             const old = data.find((c) => c.body?.includes(marker));
