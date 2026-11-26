@@ -72,7 +72,7 @@ cd host/web && npx svelte-kit sync && npx svelte-check --tsconfig ./tsconfig.jso
 | SvelteKit needs TypeScript 6 | don't upgrade `typescript` to 7 |
 | A mod interposing `open`/`openat` etc. | build it with `"cflags": ["-U_FORTIFY_SOURCE"]` (bionic's fortify overloads clash) |
 | `EP_VERSION` | is the PC Display wire protocol version; the build version is `TG_BUILD_VERSION` |
-| PC Display wire protocol | edit `mods/pcdisplay/protocol.json`, then `./tg build --pc=<eyepiece-pc checkout>` (and commit the Rust copy there); never edit `proto.h` / `proto.ts` / `proto_gen.rs` |
+| PC Display bridge protocol | the schema is eyepiece-pc's `contract/eyepiece-rpc.proto`: change it there, then `./tg proto --from=<eyepiece-pc checkout>` (copies it to `mods/pcdisplay/eyepiece-rpc.proto`, regenerates `bridge/gen`; needs `pip install nanopb==0.4.9.1 grpcio-tools`); never edit `bridge/gen`. Bridge host tests: `bash mods/pcdisplay/bridge/tests/run.sh` (Linux, gcc) |
 | Mods in `dji_glasses` | no constructors (init in `tg_mod_init`), no blocking on UI threads, children must not inherit `LD_PRELOAD` |
 | `dji_glasses`' children inherit `LD_PRELOAD` | exported hooks must resolve the real function lazily (see `core.display`) |
 | Stopping the UI may re-enumerate USB | host code goes through `retrying()` / `reconnect()` |

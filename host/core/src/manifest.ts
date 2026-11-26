@@ -36,11 +36,12 @@ export interface BuildUnit {
   src: string[];          // globs relative to the mod directory
   libs?: string[];        // -l<lib>
   cflags?: string[];
-  use?: "ui"[];           // SDK libraries compiled in (device/lib/<name>)
+  include?: string[];     // -I directories relative to the mod directory
+  use?: ("ui" | "nanopb")[];   // SDK libraries compiled in (device/lib/<name>)
 }
 
 /** SDK libraries a program can use (device/lib/<name>). */
-export const SDK_LIBS = ["ui"] as const;
+export const SDK_LIBS = ["ui", "nanopb"] as const;
 
 export interface Manifest {
   schema: 2;
