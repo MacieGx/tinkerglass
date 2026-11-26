@@ -7,7 +7,7 @@
  * and "last subscriber gone" mean for its hardware, and publishes what it reads.
  *
  * Providers are compiled in (docs/architecture.md, "Shared hardware"): the IMU today; the screen
- * grant, the buttons and the USB network would be further entries in hub.c's table, with the
+ * grant and the buttons would be further entries in hub.c's table, with the
  * same start/stop/shutdown shape (an exclusive one would refuse a second subscriber).
  *
  * Everything runs on the hub's single thread; no callback may block for long (the IMU's only

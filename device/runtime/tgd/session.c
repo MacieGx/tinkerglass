@@ -240,7 +240,8 @@ static void stop_apps(void) {
         exe[k] = 0;
         if (strncmp(exe, root, rl) || exe[rl] != '/') continue;
         const char *base = strrchr(exe, '/') + 1;
-        if (!strncmp(base, "tgd", 3) || !strcmp(base, "tinkerglass_hub")) continue;
+        /* tg-usbd belongs to init and outlives sessions: restarting it unbinds USB (usb.c) */
+        if (!strncmp(base, "tgd", 3) || !strcmp(base, "tinkerglass_hub") || !strcmp(base, strrchr("/" TG_FILE_USBD, '/') + 1)) continue;
         tgc_log('I', "tgd", "stopping %s (pid %d), started from the menu", base, (int)pid);
         kill(pid, SIGTERM);
         pids[n++] = pid;
@@ -575,6 +576,7 @@ int cmd_session(int boot, int detach) {
     started = tgc_mono_ms();
     write_session(mode, self, child, tgc_now_ms(), 0);
     hub_poll(&hub);    /* the hub after the UI: it never delays the UI's start */
+    if (boot) usb_mode_start();   /* after every boot gate (BACK bypass included); detached */
 
     for (;;) {
         tgc_sleep_ms(200);

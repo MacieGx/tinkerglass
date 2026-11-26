@@ -60,5 +60,10 @@ int cmd_finalize(void);
 int cmd_rollback(void);
 int cmd_uninstall(int purge);
 int cmd_leave_ram(void);
+/* usb.c: the tinkerglass USB mode */
+void usb_mode_start(void);   /* boot sessions: enter the mode if enabled; never blocks */
+int usb_mode_enabled(void);  /* the setting (on unless state/usb_mode says off) */
+int usb_mode_active(void);   /* the gadget is bound in the mode now */
+int cmd_usb(const char *arg);  /* tgd usb [on|off] */
 
 #endif

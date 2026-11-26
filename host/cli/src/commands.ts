@@ -4,9 +4,9 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { readBundle, type Bundle } from "../../core/src/bundle.ts";
-import { device, devPath, firmwareFromBuild, firmwareInfo, INTERACTIVE_SHELL, type FirmwareInfo } from "../../core/src/contract.ts";
+import { device, devPath, firmware, firmwareFromBuild, firmwareInfo, INTERACTIVE_SHELL, type FirmwareInfo } from "../../core/src/contract.ts";
 import { shq, sleep, type Device } from "../../core/src/device.ts";
-import { tgd, isHealthy, log as tgdLog, status, suspect, type TgdStatus } from "../../core/src/tgd.ts";
+import { tgd, tgdOk, isHealthy, log as tgdLog, status, suspect, type TgdStatus } from "../../core/src/tgd.ts";
 import { bootStartText } from "../../core/src/bootstart.ts";
 import { launchApp } from "../../core/src/apps.ts";
 import { install, privileged, readStatus, reloadSession, setBootStart, setSafeMode, startSession, uninstall, writeConfig } from "../../core/src/install.ts";
@@ -20,9 +20,11 @@ import { screenshot } from "../../core/src/screen.ts";
 import { sessionView } from "../../core/src/session.ts";
 import { ensureEnforcing, ensurePermissive, kernelLog, selinuxMode } from "../../core/src/selinux.ts";
 import { adbAvailable, adbDevices, connectDevice } from "./adb.ts";
-import { build, buildVersion, findNdk } from "./build.ts";
+import { build, buildVersion, findNdk, ndkMissing } from "./build.ts";
 import { ROOT, register, type Args, type Out } from "./registry.ts";
 import { ciBundle } from "./web.ts";
+import { explainUnopenable, windowsDrivers } from "./winusb.ts";
+import { enablePlan } from "../../core/src/duml.ts";
 
 const serial = (a: Args) => (typeof a.flags.get("serial") === "string" ? String(a.flags.get("serial")) : undefined);
 const flagStr = (a: Args, k: string) => (typeof a.flags.get(k) === "string" ? String(a.flags.get(k)) : undefined);
@@ -70,6 +72,7 @@ function describe(s: TgdStatus | null): string {
     `mods: ${(s.mods ?? []).map((m) => `${m.id} ${m.version}`).join(", ") || "none"}${s.ram ? " (RAM try: a restart brings back what is on /vendor)" : ""}`,
     `/vendor: ${s.vendor_ro ? "read-only" : "READ-WRITE"}`,
   ];
+  if (s.usb) lines.push(`USB mode: ${s.usb.enabled ? "on" : "off"} at boot start, ${s.usb.active ? "active now" : "not active now"}`);
   if (s.tree) lines.push(`directories: ${s.tree} (repaired at the next start)`);
   if (s.last_boot) lines.push(`last boot: ${s.last_boot}`);
   if (s.last_crash) lines.push(`last crash: ${s.last_crash}`);
@@ -264,6 +267,19 @@ register("rollback", {
   },
 });
 
+register("usb", {
+  summary: "tinkerglass USB mode at boot start: control 0, control 1 and video next to DJI's interfaces, ADB without a DUML enable (on by default; applies at the next boot start)",
+  usage: "tg usb [on|off]",
+  run: async (a, out) => {
+    const arg = a.pos[0];
+    if (arg && !["on", "off"].includes(arg)) throw new Error("usage: tg usb [on|off]");
+    const dev = await connectDevice(serial(a));
+    const r = await tgdOk(dev, arg ? `usb ${arg}` : "usb");
+    out(`USB mode ${r.enabled ? "on" : "off"} at boot start (${r.active ? "active now" : "not active now"}; sys.usb.config ${r.config})`, r);
+    return 0;
+  },
+});
+
 register("boot", {
   summary: "boot start: on = start the mods at every normal power-on (also re-arms after it paused itself), off = never",
   usage: "tg boot on|off",
@@ -412,9 +428,16 @@ register("doctor", {
     add("node >= 24", Number(process.versions.node.split(".")[0]) >= 24, `${process.versions.node}${Number(process.versions.node.split(".")[0]) >= 24 ? "" : " — https://nodejs.org"}`);
     add("dependencies", existsSync(join(ROOT, "node_modules/fflate")), existsSync(join(ROOT, "node_modules/fflate")) ? "installed" : "pnpm install");
     add("adb", adbAvailable(), adbAvailable() ? "found" : "Android platform-tools: https://developer.android.com/tools/releases/platform-tools");
-    add("ndk", !!findNdk(), findNdk() ?? "not found (only for device code): sdkmanager 'ndk;27.1.12297006', or set ANDROID_NDK_HOME");
+    add("ndk", !!findNdk(), findNdk() ?? ndkMissing());
     add("gh", has("gh"), has("gh") ? "found" : "only for --pr and ./tg web without an NDK: https://cli.github.com");
     add("cc", has("cc"), has("cc") ? "found" : "only for pnpm test: a C compiler (gcc or clang); Linux or macOS");
+    if (process.platform === "win32") {
+      const iface = enablePlan(firmware.unknown.adb_cmd_id, []).ports[0].iface;
+      const duml = windowsDrivers(device.usb.vid, device.usb.pid).find((d) => d.iface === iface);
+      if (duml) add("usb driver", /^winusb$/i.test(duml.service), /^winusb$/i.test(duml.service)
+        ? `DUML interface ${iface}: WinUSB`
+        : `DUML interface ${iface}: ${duml.service || "none"}; tg connect and the browser need WinUSB (Zadig, see docs/dev.md)`);
+    }
     if (adbAvailable() && (await adbDevices()).some((d) => d.state === "device")) {
       const dev = await connectDevice(serial(a));
       const fw = await deviceFirmware(dev);
@@ -448,9 +471,9 @@ register("connect", {
   summary: "enable root ADB over USB (DUML); --scan: also try unknown cmd_ids (risky)",
   usage: "tg connect [--scan] [--yes]",
   run: async (a, out) => {
-    let usbMod: { WebUSB: new (o: { allowAllDevices: boolean }) => USB };
+    let usbMod: UsbModule;
     try {
-      usbMod = (await import("usb")) as unknown as typeof usbMod;
+      usbMod = (await import("usb")) as unknown as UsbModule;
     } catch {
       throw new Error("the 'usb' package is not installed (pnpm install; it needs libusb on Linux)");
     }
@@ -458,7 +481,7 @@ register("connect", {
     const usb = new usbMod.WebUSB({ allowAllDevices: true });
     const devs = await usb.getDevices();
     const d = devs.find((x) => x.vendorId === device.usb.vid);
-    if (!d) throw new Error("no DJI device on USB (check the cable; on Linux check the udev rule in docs/dev.md)");
+    if (!d) throw new Error(unopenedReason(usbMod));
     const r = await enableAdb(usb, {
       log: progress(a, out),
       pick: async () => d,
@@ -479,6 +502,24 @@ register("connect", {
     return 0;
   },
 });
+
+interface UsbModule {
+  WebUSB: new (o: { allowAllDevices: boolean }) => USB;
+  getDeviceList(): { deviceDescriptor: { idVendor: number; idProduct: number }; open(): void; close(): void }[];
+}
+
+/**
+ * The WebUSB layer of the `usb` package skips devices it cannot open. Tell a
+ * missing device apart from one it could not open (Windows: wrong driver).
+ */
+function unopenedReason(usbMod: UsbModule): string {
+  const raw = usbMod.getDeviceList().find((x) => x.deviceDescriptor.idVendor === device.usb.vid);
+  if (!raw) return "no DJI device on USB (check the cable and that the goggles are switched on)";
+  let err = "unknown error";
+  try { raw.open(); raw.close(); } catch (e) { err = (e as Error).message; }
+  const iface = enablePlan(firmware.unknown.adb_cmd_id, []).ports[0].iface;
+  return explainUnopenable(device.usb.vid, raw.deviceDescriptor.idProduct, iface, err);
+}
 
 /** Install a pull request's CI bundle (push/install --pr=<n>; needs gh). */
 async function withPrBundle(a: Args, out: Out, pr: string, run: () => Promise<number>): Promise<number> {

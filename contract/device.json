@@ -30,6 +30,8 @@
     "settings": "settings",
     "ui_fonts": "lib/ui",
     "tgd": "bin/tgd",
+    "usbd": "bin/tg-usbd",
+    "usb_mode": "usb_mode",
     "boot_rc": "boot.rc",
     "loader": "lib/loader.so",
     "log": "tinkerglass.log",
@@ -135,7 +137,21 @@
     "vid": 11427,
     "pid": 32,
     "config_adb": "acm,adb",
-    "config_rndis": "rndis,mass_storage,bulk,acm,adb"
+    "config_stock": "rndis,mass_storage,bulk,acm",
+    "$comment_mode": "tinkerglass USB mode (tgd usb.c, tg-usbd, boot.rc): control 0 at interface 0, control 1 at 1, DJI's mass storage 2, bulk 3-7 and ADB 8 unchanged, video at 9; RNDIS is left out (11 IN / 11 OUT endpoints). Interfaces 3-7 are never ours: DJI Assistant's driver claims them on Windows. boot.rc repeats these values (an rc file cannot include); tg build checks that it matches.",
+    "config_mode": "tinkerglass",
+    "mode_bcd": "0x0540",
+    "mode_guid": "{FB3E79DB-1002-4C4B-8308-ED6AE1D27E4A}",
+    "functions": {
+      "control0": "tgc0",
+      "control1": "tgc1",
+      "video": "tgv"
+    },
+    "protocols": {
+      "control0": 1,
+      "control1": 2,
+      "video": 3
+    }
   },
   "screen": {
     "w": 1920,

@@ -30,6 +30,10 @@ export interface TgdStatus {
   ram: boolean;
   /** first problem in the directory tree (read-only check), null when fine */
   tree: string | null;
+  /** tinkerglass USB mode (own control 0, control 1 and video interfaces; ADB without DUML):
+   * enabled = the setting, applied at boot start; active = the goggles are in it now.
+   * Absent from older tgd versions. */
+  usb?: { enabled: boolean; active: boolean };
 }
 
 export type TgdResult = { ok: true; [k: string]: unknown } | { ok: false; error: string };

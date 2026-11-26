@@ -145,7 +145,7 @@ Rules:
   (a session started with `--permissive` can); programs started from the menu can.
 - Recovery by hand: `tinkerglass_hub -Z` sends the MCU stop unless a hub runs (`-f` forces it).
 
-New providers (screen grant, buttons, USB network) come through this repository as part of
+New providers (screen grant, buttons) come through this repository as part of
 `core.hub` (`device/core/hub/hub.h`); their topics will appear in `tg_hub.h`.
 
 ## Test

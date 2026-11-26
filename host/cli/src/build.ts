@@ -23,6 +23,26 @@ export interface BuildResult {
   warnings: string[];
 }
 
+/** boot.rc repeats the contract's USB mode values (an rc file cannot include); fail the build on drift. */
+export function checkBootRc(rc: string): void {
+  const u = device.usb;
+  const want = [
+    ...Object.values(u.functions).flatMap((f) => [`functions/ffs.${f} `, `mount functionfs ${f} /dev/usb-ffs/${f} `]),
+    `on property:sys.usb.config=${u.config_mode}`, `bcdDevice ${u.mode_bcd}`, `${device.paths.current}/${device.files.usbd}`,
+  ];
+  const missing = want.filter((w) => !rc.includes(w));
+  if (missing.length) throw new Error(`device/runtime/boot/boot.rc does not match contract usb.*: missing ${missing.map((m) => JSON.stringify(m.trim())).join(", ")}`);
+}
+
+/** What to do without an NDK, for tg build and tg doctor. */
+export function ndkMissing(): string {
+  const where = process.platform === "win32" ? String.raw`%LOCALAPPDATA%\Android\Sdk\ndk\<version>` : process.platform === "darwin" ? "~/Library/Android/sdk/ndk/<version>" : "~/Android/Sdk/ndk/<version>";
+  return "the Android NDK (r25 or newer) is not installed; it is only needed to compile the code that runs on the goggles. " +
+    "Install it with Android Studio (SDK Manager → NDK) or sdkmanager 'ndk;27.1.12297006', or download it from " +
+    "https://developer.android.com/ndk/downloads and unpack it to " + where + " (or set ANDROID_NDK_HOME). " +
+    "Without it: tg web and tg push --pr=<n> use the bundle CI built (needs gh).";
+}
+
 export function findNdk(): string | null {
   const cands = [process.env.ANDROID_NDK_HOME, process.env.ANDROID_NDK_LATEST_HOME, process.env.ANDROID_NDK_ROOT];
   for (const c of cands) if (c && existsSync(c)) return c;
@@ -105,7 +125,7 @@ export async function build(
   // editors; with `pc` also eyepiece-pc's Rust copy of the protocol
   for (const g of gen(root, false, opts.pc)) if (g.changed) log(`updated ${g.path}`);
   const ndk = findNdk();
-  if (!ndk) throw new Error("Android NDK not found: set ANDROID_NDK_HOME (r25 or newer) or run ./tg doctor");
+  if (!ndk) throw new Error(ndkMissing());
   const tc = toolchain(ndk);
   const version = buildVersion(root);
   const out = opts.out ?? join(root, "out");
@@ -143,7 +163,9 @@ export async function build(
   log("runtime");
   compile("exe", device.files.tgd, [...expand(join(root, "device/runtime/tgd"), ["*.c"]), join(common, "tgc.c")]);
   compile("lib", device.files.loader, [join(root, "device/runtime/loader/loader.c"), join(common, "tgc.c")], { libs: ["dl"] });
+  compile("exe", device.files.usbd, [join(root, "device/runtime/usbd/usbd.c"), join(common, "tgc.c")]);
   const rcRel = device.files.boot_rc;
+  checkBootRc(readFileSync(join(root, "device/runtime/boot/boot.rc"), "utf8"));
   copyFileSync(join(root, "device/runtime/boot/boot.rc"), join(stage, rcRel));
   files.set(rcRel, { local: join(stage, rcRel), mode: "0644", label: "file" });
   // UI toolkit fonts (device/lib/ui, pre-rendered atlases), next to the runtime

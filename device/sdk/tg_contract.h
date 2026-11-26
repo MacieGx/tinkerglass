@@ -31,6 +31,8 @@
 #define TG_FILE_SETTINGS "settings"
 #define TG_FILE_UI_FONTS "lib/ui"
 #define TG_FILE_TGD "bin/tgd"
+#define TG_FILE_USBD "bin/tg-usbd"
+#define TG_FILE_USB_MODE "usb_mode"
 #define TG_FILE_BOOT_RC "boot.rc"
 #define TG_FILE_LOADER "lib/loader.so"
 #define TG_FILE_LOG "tinkerglass.log"
@@ -130,6 +132,22 @@
 #define TG_KEY_RIGHT_DEV "event3"
 #define TG_KEY_RIGHT_CODE 105
 #define TG_BYPASS_KEY_CODE 158
+
+
+/* usb: DJI's ids and modes, and the tinkerglass USB mode */
+#define TG_USB_VID 11427
+#define TG_USB_PID 32
+#define TG_USB_CONFIG_ADB "acm,adb"
+#define TG_USB_CONFIG_STOCK "rndis,mass_storage,bulk,acm"
+#define TG_USB_CONFIG_MODE "tinkerglass"
+#define TG_USB_MODE_BCD "0x0540"
+#define TG_USB_MODE_GUID "{FB3E79DB-1002-4C4B-8308-ED6AE1D27E4A}"
+#define TG_USB_FUNCTIONS_CONTROL0 "tgc0"
+#define TG_USB_FUNCTIONS_CONTROL1 "tgc1"
+#define TG_USB_FUNCTIONS_VIDEO "tgv"
+#define TG_USB_PROTOCOLS_CONTROL0 1
+#define TG_USB_PROTOCOLS_CONTROL1 2
+#define TG_USB_PROTOCOLS_VIDEO 3
 
 #define TG_SCREEN_W 1920
 #define TG_SCREEN_H 1080
