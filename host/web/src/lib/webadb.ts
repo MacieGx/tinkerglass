@@ -1,5 +1,6 @@
 // The goggles over WebUSB: ya-webadb for ADB, implementing the host core's
-// Device interface. Also exposes the raw Adb for mod panels (sockets, PTY).
+// Device interface. Also exposes the raw Adb for mod panels (PTY) and the USBDevice (the
+// control link and the video interface, claimed per interface next to ADB's).
 import { Adb, AdbDaemonTransport } from "@yume-chan/adb";
 import AdbWebCredentialStore from "@yume-chan/adb-credential-web";
 import { AdbDaemonWebUsbDeviceManager, type AdbDaemonWebUsbDevice } from "@yume-chan/adb-daemon-webusb";
@@ -33,9 +34,12 @@ async function open(d: AdbDaemonWebUsbDevice): Promise<Adb> {
 export class WebAdbDevice implements Device {
   label: string;
   adb: Adb;
+  /** the goggles' USBDevice (ya-webadb has claimed only the ADB interface of it) */
+  usb: USBDevice;
 
-  private constructor(adb: Adb, serial: string) {
+  private constructor(adb: Adb, serial: string, usb: USBDevice) {
     this.adb = adb;
+    this.usb = usb;
     this.label = `USB ${serial}`;
   }
 
@@ -44,7 +48,7 @@ export class WebAdbDevice implements Device {
     let d = await grantedAdbDevice();
     if (!d && pick) d = await manager().requestDevice({ filters });
     if (!d) throw new Error("no goggles in ADB mode");
-    return new WebAdbDevice(await open(d), d.serial);
+    return new WebAdbDevice(await open(d), d.serial, d.raw);
   }
 
   async sh(cmd: string): Promise<ShellResult> {
@@ -89,7 +93,7 @@ export class WebAdbDevice implements Device {
     for (let i = 0; i < 10; i++) {
       const d = await grantedAdbDevice();
       if (d) {
-        try { this.adb = await open(d); return; } catch { /* still settling */ }
+        try { this.adb = await open(d); this.usb = d.raw; return; } catch { /* still settling */ }
       }
       await sleep(1000);
     }
