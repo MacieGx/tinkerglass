@@ -9,6 +9,7 @@ import { sha256Hex, writeBundle, type BundleMeta, type BundleMod, type FileEntry
 import { dirName, isCore, modRoot, preloadPath, validateManifest, type BuildUnit, type Manifest } from "../../core/src/manifest.ts";
 import device from "../../../contract/device.json" with { type: "json" };
 import { gen } from "./gen.ts";
+import { protoStatus } from "./genproto.ts";
 
 const API = 28;
 const ALLOWED_NEEDED = new Set(["libc.so", "libdl.so", "libm.so", "liblog.so"]);
@@ -118,12 +119,14 @@ export function buildVersion(root: string): string {
 
 export async function build(
   root: string,
-  opts: { out?: string; only?: string[]; experimental?: boolean; pc?: string; log?: (s: string) => void } = {},
+  opts: { out?: string; only?: string[]; experimental?: boolean; log?: (s: string) => void } = {},
 ): Promise<BuildResult> {
   const log = opts.log ?? (() => {});
-  // generated code (the contract header, the PC Display protocol): always current, committed for
-  // editors; with `pc` also eyepiece-pc's Rust copy of the protocol
-  for (const g of gen(root, false, opts.pc)) if (g.changed) log(`updated ${g.path}`);
+  // generated code: the contract header is always rewritten (committed for editors); the PC Display
+  // protocol's nanopb code needs other tools (./tg proto), so a stale copy stops the build
+  for (const g of gen(root, false)) if (g.changed) log(`updated ${g.path}`);
+  const proto = protoStatus(root);
+  if (!proto.current) throw new Error(`${proto.problem}: run ./tg proto`);
   const ndk = findNdk();
   if (!ndk) throw new Error(ndkMissing());
   const tc = toolchain(ndk);
@@ -177,11 +180,22 @@ export async function build(
   }
   const runtimeFiles = [...files.keys()];
   /* SDK libraries a program or library can "use" */
-  const withLibs = (unit: BuildUnit, srcs: string[]): [string[], Partial<BuildUnit>] => {
-    if (!unit.use?.includes("ui")) return [srcs, unit];
-    const ui = join(root, "device/lib/ui");
-    return [[...srcs, join(ui, "ui.c"), join(ui, "draw.c"), join(common, "tgc.c")],
-      { ...unit, cflags: [...(unit.cflags ?? []), "-I", ui], libs: [...(unit.libs ?? []), "dl", "m"] }];
+  const withLibs = (unit: BuildUnit, srcs: string[], dir: string): [string[], Partial<BuildUnit>] => {
+    const cflags = [...(unit.cflags ?? []), ...(unit.include ?? []).flatMap((d) => ["-I", join(dir, d)])];
+    const libs = [...(unit.libs ?? [])];
+    const all = [...srcs];
+    if (unit.use?.includes("ui")) {
+      const ui = join(root, "device/lib/ui");
+      all.push(join(ui, "ui.c"), join(ui, "draw.c"), join(common, "tgc.c"));
+      cflags.push("-I", ui);
+      libs.push("dl", "m");
+    }
+    if (unit.use?.includes("nanopb")) {         // protobuf runtime (device/lib/nanopb, zlib licence)
+      const pb = join(root, "device/lib/nanopb");
+      all.push(join(pb, "pb_common.c"), join(pb, "pb_encode.c"), join(pb, "pb_decode.c"));
+      cflags.push("-I", pb);
+    }
+    return [all, { ...unit, cflags, libs }];
   };
 
   // core modules and mods
@@ -200,7 +214,7 @@ export async function build(
       });
     }
     for (const [name, unit] of Object.entries(m.build?.bins ?? {}))
-      compile("exe", `${rootRel}/bin/${name}`, ...withLibs(unit, expand(dir, unit.src)));
+      compile("exe", `${rootRel}/bin/${name}`, ...withLibs(unit, expand(dir, unit.src), dir));
     for (const a of m.assets ? expand(dir, m.assets) : []) {
       const rel = `${rootRel}/assets/${basename(a)}`;
       mkdirSync(dirname(join(stage, rel)), { recursive: true });

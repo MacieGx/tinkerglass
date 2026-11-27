@@ -54,6 +54,7 @@
     "journal": "journal",
     "gui_hide": "display/gui_hide",
     "gui_hidden": "display/gui_hidden",
+    "ui_busy": "display/ui_busy",
     "screencap_req": "display/screencap.req",
     "screencap": "display/screencap.bgra",
     "launch_req": "menu/launch.req",

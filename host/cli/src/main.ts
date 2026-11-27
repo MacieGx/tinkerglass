@@ -2,6 +2,7 @@
 // Commands live in build.ts (build; it also regenerates generated code, gen.ts), commands.ts (device), web.ts (web).
 import { build } from "./build.ts";
 import "./commands.ts";
+import { generateProto } from "./genproto.ts";
 import { commands, register, ROOT, type Args, type Out } from "./registry.ts";
 import "./web.ts";
 
@@ -23,15 +24,25 @@ export function parseArgs(argv: string[]): Args {
 }
 
 register("build", {
-  summary: "regenerate generated code, compile runtime, core and mods with the NDK; write out/tinkerglass-<version>.zip (--pc=<eyepiece-pc checkout>: also its copy of the PC Display protocol)",
-  usage: "tg build [--only=<id,...>] [--experimental] [--pc=dir]",
+  summary: "regenerate generated code, compile runtime, core and mods with the NDK; write out/tinkerglass-<version>.zip",
+  usage: "tg build [--only=<id,...>] [--experimental]",
   run: async (a, out) => {
     const only = typeof a.flags.get("only") === "string" ? String(a.flags.get("only")).split(",") : undefined;
-    const pc = a.flags.get("pc");
-    if (pc === true) { out("--pc needs a directory: --pc=../eyepiece-pc", { ok: false }); return 2; }
-    const r = await build(ROOT, { only, pc, experimental: a.flags.has("experimental"), log: a.json ? undefined : (s) => out(s) });
+    const r = await build(ROOT, { only, experimental: a.flags.has("experimental"), log: a.json ? undefined : (s) => out(s) });
     for (const w of r.warnings) out(`warning: ${w}`);
     out(`${r.zip}: ${r.mods.length} module(s), ${r.files.length} files, ${(r.bytes / 1024).toFixed(0)} KB code`, { ok: true, ...r });
+    return 0;
+  },
+});
+
+register("proto", {
+  summary: "regenerate the PC Display bridge's protobuf code (nanopb); --from=<eyepiece-pc checkout> takes that repository's schema first",
+  usage: "tg proto [--from=dir]",
+  run: async (a, out) => {
+    const from = a.flags.get("from");
+    if (from === true) { out("--from needs a directory: --from=../eyepiece-pc", { ok: false }); return 2; }
+    const changed = generateProto(ROOT, from);
+    out(changed.length ? changed.map((c) => `updated ${c}`).join("\n") : "up to date", { ok: true, changed });
     return 0;
   },
 });

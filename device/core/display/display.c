@@ -3,17 +3,27 @@
  *
  *  - Atomic detour of duss_hal_display_push_frame: counts the GUI's frames
  *    (health check) and learns the GUI plane and display handle.
- *  - GUI-hide lease: an app (e.g. the PC display) holds flock(LOCK_EX) on
- *    run/display/gui_hide; while the lock is held the GUI plane gets global
- *    alpha 0, so the app's own plane below shows. The lock disappears with the
- *    app (also when it crashes) and the stock blending comes back. Only the
- *    plane's owner may change its blending, so this must run in dji_glasses.
+ *  - GUI lease: an app (e.g. the PC display) holds flock(LOCK_EX) on
+ *    run/display/gui_hide, whose one line says "<pid> [alpha=N] [keys=C,C...]".
+ *    While the lock is held the GUI plane gets global alpha N (default 0:
+ *    hidden), so the app's own planes below show through. Above 0 the UI's
+ *    background layer (the home picture without a drone) is suppressed, so the
+ *    UI's controls show over the app's picture. The app may rewrite the line
+ *    any time; gui_hidden is the acknowledgement ("alpha=N" once applied). The
+ *    lock disappears with the app (also when it crashes) and the stock
+ *    blending comes back. Only the plane's owner may change its blending, so
+ *    this must run in dji_glasses.
+ *  - UI busy: run/display/ui_busy exists while the UI shows something that
+ *    takes the buttons (its menu, a panel, a quick bar, a dialog), found by
+ *    class (exported __vmt_ symbols), no offsets. Published while a lease is held.
  *  - EVIOCGRAB is refused for dji_glasses, so apps can grab the buttons where
  *    the policy lets them (permissive sessions).
- *  - Key filter: while an app holds the GUI-hide lease, the UI's own reads of
+ *  - Key filter: while an app hides the GUI (alpha 0), the UI's own reads of
  *    the input devices lose the button presses (keyfilter.h), so the hidden
- *    UI can't navigate behind the app. Needed under enforcing, where apps may
- *    not EVIOCGRAB.
+ *    UI can't navigate behind the app. While the GUI shows (alpha above 0) the
+ *    UI loses only the lease's keys, and only while the UI is not busy, so
+ *    its menus keep working. Needed under enforcing, where apps may not
+ *    EVIOCGRAB.
  *  - Screenshot on request: write a scale (1, 2 or 4; empty = 1) to
  *    run/display/screencap.req, the GUI's scanout buffer appears as
  *    run/display/screencap.bgra (BGRA, 1920x1080 / scale, box-filtered).
@@ -63,7 +73,7 @@ TG_MOD("core.display");
 #define MAX_FRAMEBUFFERS 4
 
 static const tg_host *H;
-static char g_hide[256], g_hidden[256], g_req[256], g_cap[256];
+static char g_hide[256], g_hidden[256], g_req[256], g_cap[256], g_busy_path[256];
 
 typedef int (*push_frame_fn)(void *, int, void *);
 static push_frame_fn g_real_push_frame;
@@ -71,8 +81,13 @@ static volatile unsigned long g_frames;
 static void *volatile g_gui_handle;
 static volatile int g_gui_plane = -1;
 static void *volatile g_gui_last;   /* frame descriptor the GUI pushed last (screenshots) */
-static volatile int g_hidden_now;
+static volatile int g_hidden_now;    /* a lease is applied (GUI at the lease's alpha) */
+static volatile int g_alpha_now;     /* the applied lease's GUI alpha (0: hidden) */
 static volatile int g_popup_now;     /* an app's popup is shown (keys kept from the UI) */
+static volatile int g_ui_busy;       /* the UI shows something that takes the buttons (UI thread) */
+#define MAX_CLAIM 6
+static unsigned g_claim[MAX_CLAIM];  /* the lease's keys, kept from a shown UI while it is not busy */
+static volatile int g_nclaim;
 static volatile int g_active;        /* tg_mod_init ran: this is the modded dji_glasses */
 
 /* ---- atomic entry detour (proven on hardware, see git history) ------------
@@ -221,9 +236,19 @@ static ssize_t ui_read(int fd, void *buf, size_t count) {
             (size_t)r % sizeof(struct input_event) || !is_evdev(fd))
             return r;
         size_t in = (size_t)r / sizeof(struct input_event);
-        size_t n = kf_filter(&g_kf, (struct input_event *)buf, in,
-                             __atomic_load_n(&g_hidden_now, __ATOMIC_RELAXED) || __atomic_load_n(&g_popup_now, __ATOMIC_RELAXED),
-                             g_kf_codes, (int)(sizeof g_kf_codes / sizeof g_kf_codes[0]));
+        const int ncodes = (int)(sizeof g_kf_codes / sizeof g_kf_codes[0]);
+        /* all buttons behind a popup or a hidden GUI; a shown GUI loses only the lease's keys,
+         * and none while it is busy (its menu needs them) */
+        const unsigned *drop = g_kf_codes;
+        int ndrop = 0;
+        if (__atomic_load_n(&g_popup_now, __ATOMIC_RELAXED) ||
+            (__atomic_load_n(&g_hidden_now, __ATOMIC_RELAXED) && !__atomic_load_n(&g_alpha_now, __ATOMIC_RELAXED)))
+            ndrop = ncodes;
+        else if (__atomic_load_n(&g_hidden_now, __ATOMIC_RELAXED) && !__atomic_load_n(&g_ui_busy, __ATOMIC_RELAXED)) {
+            drop = g_claim;
+            ndrop = __atomic_load_n(&g_nclaim, __ATOMIC_ACQUIRE);
+        }
+        size_t n = kf_filter(&g_kf, (struct input_event *)buf, in, drop, ndrop, g_kf_codes, ncodes);
         if (n < in) __atomic_fetch_add(&g_kf_dropped, in - n, __ATOMIC_RELAXED);
         if (n) return (ssize_t)(n * sizeof(struct input_event));
         /* only filtered keys: a non-blocking reader is told "nothing yet", a
@@ -267,7 +292,31 @@ static int lock_held(const char *path, const char *what) {
     return held;
 }
 
-static int lease_held(void) { return lock_held(g_hide, "gui_hide"); }
+/* The lease: -1 when no app holds it, else its GUI alpha (0..255); its keys go to g_claim.
+ * A line is "<pid> [alpha=N] [keys=C,C...]"; anything else in it is ignored. */
+static int lease_read(void) {
+    if (!lock_held(g_hide, "gui_hide")) return -1;
+    char b[160] = "";
+    int fd = open(g_hide, O_RDONLY | O_CLOEXEC);
+    if (fd >= 0) { ssize_t r = pread(fd, b, sizeof b - 1, 0); if (r > 0) b[r] = 0; close(fd); }
+    int alpha = 0;
+    const char *a = strstr(b, "alpha=");
+    if (a) { alpha = atoi(a + 6); if (alpha < 0) alpha = 0; if (alpha > 255) alpha = 255; }
+    unsigned claim[MAX_CLAIM];
+    int n = 0;
+    const char *k = strstr(b, "keys=");
+    for (const char *p = k ? k + 5 : NULL; p && *p >= '0' && *p <= '9' && n < MAX_CLAIM;) {
+        claim[n++] = (unsigned)strtoul(p, (char **)&p, 10);
+        if (*p == ',') p++;
+    }
+    /* readers take the count first (acquire), so a shrink is published before the codes change */
+    if (n != g_nclaim || memcmp(claim, g_claim, (size_t)n * sizeof claim[0])) {
+        __atomic_store_n(&g_nclaim, 0, __ATOMIC_RELEASE);
+        memcpy(g_claim, claim, sizeof claim);
+        __atomic_store_n(&g_nclaim, n, __ATOMIC_RELEASE);
+    }
+    return alpha;
+}
 
 /* ---- popups: an app's frames shown by the UI itself ------------------------ */
 
@@ -465,6 +514,139 @@ static void popup_poll(void) {
     if (api_ui_post(popup_apply, g_pm) < 0) __atomic_store_n(&g_pop_pending, 0, __ATOMIC_RELAXED);
 }
 
+/* ---- the UI's state: busy, and its background (UI thread) ------------------
+ * The root's layers are found by class: each Embedded Wizard object starts with its class's
+ * method table, and those are exported as __vmt_<Class>. Observed on the goggles (home screen,
+ * no drone): the OSD layer is hidden while the menu (OK, Right) or the camera panel (Up) shows;
+ * the quick bar (Down) appears as a Du* child of the drawer container; DJI's dialogs are on the
+ * global dialog layer. Any of these means the UI is busy: it needs its buttons. */
+static struct {
+    int (*count_views)(void *);
+    void *(*view_at)(void *, int);
+    unsigned char (*get_visible)(void *);
+    void (*set_visible)(void *, unsigned char);
+    void *vmt_osd, *vmt_dialogs, *vmt_drawer, *vmt_bg, *vmt_gripper;
+} U;
+static int g_u_ok = -1;
+static int readable(const void *p, unsigned long len);
+static void *g_ul_root, *g_ul_osd, *g_ul_dialogs, *g_ul_drawer, *g_ul_bg;
+static volatile int g_bg_want;       /* worker: suppress the background (lease with alpha > 0) */
+
+static int ui_load(void) {
+    if (g_u_ok >= 0) return g_u_ok;
+#define S(f, n) (*(void **)&U.f = dlsym(RTLD_DEFAULT, n))
+    g_u_ok = S(count_views, "CoreGroup_CountViews") && S(view_at, "CoreGroup_GetViewAtIndex") &&
+             S(get_visible, "CoreGroup_OnGetVisible") && S(set_visible, "CoreGroup_OnSetVisible") &&
+             S(vmt_osd, "__vmt_DuOSDOALayer") && S(vmt_dialogs, "__vmt_DuGlobalDialogsGlobalDialogLayer") &&
+             S(vmt_drawer, "__vmt_DuDrawerContainer") && S(vmt_bg, "__vmt_DuBackgroundBackgroundLayer") &&
+             S(vmt_gripper, "__vmt_DuThemedControlsDrawerGripper");
+#undef S
+    if (!g_u_ok) TG_LOG(H, TG_WARN, "UI layers: symbols missing; no UI-busy state, no background suppression");
+    return g_u_ok;
+}
+
+static void *vmt_of(void *obj) { return obj ? *(void **)obj : NULL; }
+
+static void ui_find_layers(void *root) {
+    g_ul_root = root;
+    g_ul_osd = g_ul_dialogs = g_ul_drawer = g_ul_bg = NULL;
+    int n = U.count_views(root);
+    for (int i = 0; i < n; i++) {
+        void *v = U.view_at(root, i), *vmt = vmt_of(v);
+        if (vmt == U.vmt_osd) g_ul_osd = v;
+        else if (vmt == U.vmt_dialogs) g_ul_dialogs = v;
+        else if (vmt == U.vmt_drawer) g_ul_drawer = v;
+        else if (vmt == U.vmt_bg) g_ul_bg = v;
+    }
+    TG_LOG(H, TG_INFO, "UI layers: osd %s, dialogs %s, drawer %s, background %s", g_ul_osd ? "found" : "missing",
+           g_ul_dialogs ? "found" : "missing", g_ul_drawer ? "found" : "missing", g_ul_bg ? "found" : "missing");
+}
+
+/* A drawer is open when its container holds a Du* view besides the grippers (the Mx* gesture
+ * recognizers and Views* decorations are always there). Decisions are cached per class. */
+static int drawer_open(void *drawer) {
+    static struct { void *vmt; int content; } seen[16];
+    static int nseen;
+    int n = U.count_views(drawer);
+    for (int i = 0; i < n; i++) {
+        void *vmt = vmt_of(U.view_at(drawer, i));
+        if (vmt == U.vmt_gripper) continue;
+        int k = 0;
+        while (k < nseen && seen[k].vmt != vmt) k++;
+        if (k == nseen) {
+            Dl_info di;
+            int content = dladdr(vmt, &di) && di.dli_sname && strncmp(di.dli_sname, "__vmt_Du", 8) == 0;
+            if (nseen < 16) { seen[nseen].vmt = vmt; seen[nseen].content = content; nseen++; }
+            if (content) return 1;
+            continue;
+        }
+        if (seen[k].content) return 1;
+    }
+    return 0;
+}
+
+/* The background layer's visibility goes through its class's OnSetVisible slot (both DJI's
+ * update and its onActive dispatch there). That slot, found in the class's method table by
+ * value, is wrapped: the wrapper remembers the UI's latest request and hides the layer while a
+ * shown GUI lies over an app's picture. Only this class's table changes. */
+static void (*g_bg_real)(void *, unsigned char);
+static unsigned char g_bg_request = 1;
+static int g_bg_suppressed, g_bg_patch = -1;   /* -1 not tried, 0 failed, 1 wrapped */
+
+static void bg_set_visible(void *self, unsigned char visible) {
+    g_bg_request = visible;
+    g_bg_real(self, g_bg_suppressed ? 0 : visible);
+}
+
+static int bg_wrap(void) {
+    if (g_bg_patch >= 0) return g_bg_patch;
+    g_bg_patch = 0;
+    void **vmt = U.vmt_bg;
+    const int span = 512;
+    if (!readable(vmt, span * sizeof(void *))) { TG_LOG(H, TG_WARN, "background: method table not readable"); return 0; }
+    /* the tables lie back to back: this one ends where an address belongs to the next symbol */
+    int slot = -1, hits = 0, len = 0;
+    for (; len < span; len++) {
+        Dl_info di;
+        if (!dladdr(&vmt[len], &di) || di.dli_saddr != (void *)vmt) break;
+        if (vmt[len] == (void *)U.set_visible) { slot = len; hits++; }
+    }
+    if (hits != 1) {
+        TG_LOG(H, TG_WARN, "background: %d visibility slots in its %d-entry method table; not suppressed", hits, len);
+        return 0;
+    }
+    unsigned long page = (unsigned long)&vmt[slot] & ~0xFFFUL;
+    if (mprotect((void *)page, 0x1000, PROT_READ | PROT_WRITE) < 0) {
+        TG_LOG(H, TG_WARN, "background: mprotect failed: %s", strerror(errno));
+        return 0;
+    }
+    g_bg_real = U.set_visible;
+    __atomic_store_n(&vmt[slot], (void *)bg_set_visible, __ATOMIC_RELEASE);
+    mprotect((void *)page, 0x1000, PROT_READ);
+    TG_LOG(H, TG_INFO, "background: visibility wrapped (method table slot %d)", slot);
+    return g_bg_patch = 1;
+}
+
+/* every round of the UI's loop: the busy state, and the background's suppression */
+static void ui_tick(void) {
+    static unsigned round;
+    if (++round % 3) return;
+    void *root = __atomic_load_n(&g_root, __ATOMIC_RELAXED);
+    if (!root || ui_load() <= 0) return;
+    if (root != g_ul_root) ui_find_layers(root);
+    int busy = (g_ul_osd && !U.get_visible(g_ul_osd)) || (g_ul_dialogs && U.get_visible(g_ul_dialogs)) ||
+               (g_ul_drawer && drawer_open(g_ul_drawer));
+    __atomic_store_n(&g_ui_busy, busy, __ATOMIC_RELAXED);
+    int want = __atomic_load_n(&g_bg_want, __ATOMIC_RELAXED);
+    if (want != g_bg_suppressed && g_ul_bg) {
+        if (want && !bg_wrap()) return;
+        if (want) g_bg_request = U.get_visible(g_ul_bg);
+        g_bg_suppressed = want;
+        g_bg_real(g_ul_bg, want ? 0 : g_bg_request);
+        TG_LOG(H, TG_INFO, "background %s", want ? "suppressed" : "restored");
+    }
+}
+
 /* ---- screenshot ----------------------------------------------------------- */
 
 /* 1 if [p, p+len) lies inside one readable mapping of this process. */
@@ -631,30 +813,47 @@ static void *worker(void *arg) {
     (void)arg;
     struct timespec ts = { 0, 20 * 1000 * 1000 };
     blending_set_fn bset = NULL;
+    int busy_published = 0;
     unlink(g_hidden);
+    unlink(g_busy_path);
     for (;;) {
         nanosleep(&ts, NULL);
         popup_poll();
-        /* while an app is in front (GUI hidden) it answers screenshots itself (tg_ui) */
-        if (!g_hidden_now && access(g_req, F_OK) == 0) { int sc = read_scale(); unlink(g_req); screencap(sc); }
+        /* while an app hides the GUI it answers screenshots itself (tg_ui) */
+        if (!(g_hidden_now && !g_alpha_now) && access(g_req, F_OK) == 0) { int sc = read_scale(); unlink(g_req); screencap(sc); }
 
-        int want = lease_held();
-        if (want == g_hidden_now) continue;
+        int alpha = lease_read();               /* -1: no lease */
+        int held = alpha >= 0;
+        /* ui_busy, for the lease's app: does a key it claims belong to the UI's menu now? */
+        int busy = held && __atomic_load_n(&g_ui_busy, __ATOMIC_RELAXED);
+        if (busy != busy_published) {
+            if (busy) { int fd = open(g_busy_path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644); if (fd >= 0) close(fd); }
+            else unlink(g_busy_path);
+            busy_published = busy;
+        }
+        if (held == g_hidden_now && (!held || alpha == g_alpha_now)) continue;
         int plane = g_gui_plane;
         void *h = g_gui_handle;
         if (plane < 0 || !h) continue;          /* GUI has not pushed a frame yet */
         if (!bset) bset = (blending_set_fn)dlsym(RTLD_DEFAULT, "duss_hal_display_plane_blending_set");
         if (!bset) { TG_LOG(H, TG_ERROR, "gui_hide: no blending_set"); ts.tv_sec = 1; continue; }
-        /* stock GUI blending: per-pixel alpha, gfx0 order 2, gfx1 order 1 */
-        gui_blend_t b = { 1, (unsigned char)(want ? 1 : 0), 0, 0, want ? 0u : 255u, 0,
+        /* stock GUI blending: per-pixel alpha, gfx0 order 2, gfx1 order 1; a lease adds a global
+         * alpha on top */
+        gui_blend_t b = { 1, (unsigned char)(held ? 1 : 0), 0, 0, held ? (unsigned)alpha : 255u, 0,
                           (unsigned char)(plane == 6 ? 1 : 2), { 0, 0 }, 0, 0, 0 };
         int r = bset(h, (signed char)plane, &b);
         if (r != 0) { TG_LOG(H, TG_WARN, "gui_hide: blending_set failed (%d)", r); continue; }
-        g_hidden_now = want;
-        if (want) {
-            int fd = open(g_hidden, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
-            if (fd >= 0) close(fd);
-            TG_LOG(H, TG_INFO, "GUI plane hidden");
+        __atomic_store_n(&g_alpha_now, held ? alpha : 0, __ATOMIC_RELAXED);
+        __atomic_store_n(&g_hidden_now, held, __ATOMIC_RELAXED);
+        __atomic_store_n(&g_bg_want, held && alpha > 0, __ATOMIC_RELAXED);
+        if (held) {
+            char ack[32], tmp[300];
+            int n = snprintf(ack, sizeof ack, "alpha=%d\n", alpha);
+            snprintf(tmp, sizeof tmp, "%s.tmp", g_hidden);
+            int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+            if (fd >= 0) { (void)!write(fd, ack, (size_t)n); close(fd); rename(tmp, g_hidden); }
+            if (alpha) TG_LOG(H, TG_INFO, "GUI plane at alpha %d (%d claimed keys)", alpha, g_nclaim);
+            else TG_LOG(H, TG_INFO, "GUI plane hidden");
         } else {
             unlink(g_hidden);
             unsigned long kept = __atomic_exchange_n(&g_kf_dropped, 0, __ATOMIC_RELAXED);
@@ -668,7 +867,7 @@ static void *worker(void *arg) {
 
 static unsigned long api_frames(void) { return __atomic_load_n(&g_frames, __ATOMIC_RELAXED); }
 static int api_gui_plane(void) { return g_gui_plane; }
-static int api_gui_hidden(void) { return g_hidden_now; }
+static int api_gui_hidden(void) { return g_hidden_now && !g_alpha_now; }
 /* ---- ui_post: functions to run on the UI thread --------------------------- */
 
 #define UI_QUEUE 16
@@ -705,6 +904,7 @@ __attribute__((visibility("default"))) int EwProcessSignals(void) {
         for (int i = 0; i < n; i++) q[i].fn(q[i].arg);
         if (n) r = 1;   /* something may have changed: let the loop update */
     }
+    ui_tick();
     return r;
 }
 
@@ -718,6 +918,7 @@ int tg_mod_init(const tg_host *host) {
     /* contract file names are relative to run/ and start with "display/" */
     snprintf(g_hide, sizeof g_hide, "%s/%s", run, strchr(TG_FILE_GUI_HIDE, '/') + 1);
     snprintf(g_hidden, sizeof g_hidden, "%s/%s", run, strchr(TG_FILE_GUI_HIDDEN, '/') + 1);
+    snprintf(g_busy_path, sizeof g_busy_path, "%s/%s", run, strchr(TG_FILE_UI_BUSY, '/') + 1);
     snprintf(g_req, sizeof g_req, "%s/%s", run, strchr(TG_FILE_SCREENCAP_REQ, '/') + 1);
     snprintf(g_cap, sizeof g_cap, "%s/%s", run, strchr(TG_FILE_SCREENCAP, '/') + 1);
     snprintf(g_pop, sizeof g_pop, "%s/%s", run, strchr(TG_FILE_POPUP, '/') + 1);

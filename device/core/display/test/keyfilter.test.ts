@@ -57,3 +57,12 @@ test("a read of only filtered keys keeps nothing (the reader then waits or gets 
   const [r] = run(["hidden 1", key(OK, 1), key(OK, 0), "read"]);
   assert.deepEqual(r, []);
 });
+
+test("UI shown with claimed keys: only those are kept from the UI, the others pass", () => {
+  const [shown, none] = run([
+    `claim ${OK} ${BACK}`, key(OK, 1), key(OK, 0), key(UP, 1), key(UP, 0), key(BACK, 1), key(BACK, 0), SYN, "read",
+    "claim", key(OK, 1), key(OK, 0), "read",
+  ]);
+  assert.deepEqual(shown, [`1 ${UP} 1`, `1 ${UP} 0`, "0 0 0"], "OK and Back are the app's");
+  assert.deepEqual(none, [`1 ${OK} 1`, `1 ${OK} 0`], "a UI menu is open: nothing is claimed");
+});

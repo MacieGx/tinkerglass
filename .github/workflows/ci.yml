@@ -36,24 +36,26 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
           SHA: ${{ github.event.pull_request.head.sha }}
         run: echo "TG_VERSION_SUFFIX=pr-${PR}-${SHA::7}" >> "$GITHUB_ENV"
-      # eyepiece-pc keeps a generated copy of the PC Display protocol; the two repositories change
-      # one after the other, so a difference is a warning, not a failure
-      - name: eyepiece-pc has the same PC Display protocol
+      # the schema is eyepiece-pc's; this repository keeps a copy and the nanopb code generated from
+      # it (./tg proto). The two repositories change one after the other: a difference is a warning
+      - name: The schema is the one of eyepiece-pc
         run: |
           if git clone --quiet --depth 1 https://github.com/zuim/eyepiece-pc "$RUNNER_TEMP/eyepiece-pc"; then
-            TG_PC_CHECKOUT="$RUNNER_TEMP/eyepiece-pc" ./node_modules/.bin/tsx --test --test-name-pattern="eyepiece-pc" host/cli/test/proto.test.ts ||
-              echo "::warning::eyepiece-pc's proto_gen.rs differs from mods/pcdisplay/protocol.json: ./tg build --pc=<eyepiece-pc checkout>, then commit it there"
-          else echo "::warning::could not clone eyepiece-pc to compare the protocol"; fi
+            diff -q "$RUNNER_TEMP/eyepiece-pc/contract/eyepiece-rpc.proto" mods/pcdisplay/eyepiece-rpc.proto ||
+              echo "::warning::mods/pcdisplay/eyepiece-rpc.proto differs from eyepiece-pc's: ./tg proto --from=<eyepiece-pc checkout>"
+          else echo "::warning::could not clone eyepiece-pc to compare the schema"; fi
       - name: Typecheck (host)
         run: pnpm typecheck
       - name: Tests (tgd state machine, install flow, planner, DUML)
         run: pnpm test
+      - name: Bridge tests (decoder queue, panes, colour conversion, USB pump, protocol against the host bridge)
+        run: bash mods/pcdisplay/bridge/tests/run.sh
       - name: Build device code, including experimental mods (compile check)
         run: ./tg build --experimental
       - name: Build the release bundle
         run: ./tg build
-      - name: Committed generated code is current (contract header, PC Display protocol; build and tests regenerate it)
-        run: git diff --exit-code device/sdk/tg_contract.h mods/pcdisplay/bridge/proto.h mods/pcdisplay/web/proto.ts
+      - name: Committed generated code is current (the contract header; the protobuf code is checked by the tests)
+        run: git diff --exit-code device/sdk/tg_contract.h
       - name: Check the web app (and its service worker, which has a tsconfig of its own)
         working-directory: host/web
         run: |
