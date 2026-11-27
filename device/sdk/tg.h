@@ -53,7 +53,10 @@ typedef struct tg_host {
     void (*log)(char level, const char *component, const char *fmt, ...)
         __attribute__((format(printf, 3, 4)));
 
-    /* Read config key of `mod` (NULL = this mod). Returns length, or -1 if unset. */
+    /* Read config key of `mod` (NULL = this mod): the stored value, checked against the mod's
+     * config in mod.json (an unknown choice or a bad number gives the default, numbers stay in
+     * their range), or the default when it is not set. Returns length, or -1 if the key is
+     * neither set nor in the schema. Reads the file each time: call it when the value is used. */
     int (*cfg_get)(const char *mod, const char *key, char *out, int outlen);
 
     /* Absolute path for `kind` of `mod` (NULL = this mod). Returns length or -1. */
@@ -68,6 +71,14 @@ typedef struct tg_host {
 /* Every mod exports this. Return 0 on success, negative on failure (logged;
  * the mod counts as not loaded and the start is reported unhealthy). */
 int tg_mod_init(const tg_host *host);
+
+/* Optional: called when this mod's settings (TG_CHANGED_CONFIG) or the files in its data folder
+ * (TG_CHANGED_DATA: added, replaced or removed) changed, by the app, the CLI or the goggles'
+ * settings screen. Runs on the loader's watcher thread, never the UI thread; a few hundred ms
+ * after the change. */
+#define TG_CHANGED_CONFIG 1
+#define TG_CHANGED_DATA 2
+void tg_mod_changed(int what);
 
 #define TG_LOG(h, lvl, ...) ((h)->log((lvl), (h)->mod_id, __VA_ARGS__))
 

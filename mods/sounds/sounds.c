@@ -13,9 +13,8 @@
  * Volume scales the duty of the notes we play (patterns.h, snd_duty); away
  * from 100 % Original's clicks are played by us from DJI's own patterns.
  *
- * The settings are live: the thread polls the config file's identity (4 times
- * a second, a stat), re-reads it when it changes and plays the new choice or
- * volume once as a preview, so the settings app needs no UI reload.
+ * The settings are live: the loader's change notice (tg_mod_changed) re-reads them and plays
+ * the new choice or volume once as a preview, so no UI reload is needed.
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 #include <dlfcn.h>
@@ -23,7 +22,6 @@
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -32,7 +30,6 @@
 
 TG_MOD("sounds");
 
-#define POLL_MS 250
 #define PREVIEW_WAV "2-ButtonAndSelectBox.wav"   /* what Original's preview asks DJI for */
 
 typedef int (*buzzer_play_fn)(unsigned int, const char *, bool, unsigned int);
@@ -46,7 +43,6 @@ static int g_volume = SND_VOL_DEFAULT;
 static buzzer_play_fn g_real_play;
 static get_instance_fn g_instance;   /* BuzzerManager::getInstance() */
 static play_back_fn g_play_back;     /* BuzzerManager::playBack(int, int, int) */
-static char g_conf[256];
 
 /* one pending request; a newer one replaces it (fast scrolling drops clicks
  * instead of queueing them) */
@@ -95,16 +91,6 @@ static void play(const snd_pattern *p) {
     }
 }
 
-/* The settings app replaces the file atomically (new inode), the CLI rewrites it. */
-static int conf_changed(struct stat *last) {
-    struct stat st;
-    if (stat(g_conf, &st) < 0) memset(&st, 0, sizeof st);
-    int changed = st.st_ino != last->st_ino || st.st_size != last->st_size ||
-                  st.st_mtim.tv_sec != last->st_mtim.tv_sec || st.st_mtim.tv_nsec != last->st_mtim.tv_nsec;
-    *last = st;
-    return changed;
-}
-
 static int read_choice(void) {
     char v[32];
     return H->cfg_get(NULL, "sound", v, sizeof v) > 0 ? snd_choice(v) : SND_ORIGINAL;
@@ -126,16 +112,10 @@ static void preview(void) {
 }
 
 static void *worker(void *arg) {
-    struct stat last;
-    memcpy(&last, arg, sizeof last);
+    (void)arg;
     for (;;) {
-        struct timespec t;
-        clock_gettime(CLOCK_MONOTONIC, &t);
-        t.tv_nsec += POLL_MS * 1000000L;
-        if (t.tv_nsec >= 1000000000L) { t.tv_sec++; t.tv_nsec -= 1000000000L; }
         pthread_mutex_lock(&g_mu);
-        while (!g_pending && !g_pending_stock)
-            if (pthread_cond_timedwait(&g_cv, &g_mu, &t)) break;
+        while (!g_pending && !g_pending_stock) pthread_cond_wait(&g_cv, &g_mu);
         const snd_pattern *p = g_pending;
         int stock = g_pending_stock;
         g_pending = NULL;
@@ -144,24 +124,24 @@ static void *worker(void *arg) {
 
         if (p) play(p);
         if (stock) buzzer_play(0, PREVIEW_WAV, false, 0);   /* g_choice is Original: goes to DJI */
-
-        if (!conf_changed(&last)) continue;
-        int c = read_choice(), v = read_volume();
-        if (c == __atomic_load_n(&g_choice, __ATOMIC_RELAXED) && v == __atomic_load_n(&g_volume, __ATOMIC_RELAXED)) continue;
-        __atomic_store_n(&g_choice, c, __ATOMIC_RELAXED);
-        __atomic_store_n(&g_volume, v, __ATOMIC_RELAXED);
-        TG_LOG(H, TG_INFO, "sound set: %s, volume %d %%", snd_choice_name(c), v);
-        preview();
     }
     return NULL;
+}
+
+/* The loader's notice: new settings. A new choice or volume plays once as a preview. */
+__attribute__((visibility("default"))) void tg_mod_changed(int what) {
+    if (!(what & TG_CHANGED_CONFIG) || !__atomic_load_n(&g_active, __ATOMIC_ACQUIRE)) return;
+    int c = read_choice(), v = read_volume();
+    if (c == __atomic_load_n(&g_choice, __ATOMIC_RELAXED) && v == __atomic_load_n(&g_volume, __ATOMIC_RELAXED)) return;
+    __atomic_store_n(&g_choice, c, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_volume, v, __ATOMIC_RELAXED);
+    TG_LOG(H, TG_INFO, "sound set: %s, volume %d %%", snd_choice_name(c), v);
+    preview();
 }
 
 __attribute__((visibility("default")))
 int tg_mod_init(const tg_host *host) {
     H = host;
-    if (H->path(TG_PATH_KIND_CONFIG, NULL, g_conf, sizeof g_conf) < 0) return -1;
-    static struct stat st0;
-    conf_changed(&st0);
     g_choice = read_choice();
     g_volume = read_volume();
 
@@ -182,7 +162,7 @@ int tg_mod_init(const tg_host *host) {
     pthread_attr_t a;
     pthread_attr_init(&a);
     pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
-    int r = pthread_create(&t, &a, worker, &st0);
+    int r = pthread_create(&t, &a, worker, NULL);
     pthread_attr_destroy(&a);
     if (r != 0) { TG_LOG(H, TG_ERROR, "no sound thread; all sounds stay stock"); return 0; }
 

@@ -17,9 +17,9 @@
  * Live: the home image shows a singleton bitmap object
  * (ZV902ResourcesBackgroundExternBitmap, what ZV902Resources_GetBackgroundExternalBitmap
  * returns). Its Reload (DuBitmapExternBitmap_Reload) posts a new load request for the same
- * name; when the image loader is done, the bitmap is swapped and the image repaints. A watcher
- * thread notices a new choice (or a new uploaded picture) and has
- * core.display run the Reload on the UI thread (Embedded Wizard is not thread-safe). `stat`
+ * name; when the image loader is done, the bitmap is swapped and the image repaints. The
+ * loader's change notice (tg_mod_changed) brings a new choice or a new uploaded picture, and
+ * core.display runs the Reload on the UI thread (Embedded Wizard is not thread-safe). `stat`
  * of the stock path is redirected too: the image loader's cache key includes the file's
  * size and time, so it changes with the picture served.
  *
@@ -35,7 +35,6 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
-#include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <unistd.h>
@@ -54,9 +53,8 @@ static char g_dir[256], g_conf[256], g_files[256];
 static int g_ready;                  /* tg_mod_init ran: only then is anything redirected */
 
 static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;        /* the settings below */
-static struct stat g_conf_st;
-static char g_picture[64], g_enabled[8];
-static int g_has_picture, g_has_enabled;
+static int g_choice;                 /* what is shown: decided at init and on every change notice */
+static long long g_stamp;            /* the uploaded picture's identity when g_choice was decided */
 
 static const char *const SOURCES[] = { "/system/etc/extern_bitmap/", "/etc/extern_bitmap/" };
 
@@ -71,27 +69,32 @@ static const char *choice_name(int c) {
     return c == BG_STOCK ? "DJI's" : c == BG_MINE ? "mine" : BG_PRESETS[c].name;
 }
 
-static void read_settings(void) {
-    g_has_picture = H->cfg_get(NULL, "picture", g_picture, sizeof g_picture) >= 0;
-    g_has_enabled = H->cfg_get(NULL, "enabled", g_enabled, sizeof g_enabled) >= 0;
+/* Is `key` in the config file itself, not just a default? (Settings from mod 2.x had no
+ * `picture`; remove with bg_decide's 2.x branch.) */
+static int stored(const char *key) {
+    FILE *f = fopen(g_conf, "re");
+    if (!f) return 0;
+    char line[256];
+    size_t kl = strlen(key);
+    int found = 0;
+    while (!found && fgets(line, sizeof line, f)) found = !strncmp(line, key, kl) && line[kl] == '=';
+    fclose(f);
+    return found;
 }
 
-/* The current choice; re-reads the settings when the file changed (the
- * settings app replaces it atomically, the CLI rewrites it). */
-static int current(int *changed) {
-    char mine[320];
+/* What to show for the settings and files as they are now. */
+static int decide(void) {
+    char mine[320], pic[64], en[8];
     snprintf(mine, sizeof mine, "%s/%s", g_dir, PICTURE);
     int have = access(mine, R_OK) == 0;
+    int hp = stored("picture") && H->cfg_get(NULL, "picture", pic, sizeof pic) >= 0;
+    int he = H->cfg_get(NULL, "enabled", en, sizeof en) >= 0;
+    return bg_decide(hp ? pic : NULL, he ? en : NULL, have);
+}
+
+static int current(void) {
     pthread_mutex_lock(&g_mu);
-    struct stat st;
-    if (stat(g_conf, &st) < 0) memset(&st, 0, sizeof st);
-    *changed = st.st_ino != g_conf_st.st_ino || st.st_size != g_conf_st.st_size ||
-               st.st_mtim.tv_sec != g_conf_st.st_mtim.tv_sec || st.st_mtim.tv_nsec != g_conf_st.st_mtim.tv_nsec;
-    if (*changed) {
-        g_conf_st = st;
-        read_settings();
-    }
-    int c = bg_decide(g_has_picture ? g_picture : NULL, g_has_enabled ? g_enabled : NULL, have);
+    int c = g_choice;
     pthread_mutex_unlock(&g_mu);
     return c;
 }
@@ -127,9 +130,7 @@ static int redirect(const char *path, char *out, size_t n) {
         size_t l = strlen(SOURCES[i]);
         if (strncmp(path, SOURCES[i], l)) continue;
         if (strcmp(path + l, PICTURE)) return 0;
-        int changed;
-        int pick = current(&changed);
-        if (changed) log_choice(pick);
+        int pick = current();
         if (pick == BG_STOCK) return 0;
         if (pick == BG_MINE) {
             snprintf(out, n, "%s/%s", g_dir, PICTURE);
@@ -210,24 +211,22 @@ static long long mine_stamp(void) {
     return (long long)st.st_mtim.tv_sec * 1000000000LL + st.st_mtim.tv_nsec + st.st_size;
 }
 
-/* Watches the choice; a new one is shown through the bitmap's Reload (on the UI thread). */
-static void *watch(void *arg) {
-    setpriority(PRIO_PROCESS, (id_t)gettid(), 10);
-    int shown = (int)(long)arg;
-    long long stamp = mine_stamp();
-    for (;;) {
-        usleep(500 * 1000);
-        int changed;
-        int c = current(&changed);
-        long long s = mine_stamp();
-        if (c == shown && !(c == BG_MINE && s != stamp)) continue;
-        log_choice(c);
-        shown = c;
-        stamp = s;
-        if (!g_reload || !g_display || g_display->ui_post(reload_on_ui, NULL) < 0)
-            TG_LOG(H, TG_WARN, "background: cannot refresh the picture now; it shows after the next UI start");
-    }
-    return NULL;
+/* The loader's notice: new settings or a new uploaded picture. A new choice (or a new picture
+ * while it is the choice) is shown through the bitmap's Reload, on the UI thread. */
+__attribute__((visibility("default"))) void tg_mod_changed(int what) {
+    (void)what;
+    if (!__atomic_load_n(&g_ready, __ATOMIC_ACQUIRE)) return;
+    int c = decide();
+    long long s = mine_stamp();
+    pthread_mutex_lock(&g_mu);
+    int same = c == g_choice && !(c == BG_MINE && s != g_stamp);
+    g_choice = c;
+    g_stamp = s;
+    pthread_mutex_unlock(&g_mu);
+    if (same) return;
+    log_choice(c);
+    if (!g_reload || !g_display || g_display->ui_post(reload_on_ui, NULL) < 0)
+        TG_LOG(H, TG_WARN, "background: cannot refresh the picture now; it shows after the next UI start");
 }
 
 __attribute__((visibility("default"))) int tg_mod_init(const tg_host *host) {
@@ -236,9 +235,9 @@ __attribute__((visibility("default"))) int tg_mod_init(const tg_host *host) {
     if (H->path(TG_PATH_KIND_CONFIG, NULL, g_conf, sizeof g_conf) < 0) return -1;
     if (H->path(TG_PATH_KIND_FILES, NULL, g_files, sizeof g_files) < 0) return -1;
     remove_drawn();
-    int changed;
-    int p = current(&changed);
-    log_choice(p);
+    g_choice = decide();
+    g_stamp = mine_stamp();
+    log_choice(g_choice);
     g_get_bitmap = (get_bitmap_fn)dlsym(RTLD_DEFAULT, "ZV902Resources_GetBackgroundExternalBitmap");
     g_reload = (reload_fn)dlsym(RTLD_DEFAULT, "DuBitmapExternBitmap_Reload");
     if (!g_get_bitmap) g_reload = NULL;
@@ -247,12 +246,5 @@ __attribute__((visibility("default"))) int tg_mod_init(const tg_host *host) {
         TG_LOG(H, TG_WARN, "background: no live refresh here (%s); a new choice shows after the next UI start",
                g_reload ? "no ui_post" : "bitmap symbols missing");
     __atomic_store_n(&g_ready, 1, __ATOMIC_RELEASE);
-    pthread_t t;
-    pthread_attr_t a;
-    pthread_attr_init(&a);
-    pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
-    if (pthread_create(&t, &a, watch, (void *)(long)p) != 0)
-        TG_LOG(H, TG_WARN, "no watcher thread; a new choice shows after the next UI start");
-    pthread_attr_destroy(&a);
     return 0;
 }

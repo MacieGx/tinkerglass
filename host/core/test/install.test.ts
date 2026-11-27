@@ -70,7 +70,7 @@ function goggles() {
   return new FakeGoggles(root);
 }
 
-test("fresh install: staged, committed, started, healthy; default config written", async () => {
+test("fresh install: staged, committed, started, healthy; no config written (the schema has the defaults)", async () => {
   const dev = goggles();
   const res = await install(dev, await bundle("0.1.0"), { mods: ["background"], bootStart: false }, { firmware: fw, target: "vendor", log: quiet });
   assert.equal(res.ok, true, res.error);
@@ -78,7 +78,7 @@ test("fresh install: staged, committed, started, healthy; default config written
   assert.equal(s?.version, "0.1.0");
   assert.equal(s?.session.running, true);
   assert.deepEqual(s?.mods?.map((m) => m.id), ["core.display", "background"]);
-  assert.equal(readFileSync(join(dev.root, "data/vendor/tinkerglass/config/background.conf"), "utf8"), "enabled=1\n");
+  assert.ok(!existsSync(join(dev.root, "data/vendor/tinkerglass/config/background.conf")));
   assert.ok(!existsSync(join(dev.root, "data/vendor/tinkerglass/stage")));
   assert.ok(!dev.commands.some((c) => /\/data\/local\/tmp|natartos/.test(c)), "nothing uses /data/local/tmp, no natartos lookup");
   assert.equal(dev.selinux, "Enforcing", "permissive only for the commit, enforcing again as after a boot");
@@ -145,6 +145,7 @@ test("an update that never gets healthy is rolled back", async () => {
 test("uninstall keeps settings, removes /vendor files", async () => {
   const dev = goggles();
   await install(dev, await bundle("0.1.0"), { mods: ["background"], bootStart: false }, { firmware: fw, target: "vendor", log: quiet });
+  writeFileSync(join(dev.root, "data/vendor/tinkerglass/config/background.conf"), "picture=Dusk\n");
   await uninstall(dev, false, fw, quiet);
   assert.ok(!existsSync(join(dev.root, "vendor/tinkerglass")));
   assert.ok(existsSync(join(dev.root, "data/vendor/tinkerglass/config/background.conf")));

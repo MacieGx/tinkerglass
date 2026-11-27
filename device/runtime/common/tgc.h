@@ -62,4 +62,40 @@ void tgc_json_str(FILE *f, const char *s);   /* quoted, escaped; NULL → null *
 int tgc_valid_relpath(const char *p);        /* [A-Za-z0-9._/-], no .., no leading / */
 int tgc_valid_token(const char *s, size_t max);  /* [A-Za-z0-9._+-] */
 
+/* ---- mod settings -------------------------------------------------------------------------
+ * One implementation for every reader and writer: the loader's cfg_get, the settings app,
+ * core.link and `tgd config`. The schema is the installed version's settings file (from each
+ * mod.json's config: "<type>\t<mod>\t<key>\t<default>\t<label>[\t<options>]", a field's
+ * "live\t<mod>\t<key>" right after it); the values live in config/<mod>.conf as key=value lines,
+ * only those set. A value is checked against its field: an unknown enum option, or a bool or
+ * number that is not one, becomes the default; numbers are clamped to their range. */
+#define TGC_CFG_KEY 40
+#define TGC_CFG_VALUE 96
+typedef struct {
+    char type[8];                        /* bool, int, enum, string */
+    char key[TGC_CFG_KEY];
+    char def[TGC_CFG_VALUE];
+    char label[64];
+    char opts[512];                      /* enum: "a|b|c"; int: "min|max|step[|unit]" */
+    int live;
+} tgc_cfg_field;
+
+/* The fields of one mod (of every mod with NULL), in schema order; how many (at most max), -1
+ * without a schema. */
+int tgc_cfg_fields(const char *mod, tgc_cfg_field *out, int max);
+/* One field; 1 found, 0 not. */
+int tgc_cfg_field_get(const char *mod, const char *key, tgc_cfg_field *f);
+/* The checked form of value v; returns 1 if it was replaced by the default. */
+int tgc_cfg_normalize(const tgc_cfg_field *f, const char *v, char *out, size_t n);
+/* The effective value: the stored one (checked) or the default; a key that is not in the schema
+ * but stored comes back as stored. Its length, or -1 if neither. */
+int tgc_cfg_get(const char *mod, const char *key, char *out, size_t n);
+/* Store some keys of one mod: checked, other lines kept, atomic, under a lock. A key that is not
+ * in the schema is refused (bad names it, errno ENOENT). *reload: a changed key is not live.
+ * 0, or -1 with errno. */
+int tgc_cfg_set(const char *mod, int count, const char *const *keys, const char *const *values,
+                int *reload, char *bad, size_t badn);
+/* The ids of the mods with settings, '\n'-separated; how many. */
+int tgc_cfg_mods(char *out, size_t n);
+
 #endif

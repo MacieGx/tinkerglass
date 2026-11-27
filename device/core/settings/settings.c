@@ -4,7 +4,7 @@
  * Reads the settings schema the host wrote into the installed version
  * (current/settings, from each mod's config in mod.json), shows the mods and
  * their settings with tg_ui, and saves every change to config/<id>.conf at
- * once. When something changed, leaving asks tgd to reload the UI
+ * once, through the writer every client shares (tgc_cfg_set). When something changed, leaving asks tgd to reload the UI
  * (run/reload.req), so the mods read their new settings; settings marked live
  * are picked up by their mod at once and need no reload.
  *
@@ -97,54 +97,18 @@ static int load_schema(void) {
     return 0;
 }
 
-static void conf_path(const modset_t *m, char *out, size_t n) {
-    char name[TXT + 8];
-    snprintf(name, sizeof name, "%s.conf", m->id);
-    tgc_join(out, n, TG_PATH_CONFIG, name);
-}
-
+/* the values as stored, checked, defaults filled in (the same reader as the mods' cfg_get) */
 static void load_values(modset_t *m) {
-    char p[TGC_PATH_MAX], buf[8192];
-    conf_path(m, p, sizeof p);
-    if (tgc_read(p, buf, sizeof buf) < 0) return;
-    char *save = NULL;
-    for (char *line = strtok_r(buf, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
-        char *eq = strchr(line, '=');
-        if (!eq) continue;
-        *eq = 0;
-        for (int i = 0; i < m->nf; i++)
-            if (!strcmp(m->f[i].key, line)) copy(m->f[i].value, eq + 1);
+    for (int i = 0; i < m->nf; i++) {
+        char v[TGC_CFG_VALUE];
+        if (tgc_cfg_get(m->id, m->f[i].key, v, sizeof v) >= 0) copy(m->f[i].value, v);
     }
 }
 
-/* Rewrite the conf: our keys with their values, every other line kept as is. */
-static int save_values(const modset_t *m) {
-    char p[TGC_PATH_MAX], old[8192] = "", out[8192];
-    conf_path(m, p, sizeof p);
-    tgc_read(p, old, sizeof old);
-    size_t len = 0;
-    int done[MAX_FIELDS] = { 0 };
-    char *save = NULL;
-    for (char *line = strtok_r(old, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
-        char *eq = strchr(line, '=');
-        int mine = -1;
-        if (eq) {
-            *eq = 0;
-            for (int i = 0; i < m->nf; i++) if (!strcmp(m->f[i].key, line)) mine = i;
-            *eq = '=';
-        }
-        if (mine >= 0) {
-            if (!done[mine]) len += (size_t)snprintf(out + len, sizeof out - len, "%s=%s\n", m->f[mine].key, m->f[mine].value);
-            done[mine] = 1;
-        } else {
-            len += (size_t)snprintf(out + len, sizeof out - len, "%s\n", line);
-        }
-        if (len >= sizeof out) return -1;
-    }
-    for (int i = 0; i < m->nf; i++)
-        if (!done[i]) len += (size_t)snprintf(out + len, sizeof out - len, "%s=%s\n", m->f[i].key, m->f[i].value);
-    if (len >= sizeof out) return -1;
-    return tgc_write_atomic(p, out, len, 0644);
+/* Store one field through the shared writer (checked, merged, atomic). */
+static int save_value(const modset_t *m, const field_t *f) {
+    const char *k = f->key, *v = f->value;
+    return tgc_cfg_set(m->id, 1, &k, &v, NULL, NULL, 0);
 }
 
 /* step a field: dir -1/+1; OK on a toggle flips it */
@@ -223,7 +187,7 @@ int main(void) {
             else if (k == TG_UI_DOWN) sel = (sel + 1) % m->nf;
             else if (k == TG_UI_LEFT || k == TG_UI_RIGHT || k == TG_UI_OK) {
                 change(&m->f[sel], k == TG_UI_LEFT ? -1 : 1);
-                if (save_values(m) == 0) {
+                if (save_value(m, &m->f[sel]) == 0) {
                     if (!m->f[sel].live) changed = 1;
                     tgc_log('I', "settings", "%s: %s=%s", m->id, m->f[sel].key, m->f[sel].value);
                 } else {

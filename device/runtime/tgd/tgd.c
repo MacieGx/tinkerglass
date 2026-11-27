@@ -14,6 +14,9 @@
  *   tgd leave-ram             end a RAM try now (as a restart would)
  *   tgd arm | disarm          boot start on/off (plants/removes the /cache trigger)
  *   tgd safe on|off           kill switch: no sessions at all while on
+ *   tgd config get <mod>      a mod's settings, defaults filled in
+ *   tgd config set <mod> k=v… change some (checked against the schema, merged, atomic); says
+ *                             whether a changed one needs a UI reload
  *   tgd journal <text>        add a line to the log (host actions)
  *
  * Every command prints one JSON object on stdout. SPDX-License-Identifier: AGPL-3.0-or-later
@@ -250,6 +253,56 @@ static int cmd_log(int lines) {
 
 static int ok(void) { fputs("{\"ok\":true}\n", stdout); return 0; }
 
+/* ---- settings: the same writer as the settings app and core.link (tgc_cfg_*) --------------- */
+
+static void print_config(const char *mod) {
+    tgc_cfg_field f[32];
+    int n = tgc_cfg_fields(mod, f, 32);
+    fputs("\"config\":{", stdout);
+    for (int i = 0; i < n; i++) {
+        char v[TGC_CFG_VALUE];
+        if (tgc_cfg_get(mod, f[i].key, v, sizeof v) < 0) v[0] = 0;
+        if (i) putchar(',');
+        tgc_json_str(stdout, f[i].key);
+        putchar(':');
+        tgc_json_str(stdout, v);
+    }
+    putchar('}');
+}
+
+/* tgd config get <mod> | set <mod> key=value ... */
+static int cmd_config(int argc, char **argv) {
+    if (argc < 4 || !tgc_valid_token(argv[3], 63)) return tgd_fail("usage: tgd config get <mod> | set <mod> key=value ...");
+    const char *mod = argv[3];
+    int reload = 0;
+    if (!strcmp(argv[2], "set")) {
+        enum { MAXK = 32 };
+        const char *keys[MAXK], *vals[MAXK];
+        static char kv[MAXK][TGC_CFG_KEY + TGC_CFG_VALUE];
+        int n = 0;
+        for (int i = 4; i < argc && n < MAXK; i++, n++) {
+            snprintf(kv[n], sizeof kv[n], "%s", argv[i]);
+            char *eq = strchr(kv[n], '=');
+            if (!eq || eq == kv[n]) return tgd_fail("expected key=value, got \"%s\"", argv[i]);
+            *eq = 0;
+            keys[n] = kv[n];
+            vals[n] = eq + 1;
+        }
+        char bad[TGC_CFG_KEY];
+        if (tgc_cfg_set(mod, n, keys, vals, &reload, bad, sizeof bad) < 0)
+            return bad[0] ? tgd_fail("%s has no setting \"%s\"", mod, bad) : tgd_fail("cannot save the settings of %s: %s", mod, strerror(errno));
+        tgc_log('I', "tgd", "settings of %s changed (%d key%s)%s", mod, n, n == 1 ? "" : "s", reload ? ", reload needed" : "");
+    } else if (strcmp(argv[2], "get")) {
+        return tgd_fail("usage: tgd config get <mod> | set <mod> key=value ...");
+    }
+    printf("{\"ok\":true,\"mod\":");
+    tgc_json_str(stdout, mod);
+    printf(",\"reload\":%s,", reload ? "true" : "false");
+    print_config(mod);
+    fputs("}\n", stdout);
+    return 0;
+}
+
 static int cmd_arm(int on) {
     char p[TGC_PATH_MAX];
     PJ(p, TG_PATH_STATE, TG_FILE_ARMED);
@@ -310,7 +363,8 @@ static int cmd_stop(void) {
 
 static void usage(void) {
     fputs("usage: tgd boot|start [--detach]|stop|status|log [-n N]|commit <stage> [--ram]|\n"
-          "           finalize|rollback|uninstall [--purge]|leave-ram|arm|disarm|safe on|off|usb [on|off]|journal <text>|version\n",
+          "           finalize|rollback|uninstall [--purge]|leave-ram|arm|disarm|safe on|off|usb [on|off]|\n"
+          "           config get|set <mod> [key=value ...]|journal <text>|version\n",
           stderr);
 }
 
@@ -343,6 +397,7 @@ int main(int argc, char **argv) {
     if (!strcmp(c, "disarm")) return cmd_arm(0);
     if (!strcmp(c, "safe") && argc >= 3) return cmd_safe(!strcmp(argv[2], "on"));
     if (!strcmp(c, "usb")) return cmd_usb(argc >= 3 ? argv[2] : NULL);
+    if (!strcmp(c, "config")) return cmd_config(argc, argv);
     if (!strcmp(c, "journal") && argc >= 3) {
         char msg[400] = "";
         for (int i = 2; i < argc; i++) {

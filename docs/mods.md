@@ -60,12 +60,16 @@ A mod needs code inside the stock UI or a program (or both). Modules whose id st
 - `int` settings are sliders on the goggles and in the app (`min`, `max`, `step`, optional
   `unit` such as `"%"`).
 - `config` keys land in `/data/vendor/tinkerglass/config/<id>.conf` as `key=value` (`bool` →
-  `1`/`0`); read them with `host->cfg_get()`. Settings belong on the goggles (see
-  architecture.md): the planned tinkerglass settings screen renders this schema there; until it
-  exists the app shows it as a form. Changing them restarts the mods, unless every changed
-  setting is `"live": true`: then the mod promises to notice the change itself (cheaply: stat
-  the config file from its own thread and re-read it when its inode, size or mtime changed, as
-  `mods/sounds` does), and the settings app, `tg config` and the web app save without a reload.
+  `1`/`0`), only those someone set. Read them with `host->cfg_get()`: it returns the stored value
+  checked against your `config` (an unknown choice or a bad number gives the default, numbers stay
+  in range) or the default, so a mod needs no defaults or fallbacks of its own. It reads the file
+  each time: call it when you use the value. Settings belong on the goggles (see architecture.md):
+  the settings app renders this schema there; the web app shows it as a form too. Changing them
+  reloads the UI with the mods, unless every changed setting is `"live": true`: then the mod
+  promises to apply the change itself. Export `void tg_mod_changed(int what)` to hear of it: the
+  loader calls it (on its watcher thread, a few hundred ms after the change) with
+  `TG_CHANGED_CONFIG` for new settings and `TG_CHANGED_DATA` when a file in your data folder was
+  added, replaced or removed (`mods/sounds` and `mods/background` do).
 - A program with `"use": ["ui"]` gets the UI toolkit (`device/lib/ui/tg_ui.h`): it owns the
   screen and the buttons while open, draws into a canvas, and gets keys by name. Preview its
   screens on the PC: build it with `-DTG_HOST` (see `device/core/settings/test`), run it with
@@ -82,8 +86,9 @@ A mod needs code inside the stock UI or a program (or both). Modules whose id st
 TG_MOD("my_mod");
 
 int tg_mod_init(const tg_host *h) {           /* called once, in preload order */
-    char v[8];
-    int on = h->cfg_get(NULL, "enabled", v, sizeof v) < 0 || v[0] == '1';
+    char v[8] = "";
+    h->cfg_get(NULL, "enabled", v, sizeof v);     /* the default when it is not set */
+    int on = v[0] == '1';
     TG_LOG(h, TG_INFO, "ready, enabled=%d", on);
     const tg_menu_api *menu = h->service_get(TG_SERVICE_MENU, TG_MENU_VERSION);
     /* menu->add(&(tg_menu_item){ ... .on_select = fn }) */

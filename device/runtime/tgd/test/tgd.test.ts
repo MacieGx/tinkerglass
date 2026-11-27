@@ -277,6 +277,43 @@ describe("commit", () => {
 
 // ---- boot and sessions ---------------------------------------------------------
 
+describe("config", () => {
+  const SETTINGS = ["tinkerglass-settings\t1", "mod\tdemo\tDemo", "enum\tdemo\tcolour\tteal\tColour\tteal|amber", "live\tdemo\tcolour",
+    "int\tdemo\tlevel\t5\tLevel\t0|9|1", "bool\tdemo\ton\t1\tOn"].join("\n") + "\n";
+  const withSettings = (r: Root) => {
+    const files: StageFile[] = [
+      { path: "bin/tgd", data: "tgd-binary", mode: "0755", label: "exec" },
+      { path: "lib/loader.so", data: "loader", label: "lib" },
+      { path: "core/display.so", data: "display", label: "lib" },
+      { path: "mods/demo/demo.so", data: "demo", label: "lib" },
+      { path: "boot.rc", data: "service tinkerglass_boot /x\n", label: "file" },
+      { path: "menu", data: "", label: "file" },
+      { path: "settings", data: SETTINGS, label: "file" },
+    ];
+    assert.equal(tgd(r, "commit", stage(r, { files })).ok, true);
+  };
+
+  test("get: the schema's defaults; set: checked, merged, atomic; says when a reload is needed", () => {
+    const r = makeRoot();
+    withSettings(r);
+    assert.deepEqual(tgd(r, "config", "get", "demo").config, { colour: "teal", level: "5", on: "1" });
+    const conf = join(r.dir, "data/vendor/tinkerglass/config/demo.conf");
+    writeFileSync(conf, "kept=yes\n");
+    let res = tgd(r, "config", "set", "demo", "colour=amber");
+    assert.deepEqual([res.ok, res.reload], [true, false], "a live setting");
+    res = tgd(r, "config", "set", "demo", "level=42", "on=off");
+    assert.deepEqual([res.ok, res.reload], [true, true]);
+    assert.deepEqual(res.config, { colour: "amber", level: "9", on: "0" }, "clamped, bool words understood");
+    assert.equal(readFileSync(conf, "utf8"), "kept=yes\ncolour=amber\nlevel=9\non=0\n");
+    writeFileSync(conf, "colour=purple\nlevel=x\n");
+    assert.deepEqual(tgd(r, "config", "get", "demo").config, { colour: "teal", level: "5", on: "1" }, "bad stored values read as the defaults");
+    res = tgd(r, "config", "set", "demo", "ghost=1");
+    assert.equal(res.ok, false);
+    assert.match(String(res.error), /no setting "ghost"/);
+    assert.equal(tgd(r, "config", "set", "demo", "novalue").ok, false);
+  });
+});
+
 describe("boot", () => {
   test("does nothing unless armed", async () => {
     const r = makeRoot();

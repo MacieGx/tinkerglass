@@ -88,19 +88,22 @@ export function menuText(mods: BundleMod[]): string {
  *   enum  <id> <key> <default> <label> <option|option|…>
  *   int   <id> <key> <default> <label> <min|max|step[|unit]>   (a slider on the goggles)
  *   live  <id> <key>        after its field: the mod applies it by itself, no reload
- * String settings are left out (no keyboard on the goggles). Readers skip
+ *   string <id> <key> <default> <label>   (not shown on the goggles: no keyboard there)
+ * Readers skip
  * lines they don't know, so a new line kind needs no new version.
  */
 export function settingsText(mods: BundleMod[]): string {
   const lines = ["tinkerglass-settings\t1"];
   for (const m of mods) {
-    const fields = Object.entries(m.manifest.config ?? {}).filter(([, f]) => f.type !== "string");
+    const fields = Object.entries(m.manifest.config ?? {});
+    const clean = (v: unknown) => String(v).replace(/[\t\r\n]/g, " ");
     if (!fields.length) continue;
     const id = m.manifest.id;
     lines.push(["mod", id, m.manifest.name.replace(/[\t\r\n]/g, " ")].join("\t"));
     for (const [k, f] of fields) {
       if (f.type === "bool") lines.push(["bool", id, k, f.default ? "1" : "0", f.label].join("\t"));
       else if (f.type === "enum") lines.push(["enum", id, k, String(f.default), f.label, (f.options ?? []).join("|")].join("\t"));
+      else if (f.type === "string") lines.push(["string", id, k, clean(f.default), clean(f.label)].join("\t"));
       else lines.push(["int", id, k, String(f.default), f.label,
         [f.min ?? 0, f.max ?? 100, f.step ?? 1, ...(f.unit ? [f.unit] : [])].join("|")].join("\t"));
       if (f.live) lines.push(["live", id, k].join("\t"));
