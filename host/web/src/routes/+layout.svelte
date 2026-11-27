@@ -57,7 +57,8 @@
       tinkerglass
     </a>
     <!-- the app is the centrepiece: always in the middle, the same on every page; it is lit
-         while you are in it, and a green dot says the mods run -->
+         while you are in it, and a green dot on its corner says the mods run (the dot is out of
+         the layout flow, so the header never changes size or moves) -->
     <a class="app" href={resolve("/app")} aria-current={here("/app/")}>
       <Icon name={connection.connected ? "monitor" : "plug"} size={18} /> App
       {#if running}<span class="dot live" title="The mods are running"></span><span class="sr">(the mods are running)</span>{/if}
@@ -92,7 +93,7 @@
     </div>
     <!-- toolya's attribution must stay in the footer (its AGPL section 7(b) term, see NOTICE) -->
     <p class="fine muted">
-      tinkerglass is free software (AGPL-3.0), based on toolya — <a href="https://toolya.dev">https://toolya.dev</a> — and natartos by grom-labs.
+      tinkerglass is free software (AGPL-3.0), based on toolya — <a class="plain" href="https://toolya.dev">https://toolya.dev</a> — and natartos by grom-labs.
       Not affiliated with, authorized, or endorsed by DJI. No tracking, no third-party requests.
     </p>
   </div>
@@ -129,15 +130,15 @@
   nav a { color: var(--muted); text-decoration: none; font-weight: 600; padding: 8px 12px; border-radius: 8px; transition: background-color 0.15s, color 0.15s; }
   nav a:hover { color: var(--ink); background: var(--accent-soft); }
   nav a[aria-current="page"] { color: var(--accent); background: var(--accent-soft); }
-  .app { display: inline-flex; align-items: center; gap: 8px; padding: 10px 26px; border-radius: 999px; font-weight: 720; font-size: 16px; text-decoration: none;
+  .app { position: relative; display: inline-flex; align-items: center; gap: 8px; padding: 10px 26px; border-radius: 999px; font-weight: 720; font-size: 16px; text-decoration: none;
     background: var(--accent) var(--grad); color: var(--accent-ink); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.2), var(--glow);
     transition: box-shadow 0.2s, transform 0.15s, filter 0.15s; }
   .app:hover { filter: brightness(1.08) saturate(1.1); transform: translateY(-1px); }
   .app:active { transform: translateY(0); }
   /* on its page: a ring in the header's colour, then the accent */
   .app[aria-current="page"] { box-shadow: 0 0 0 3px var(--surface), 0 0 0 5px var(--accent), var(--glow); }
-  /* running: a bright green dot with a white rim, visible on either end of the gradient */
-  .app .dot { color: #3ee08a; width: 9px; height: 9px; outline: 2px solid rgb(255 255 255 / 0.9); }
+  /* running: a bright green dot with a white rim on the pill's corner */
+  .app .dot { position: absolute; top: 3px; right: 3px; color: #3ee08a; width: 10px; height: 10px; outline: 2px solid rgb(255 255 255 / 0.9); }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   main { min-height: 62vh; }
   footer { border-top: 1px solid var(--line); margin-top: 56px; background: linear-gradient(180deg, var(--surface-2), var(--bg) 70%); position: relative; }
@@ -149,6 +150,7 @@
   .col a { text-decoration: none; font-weight: 580; }
   .col a:hover { text-decoration: underline; }
   .col .muted { font-weight: 400; }
+  .fine a.plain { color: inherit; text-decoration: underline; }
   .fine { font-size: 12.5px; max-width: 90ch; padding-top: 16px; border-top: 1px solid var(--line); }
   @media (max-width: 600px) {
     .preview { font-size: 14px; padding-block: 4px; }

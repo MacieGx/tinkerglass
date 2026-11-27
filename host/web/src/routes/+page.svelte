@@ -11,7 +11,7 @@
   const safety: { icon: IconName; title: string; text: string }[] = [
     { icon: "shield", title: "Never touches the system", text: "tinkerglass adds its own files next to DJI's software and changes none of DJI's." },
     { icon: "refresh", title: "Falls back by itself", text: "If a mod crashes, the goggles return to their normal menu and the app tells you which mod it was." },
-    { icon: "power", title: "You decide what stays", text: "Mods run until you power off. Starting them automatically is a separate switch, and it steps aside when something looks wrong." },
+    { icon: "power", title: "You decide what stays", text: "Mods run until you power off. Starting them automatically is a separate switch, and it turns itself off when something looks wrong." },
     { icon: "trash", title: "Removable in one click", text: "Uninstall puts the goggles back as they were. Your settings can be kept for later." },
   ];
 </script>

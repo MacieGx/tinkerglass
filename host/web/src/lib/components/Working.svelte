@@ -29,7 +29,8 @@
 {#if tl && est && slim}
   <div class="slim" role="status">
     <span class="spin"></span>
-    <span class="txt"><strong>Final health check</strong> <span class="muted">· {left ? `about ${left} left` : "estimating…"}</span></span>
+    <span class="txt"><strong>Making sure the mods stay up</strong> <span class="muted">· {left ? `about ${left} left` : "estimating…"}</span></span>
+    <span class="muted small why">If they crash in this time, the previous version comes back by itself.</span>
     <span class="bar-s"><span style="width: {Math.round(fraction * 100)}%"></span></span>
   </div>
 {:else if tl && est}
@@ -118,6 +119,7 @@
   .compact .left { font-size: 11px; }
   .compact .steps li { padding: 3px 0; }
   .slim { display: grid; grid-template-columns: auto 1fr; gap: 6px 10px; align-items: center; font-size: 14px; padding: 12px 14px; border-radius: var(--r-sm); background: var(--surface-2); }
+  .slim .why { grid-column: 1 / -1; }
   .slim .bar-s { grid-column: 1 / -1; height: 4px; border-radius: 99px; background: var(--line); overflow: hidden; }
   .slim .bar-s span { display: block; height: 100%; background: var(--accent) var(--grad); transition: width 0.6s; }
   @media (max-width: 700px) {

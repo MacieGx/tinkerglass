@@ -14,7 +14,7 @@ export const STEPS: { key: StepKey; label: string }[] = [
   { key: "upload", label: "Upload the mods" },
   { key: "commit", label: "Install" },
   { key: "start", label: "Start the mods" },
-  { key: "health", label: "Health check" },
+  { key: "health", label: "Check the mods stay up" },
 ];
 
 /** Seconds the short steps usually take (a few shell round trips each); `finish` comes after

@@ -44,7 +44,7 @@
         <div class="stack tight">
           <h2>{titles[phase]}</h2>
           <p class="muted">
-            {#if phase === "running" && app.finalCheck}Find them in the goggles' menu. A last check runs for about 30 s; if the mods fail it, the previous version comes back by itself.
+            {#if phase === "running" && app.finalCheck}Find them in the goggles' menu. For about half a minute they are being watched; if they crash, the previous version comes back by itself.
             {:else if phase === "running"}Find them in the goggles' menu{s?.ram ? " until the goggles restart (this is a try)" : app.bootState === "on" ? ", now and after every power-on" : " until you switch the goggles off"}.
             {:else if phase === "starting"}The goggles' menu is restarting with the mods.
             {:else if phase === "paused"}The kill switch is on (<code>tg safe on</code>): no mods start, not even at power-on.
@@ -53,13 +53,15 @@
         </div>
       </div>
       <div class="row acts">
-        {#if phase === "paused"}
-          <button class="primary" onclick={() => app.safeMode(false)} disabled={!!app.busy}><Icon name="play" size={18} /> Resume mods</button>
+        {#if app.busy}
+          <span class="muted small" role="status">{app.busy}…</span>
+        {:else if phase === "paused"}
+          <button class="primary" onclick={() => app.safeMode(false)}><Icon name="play" size={18} /> Resume mods</button>
         {:else if phase === "stopped"}
-          <button class="primary" onclick={app.restart} disabled={!!app.busy}><Icon name="play" size={18} /> Start mods</button>
+          <button class="primary" onclick={app.restart}><Icon name="play" size={18} /> Start mods</button>
         {:else}
-          <button onclick={app.restart} disabled={!!app.busy}><Icon name="refresh" size={18} /> Restart</button>
-          <button onclick={app.stop} disabled={!!app.busy}><Icon name="stop" size={18} /> Stop</button>
+          <button onclick={app.restart}><Icon name="refresh" size={18} /> Restart</button>
+          <button onclick={app.stop}><Icon name="stop" size={18} /> Stop</button>
         {/if}
       </div>
     </div>
@@ -73,7 +75,7 @@
       <Icon name="plug" size={15} />
       <span>Connected over USB.</span>
       <button class="link" onclick={app.disconnect} disabled={!!app.busy}>Disconnect</button>
-      <span class="muted">Only lets go of the USB connection, so other programs can use it. Nothing on the goggles changes.</span>
+      <span class="muted">Disconnect only lets go of USB/ADB, so other programs can use the goggles. It changes nothing on them: the mods, start at power-on and all settings stay as they are.</span>
     </div>
   </div>
 
