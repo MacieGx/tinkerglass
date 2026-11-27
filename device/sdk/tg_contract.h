@@ -55,6 +55,7 @@
 #define TG_FILE_JOURNAL "journal"
 #define TG_FILE_GUI_HIDE "display/gui_hide"
 #define TG_FILE_GUI_HIDDEN "display/gui_hidden"
+#define TG_FILE_UI_BUSY "display/ui_busy"
 #define TG_FILE_SCREENCAP_REQ "display/screencap.req"
 #define TG_FILE_SCREENCAP "display/screencap.bgra"
 #define TG_FILE_LAUNCH_REQ "menu/launch.req"

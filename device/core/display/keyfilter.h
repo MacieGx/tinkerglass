@@ -7,7 +7,8 @@
  * settings, behind the app. core.display filters the UI's own reads instead:
  *
  *  - only the watched keys (the contract's buttons); other input passes;
- *  - while an app is in front, presses and repeats are dropped;
+ *  - presses and repeats of the keys an app takes now are dropped: all of
+ *    them while the GUI is hidden, the app's claimed keys while it shows;
  *  - a release passes only if the UI got the press, so the UI never thinks a
  *    key is still down (e.g. the OK that launched the app) and never sees a
  *    release without its press.
@@ -42,8 +43,8 @@ static inline void kf_set_down(kf_state *s, unsigned code, int on) {
 }
 
 /* Filter n input events in place; returns how many are left (in order).
- * hidden: an app is in front. */
-static inline size_t kf_filter(kf_state *s, struct input_event *ev, size_t n, int hidden,
+ * drop: the watched keys whose presses the UI must not get now. */
+static inline size_t kf_filter(kf_state *s, struct input_event *ev, size_t n, const unsigned *drop, int ndrop,
                                const unsigned *codes, int ncodes) {
     size_t out = 0;
     for (size_t i = 0; i < n; i++) {
@@ -53,7 +54,7 @@ static inline size_t kf_filter(kf_state *s, struct input_event *ev, size_t n, in
             if (e->value == 0) {                 /* release: only after a press the UI got */
                 keep = kf_is_down(s, e->code);
                 kf_set_down(s, e->code, 0);
-            } else if (hidden) {                 /* press or repeat behind an app */
+            } else if (kf_watched(e->code, drop, ndrop)) {   /* press or repeat the app takes */
                 keep = 0;
             } else if (e->value == 1) {
                 kf_set_down(s, e->code, 1);

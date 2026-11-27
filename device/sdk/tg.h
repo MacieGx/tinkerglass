@@ -100,7 +100,7 @@ typedef struct tg_menu_api {
 typedef struct tg_display_api {
     unsigned long (*frames)(void);   /* frames the GUI pushed since start */
     int (*gui_plane)(void);          /* GUI plane id, -1 until the first frame */
-    int (*gui_hidden)(void);         /* 1 while an app holds the GUI-hide lease */
+    int (*gui_hidden)(void);         /* 1 while an app hides the GUI (its lease at alpha 0) */
     /* Version 2. Run fn(arg) once on the UI's own thread (Embedded Wizard is not thread-safe:
      * DJI's widget objects may only be touched there), soon: between two batches of the UI's
      * signals. From any thread; fn must not block. 0 = queued, -1 = queue full. */
