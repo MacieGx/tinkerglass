@@ -23,6 +23,7 @@
  *
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+#include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/wait.h>
@@ -103,6 +104,11 @@ void usb_mode_start(void) {
     if (c > 0) { waitpid(c, NULL, 0); return; }
     /* child: detach once more so the supervisor never has to reap it */
     if (fork() != 0) _exit(0);
+    /* it may run for ~15 s: hold none of the session's files, above all not its lock (flock
+     * locks are shared across fork), or the next start in that time finds a session running */
+    for (int fd = 3; fd < 1024; fd++) close(fd);
+    int null = open("/dev/null", O_RDWR | O_CLOEXEC);
+    if (null >= 0) { dup2(null, 0); dup2(null, 1); dup2(null, 2); if (null > 2) close(null); }
     enter();
     _exit(0);
 }
