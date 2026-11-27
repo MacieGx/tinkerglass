@@ -21,9 +21,9 @@ function copy(): string {
   return root;
 }
 
-test("the generated protobuf code belongs to the schema (run ./tg proto if not)", () => {
+test("the generated protobuf code belongs to the schema (run ./tg dev proto if not)", () => {
   const s = protoStatus(REPO);
-  assert.ok(s.current, `${s.problem}: run ./tg proto`);
+  assert.ok(s.current, `${s.problem}: run ./tg dev proto`);
 });
 
 test("a changed schema or options file makes the generated code stale", () => {

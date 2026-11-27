@@ -4,12 +4,14 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { after, before, test } from "node:test";
+import { linuxC } from "../../testing.ts";
 import { fileURLToPath } from "node:url";
 import { buildHostTgd } from "../../../device/runtime/tgd/test/hostbuild.ts";
 import { readBundle, sha256Hex, writeBundle, type BundleMeta, type FileEntry } from "../src/bundle.ts";
 import { validateManifest, configText, needsReload, parseConfig, type Manifest } from "../src/manifest.ts";
 import { defaultSelection, makePlan, menuText, resolveSelection, updateFor } from "../src/plan.ts";
+
+const { after, before, test } = linuxC;
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const TMP = mkdtempSync(join(tmpdir(), "plan-"));

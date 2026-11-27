@@ -22,7 +22,7 @@ jobs:
       - run: pnpm test
       - name: Version matches the tag
         run: test "v$(node -p 'require("./package.json").version')" = "${GITHUB_REF_NAME}"
-      - run: ./tg build
+      - run: ./tg dev build
       - run: ./tg web --build && (cd host/web/build && zip -qr "$GITHUB_WORKSPACE/out/tinkerglass-site-${GITHUB_REF_NAME}.zip" .)
       # Build provenance: links each release file to this commit and workflow run; anyone can check
       # a download with `gh attestation verify <file> -R <owner>/<repo>`. No signing keys to keep.

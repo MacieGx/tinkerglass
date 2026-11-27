@@ -1,4 +1,4 @@
-// boot.rc repeats the contract's USB mode values; tg build refuses a drift.
+// boot.rc repeats the contract's USB mode values; tg dev build refuses a drift.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";

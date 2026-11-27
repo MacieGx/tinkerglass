@@ -5,10 +5,10 @@
 | Tool | Why |
 |---|---|
 | Node ≥ 24 and pnpm | host code, web app, `./tg` (`pnpm install` once) |
-| Android NDK r25+ | only to compile the code that runs on the goggles (`ANDROID_NDK_HOME`, or the newest `~/Android/Sdk/ndk/*`; Windows: `%LOCALAPPDATA%\Android\Sdk\ndk\<version>`, where the zip from developer.android.com can simply be unpacked). Without it, `./tg web` and `./tg push --pr=<n>` use the bundle CI built |
+| Android NDK r25+ | only to compile the code that runs on the goggles (`ANDROID_NDK_HOME`, or the newest `~/Android/Sdk/ndk/*`; Windows: `%LOCALAPPDATA%\Android\Sdk\ndk\<version>`, where the zip from developer.android.com can simply be unpacked). Without it, `./tg web` and `./tg dev push --pr=<n>` use the bundle CI built |
 | adb (platform-tools) | talking to the goggles from the CLI |
-| gh | `./tg push --pr=<n>`, `./tg web` without an NDK |
-| a C compiler | host tests of `tgd` (Linux or macOS) |
+| gh | `./tg dev push --pr=<n>`, `./tg web` without an NDK |
+| a C compiler on Linux, or Docker/Podman | the host tests of the C code (`tgd`, hub, link, core modules, bridge): `./tg dev test` runs them natively on Linux with a C compiler, elsewhere in a container (`host/dev/Dockerfile`); without either they are reported as skipped |
 
 `./tg doctor` says what is missing (and checks the goggles when connected). Without the NDK you can still work on the web app: `./tg web`
 downloads the bundle CI built for the current commit.
@@ -20,9 +20,10 @@ Linux, USB access for the browser and adb (`/etc/udev/rules.d/51-dji-goggles.rul
 SUBSYSTEM=="usb", ATTR{idVendor}=="2ca3", MODE="0660", TAG+="uaccess"
 ```
 
-Windows: `tg` runs as `tg.cmd` (`.\tg build`, …) or `pnpm tg …` anywhere; build, the device
-commands and `tg web` work. `pnpm test` compiles `tgd` for the host and needs Linux or macOS (WSL
-works).
+Windows: `tg` runs as `tg.cmd` (`.\tg dev build`, …) or `pnpm tg …` anywhere; build, the device
+commands and `tg web` work. `pnpm test` runs here too, but skips (and says so) every test that
+compiles C for the host: those need a C compiler, most of them also Linux. `./tg dev test` runs
+them in the container (Docker Desktop or Podman); nothing else (no WSL setup, no local gcc) is needed.
 
 The browser and `tg connect` (through the `usb` package, which is libusb) can only open the DUML
 interface (interface 4) when Windows has bound it to **WinUSB**. DJI Assistant installs
@@ -41,38 +42,40 @@ program at a time open an interface: the browser cannot use ADB while an `adb` s
 
 ## Commands
 
-`./tg help` lists them all. Every command takes `--json`.
+`./tg help` lists them all. Every command takes `--json`. The ones for developing tinkerglass
+itself (build this tree, try it in RAM, drive the goggles, test) are grouped under `tg dev`; their
+old top-level names (`tg build`, `tg push`, …) still work but are no longer listed.
 
 | Command | Does |
 |---|---|
-| `./tg build [--only=a,b] [--experimental]` | compile everything, write `out/tinkerglass-<version>.zip` (regenerates `device/sdk/tg_contract.h` from `contract/` first) |
+| `./tg dev build [--only=a,b] [--experimental]` | compile everything, write `out/tinkerglass-<version>.zip` (regenerates `device/sdk/tg_contract.h` from `contract/` first) |
 | `./tg web [--bundle=zip] [--build] [--base=/x]` | start the app with the working tree's bundle (or build the static site) |
 | `./tg web --pr=<n>` | serve the site CI built for pull request n on `localhost:2xxxx` (its own origin) |
 | `./tg connect [--scan]` | enable ADB over USB (only the firmware's known command; `--scan` also tries unknown ones); SELinux stays as it is |
 | `./tg status` / `./tg doctor` | what is installed and running / read-only checks of this machine's tools and the goggles |
-| `./tg push [mod...] [--pr=<n>] [--permissive] [--verbose]` | install the working tree (or a PR's CI bundle) to RAM (a reboot undoes it), wait for health, list SELinux denials, then enforcing as after a boot. A running session switches to the new version in place (no stock UI, no settle wait) unless tgd itself changed. Progress lines carry the seconds since the command started; `--verbose` lists every built file |
-| `./tg push --undo` | end the RAM try now, as a restart would: stock UI back, the version on `/vendor` current again |
+| `./tg dev push [mod...] [--pr=<n>] [--permissive] [--verbose]` | install the working tree (or a PR's CI bundle) to RAM (a reboot undoes it), wait for health, list SELinux denials, then enforcing as after a boot. A running session switches to the new version in place (no stock UI, no settle wait) unless tgd itself changed. Progress lines carry the seconds since the command started; `--verbose` lists every built file |
+| `./tg dev push --undo` | end the RAM try now, as a restart would: stock UI back, the version on `/vendor` current again |
 | `./tg install [--mods=a,b] [--boot-start] [--pr=<n>] [--permissive] [--replace-natartos]` | real install on `/vendor`; `--replace-natartos`: the one-time migration from natartos (removes it and its leftovers; the web app always does it) |
-| `./tg start [--full] [--permissive]` / `./tg stop` / `./tg safe on\|off` | session control (exactly as at boot), kill switch; `start` reloads a running session's UI (`--full`: stop and start anew) |
-| `./tg open <entry\|mod> [--args="..."] [--snap=ui.png]` | start a mod's app as a tap in the goggles' menu does (core.menu's launch request: the UI's SELinux domain, so e.g. PC Display gets the hub) |
-| `./tg boot on\|off` | boot start: plant/remove the `/cache` trigger; `on` also re-arms after boot start paused itself (see safety.md) |
+| `./tg start [--full] [--permissive]` / `./tg stop` | session control (exactly as at boot); `start` reloads a running session's UI (`--full`: stop and start anew) |
+| `./tg dev open <entry\|mod> [--args="..."] [--snap=ui.png]` | start a mod's app as a tap in the goggles' menu does (core.menu's launch request: the UI's SELinux domain, so e.g. PC Display gets the hub) |
+| `./tg boot on\|off\|never` | start at power-on: `on` plants the `/cache` trigger (also re-arms after boot start paused itself, see safety.md), `off` removes it (sessions only when started), `never` is the kill switch: no session at all, at power-on or by hand (a running one stops), until `on` or `off` |
 | `./tg usb [on\|off]` | the USB mode at boot start (control 0, control 1 and video next to DJI's interfaces; ADB without a DUML enable): on by default, applies at the next boot start; without an argument it shows the state (architecture.md, "USB mode") |
 | `./tg rollback` | swap back to the previous version |
 | `./tg logs [-f] [--mod=<id>] [--since=90s\|5m\|session\|<date>] [--grep=<regex>] [--all] [--bridge] [--report=file.json]` | the goggles' log; `--all`: one timeline in wall time with the PC Display bridge (`B`) and kernel (`K`, periodic chatter left out) logs; `--since=session`: from the running session's start; `--report`: every log, whole, as JSON (what the app's "Download report" saves) |
 | `./tg config <mod> [k=v...]` | show or change settings |
-| `./tg snap [file.png] [--scale=2]` / `./tg shell [--permissive] [cmd]` | screenshot of the UI (GUI plane; refused when the UI has drawn nothing since it started, never a stale picture) / root shell, stdout and stderr together, the exit code shown; `--permissive`: in a short permissive window, for what the shell may not do under enforcing (kill a session process, read or remove files with other labels) |
-| `./tg key DOWN DOWN OK [--snap=ui.png]` | press buttons (BACK, OK, UP, DOWN, LEFT, RIGHT), optionally screenshot afterwards |
+| `./tg dev snap [file.png] [--scale=2]` / `./tg dev shell [--permissive] [cmd]` | screenshot of the UI (GUI plane; refused when the UI has drawn nothing since it started, never a stale picture) / root shell, stdout and stderr together, the exit code shown; `--permissive`: in a short permissive window, for what the shell may not do under enforcing (kill a session process, read or remove files with other labels) |
+| `./tg dev key DOWN DOWN OK [--snap=ui.png]` | press buttons (BACK, OK, UP, DOWN, LEFT, RIGHT), optionally screenshot afterwards |
 | `./tg uninstall [--purge] [--permissive]` | remove everything (settings kept unless `--purge`) |
 
 ## Testing a branch or a PR
 
 - Your own checkout: `./tg web` (one command), then Connect and "Just try it" in the browser,
-  or `./tg push` from the CLI. Without goggles, `/app/?demo=<screen>` on the dev server shows
+  or `./tg dev push` from the CLI. Without goggles, `/app/?demo=<screen>` on the dev server shows
   each screen with made-up state (`install`, `upload`, `settle`, `health`, `final`, `overview`,
   `boot-on`, `boot-paused`, `crash`, `update`, `error`, `fwdialog`, `natartos`, `connecting`,
   `needclick`, `disconnected`; append `-untested` for the firmware warning, `#logs`/`#more` for a tab).
 - Someone's PR, no checkout: `./tg web --pr=<n>` serves the site CI built for it (Connect, then
-  "Try"), or `./tg push --pr=<n>` installs its bundle from the CLI. Both install into RAM; restarting
+  "Try"), or `./tg dev push --pr=<n>` installs its bundle from the CLI. Both install into RAM; restarting
   the goggles brings back the previous state. Each PR gets its own localhost port, so it never
   shares the browser's USB permission or stored ADB key with your own dev server.
 
@@ -81,7 +84,7 @@ program at a time open an interface: the browser cannot use ADB while an `adb` s
 - [ci.yml](../.github/workflows/ci.yml): checks, tests, device build, static site; artifacts
   `bundle` and `site`. It runs once per push to a pull request and on main; a branch without a PR
   runs by hand (`gh workflow run ci.yml --ref <branch>`). PR builds are versioned
-  `<version>-pr-<n>-<commit>` (`TG_VERSION_SUFFIX`; locally `./tg build` leaves it off), so the
+  `<version>-pr-<n>-<commit>` (`TG_VERSION_SUFFIX`; locally `./tg dev build` leaves it off), so the
   goggles, the logs and the app's update check never mix them up with a release or another push.
 - Release: bump `version` in `package.json`, tag `v<version>`, push the tag →
   [release.yml](../.github/workflows/release.yml). Every release file gets a build-provenance attestation: `gh attestation verify tinkerglass-<v>.zip -R
@@ -176,7 +179,7 @@ SELinux is enforcing as after a boot, with short permissive windows only where t
   The host switches back to enforcing as soon as `tgd` has detached; `tgd` first stops the stock
   UI (a second or more), so the modded UI and the mods start enforcing;
 - an install's commit (`/vendor` remount, labels, the RAM tmpfs) and arming;
-- `/cache` writes (`tg boot on|off`, `tg safe on|off`: the trigger is `cache_file`) and
+- `/cache` writes (`tg boot on|off|never`: the trigger is `cache_file`) and
   `tg rollback` (`/vendor` remount).
 
 Status, logs, snap, key and stop work from the ADB shell under enforcing (the data tree and its
@@ -188,12 +191,12 @@ once (in the app: the Developer section's "Leave SELinux permissive"). A failed 
 permissive for debugging. Connecting changes nothing. Only the boot path itself (trigger, init,
 charger boots, timing) still needs a power-cycle.
 
-With a session running (`./tg push`):
+With a session running (`./tg dev push`):
 
 ```sh
-./tg key OK --snap=ui.png          # open the menu, screenshot (960x540 by default with --snap)
-./tg key DOWN DOWN --snap=ui.png   # move, look again
-./tg key BACK
+./tg dev key OK --snap=ui.png          # open the menu, screenshot (960x540 by default with --snap)
+./tg dev key DOWN DOWN --snap=ui.png   # move, look again
+./tg dev key BACK
 ```
 
 The joystick reports both axes mirrored; the contract's key map already accounts for it. Avoid
@@ -201,6 +204,24 @@ pressing OK inside DJI's settings pages unless that is the point: it changes rea
 The same calls drive the app's Remote panel (Developer mode).
 
 ## Tests
+
+`./tg dev test` runs every host test: the repository's `test` script (`pnpm test`) and the PC
+Display bridge's C tests (`mods/pcdisplay/bridge/tests/run.sh`). On Linux with a C compiler it
+runs them here; elsewhere in the container of `host/dev/Dockerfile` (Node, pnpm, gcc; Docker or
+Podman), which gets the checkout read-only and tests a copy, so nothing in the tree changes and
+this machine's `node_modules` never meet the container's (pnpm's store is a volume,
+`tinkerglass-dev-pnpm-store`). `--native` runs here regardless, `--container` forces the
+container. `tg doctor` says which way it will go.
+
+If `docker` is installed but hangs (`docker info` never returns; Docker Desktop's backend log says
+`connect tcp 192.168.65.7:2375: operation timed out`), its engine is stuck even though the Docker
+Desktop window is open: restart Docker Desktop (Troubleshoot → Restart, or quit and start it).
+`tg dev test` and `tg doctor` give up on an engine that does not answer within 10 s and say so.
+
+`pnpm test` alone works on any OS: a test that compiles C for the host takes `test`, `before`
+and `after` from [host/testing.ts](../host/testing.ts) (`hostC`: a C compiler; `linuxC`: Linux and
+a C compiler, for device code using `SOCK_SEQPACKET`, `prctl`, `linux/input.h`, FIFOs), and is
+reported as skipped, with the reason, where it can't run.
 
 `pnpm test` runs:
 

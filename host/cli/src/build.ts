@@ -1,4 +1,4 @@
-// tg build — compile the runtime, core modules and mods with the Android NDK
+// tg dev build — compile the runtime, core modules and mods with the Android NDK
 // and write the bundle (out/tinkerglass-<version>.zip). Every ELF is checked for
 // allowed dependencies; the total code size is checked against the budget.
 import { execFileSync } from "node:child_process";
@@ -35,13 +35,13 @@ export function checkBootRc(rc: string): void {
   if (missing.length) throw new Error(`device/runtime/boot/boot.rc does not match contract usb.*: missing ${missing.map((m) => JSON.stringify(m.trim())).join(", ")}`);
 }
 
-/** What to do without an NDK, for tg build and tg doctor. */
+/** What to do without an NDK, for tg dev build and tg doctor. */
 export function ndkMissing(): string {
   const where = process.platform === "win32" ? String.raw`%LOCALAPPDATA%\Android\Sdk\ndk\<version>` : process.platform === "darwin" ? "~/Library/Android/sdk/ndk/<version>" : "~/Android/Sdk/ndk/<version>";
   return "the Android NDK (r25 or newer) is not installed; it is only needed to compile the code that runs on the goggles. " +
     "Install it with Android Studio (SDK Manager → NDK) or sdkmanager 'ndk;27.1.12297006', or download it from " +
     "https://developer.android.com/ndk/downloads and unpack it to " + where + " (or set ANDROID_NDK_HOME). " +
-    "Without it: tg web and tg push --pr=<n> use the bundle CI built (needs gh).";
+    "Without it: tg web and tg dev push --pr=<n> use the bundle CI built (needs gh).";
 }
 
 export function findNdk(): string | null {
@@ -123,10 +123,10 @@ export async function build(
 ): Promise<BuildResult> {
   const log = opts.log ?? (() => {});
   // generated code: the contract header is always rewritten (committed for editors); the PC Display
-  // protocol's nanopb code needs other tools (./tg proto), so a stale copy stops the build
+  // protocol's nanopb code needs other tools (./tg dev proto), so a stale copy stops the build
   for (const g of gen(root, false)) if (g.changed) log(`updated ${g.path}`);
   const proto = protoStatus(root);
-  if (!proto.current) throw new Error(`${proto.problem}: run ./tg proto`);
+  if (!proto.current) throw new Error(`${proto.problem}: run ./tg dev proto`);
   const ndk = findNdk();
   if (!ndk) throw new Error(ndkMissing());
   const tc = toolchain(ndk);

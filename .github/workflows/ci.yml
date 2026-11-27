@@ -1,7 +1,7 @@
 # Build and test everything on pushes to main and on pull requests (once per push: a branch is
 # built through its PR, not twice; a branch without a PR gets a run by hand: Actions → CI → Run
 # workflow, or `gh workflow run ci.yml --ref <branch>`). The "bundle" artifact is what
-# `./tg push --pr=<n>` and `./tg web` (without an NDK) download; "site" is what
+# `./tg dev push --pr=<n>` and `./tg web` (without an NDK) download; "site" is what
 # `./tg web --pr=<n>` serves locally. Artifacts expire after 14 days.
 #
 # PR builds are versioned <package.json version>-pr-<n>-<commit> (TG_VERSION_SUFFIX), so the
@@ -37,23 +37,21 @@ jobs:
           SHA: ${{ github.event.pull_request.head.sha }}
         run: echo "TG_VERSION_SUFFIX=pr-${PR}-${SHA::7}" >> "$GITHUB_ENV"
       # the schema is eyepiece-pc's; this repository keeps a copy and the nanopb code generated from
-      # it (./tg proto). The two repositories change one after the other: a difference is a warning
+      # it (./tg dev proto). The two repositories change one after the other: a difference is a warning
       - name: The schema is the one of eyepiece-pc
         run: |
           if git clone --quiet --depth 1 https://github.com/zuim/eyepiece-pc "$RUNNER_TEMP/eyepiece-pc"; then
             diff -q "$RUNNER_TEMP/eyepiece-pc/contract/eyepiece-rpc.proto" mods/pcdisplay/eyepiece-rpc.proto ||
-              echo "::warning::mods/pcdisplay/eyepiece-rpc.proto differs from eyepiece-pc's: ./tg proto --from=<eyepiece-pc checkout>"
+              echo "::warning::mods/pcdisplay/eyepiece-rpc.proto differs from eyepiece-pc's: ./tg dev proto --from=<eyepiece-pc checkout>"
           else echo "::warning::could not clone eyepiece-pc to compare the schema"; fi
       - name: Typecheck (host)
         run: pnpm typecheck
-      - name: Tests (tgd state machine, install flow, planner, DUML)
-        run: pnpm test
-      - name: Bridge tests (decoder queue, panes, colour conversion, USB pump, protocol against the host bridge)
-        run: bash mods/pcdisplay/bridge/tests/run.sh
+      - name: Tests (tgd state machine, install flow, planner, DUML; the bridge's C tests)
+        run: ./tg dev test --native
       - name: Build device code, including experimental mods (compile check)
-        run: ./tg build --experimental
+        run: ./tg dev build --experimental
       - name: Build the release bundle
-        run: ./tg build
+        run: ./tg dev build
       - name: Committed generated code is current (the contract header; the protobuf code is checked by the tests)
         run: git diff --exit-code device/sdk/tg_contract.h
       - name: Check the web app (and its service worker, which has a tsconfig of its own)
@@ -93,3 +91,17 @@ jobs:
           name: pr
           path: pr/number
           retention-days: 14
+  # the same tests in host/dev/Dockerfile's container, the way Windows and macOS developers run
+  # them (./tg dev test): keeps that image and the copy-and-install script working
+  container-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Tests in the container
+        run: ./tg dev test --container

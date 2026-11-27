@@ -1,4 +1,4 @@
-// Minimal PNG encoder (8-bit RGBA, filter 0): screenshots (`tg snap`) and the web app's
+// Minimal PNG encoder (8-bit RGBA, filter 0): screenshots (`tg dev snap`) and the web app's
 // icons, which are drawn at build time without an image library. Works in Node and browsers.
 import { zlibSync } from "fflate";
 

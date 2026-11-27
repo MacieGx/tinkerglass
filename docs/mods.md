@@ -160,7 +160,7 @@ New providers (screen grant, buttons) come through this repository as part of
 ## Test
 
 ```sh
-./tg build --only=my_mod      # compile, ELF dependency check, size budget
-./tg push my_mod              # RAM install (ask before running on someone's goggles)
+./tg dev build --only=my_mod      # compile, ELF dependency check, size budget
+./tg dev push my_mod              # RAM install (ask before running on someone's goggles)
 ./tg logs -f --mod=my_mod
 ```

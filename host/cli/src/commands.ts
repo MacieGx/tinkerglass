@@ -9,7 +9,7 @@ import { shq, sleep, type Device } from "../../core/src/device.ts";
 import { tgd, tgdOk, isHealthy, log as tgdLog, status, suspect, type TgdStatus } from "../../core/src/tgd.ts";
 import { bootStartText } from "../../core/src/bootstart.ts";
 import { launchApp } from "../../core/src/apps.ts";
-import { install, privileged, readStatus, reloadSession, setBootStart, setSafeMode, startSession, uninstall, writeConfig } from "../../core/src/install.ts";
+import { BOOT_MODES, install, privileged, readStatus, reloadSession, setBootMode, startSession, uninstall, writeConfig, type BootMode } from "../../core/src/install.ts";
 import { isKey, KEYS, pressKeys, type KeyName } from "../../core/src/input.ts";
 import { detectLegacy } from "../../core/src/legacy.ts";
 import { configText, needsReload, parseConfig } from "../../core/src/manifest.ts";
@@ -21,7 +21,8 @@ import { sessionView } from "../../core/src/session.ts";
 import { ensureEnforcing, ensurePermissive, kernelLog, parseUptime, selinuxMode, UPTIME_SH } from "../../core/src/selinux.ts";
 import { adbAvailable, adbDevices, connectDevice } from "./adb.ts";
 import { build, buildVersion, findNdk, ndkMissing } from "./build.ts";
-import { ROOT, register, type Args, type Out } from "./registry.ts";
+import { DEV, ROOT, register, type Args, type Out } from "./registry.ts";
+import { containerRuntime, nativeComplete, noRuntimeReason } from "./devtest.ts";
 import { ciBundle } from "./web.ts";
 import { explainUnopenable, windowsDrivers } from "./winusb.ts";
 import { enablePlan } from "../../core/src/duml.ts";
@@ -67,8 +68,9 @@ function describe(s: TgdStatus | null): string {
   const lines = [
     `tinkerglass ${s.version ?? "?"} (${s.dir ?? "no current version"}), tgd ${s.tgd}`,
     `session: ${s.session.running ? (isHealthy(s) ? "running, healthy" : "running, not yet healthy") : "not running"}; stock UI ${s.stock_ui || "?"}`,
+    s.disabled ? "boot start: NEVER (the kill switch: no session starts, at power-on or by hand, until ./tg boot on or off)" :
     `boot start: ${s.armed ? `armed (${s.attempts}/${s.attempts_max} failed starts)${s.boot_trigger === false ? ", but NO TRIGGER planted (./tg boot on)" : ""}` : s.boot_start_installed ? "installed, not armed" : "off"}` +
-      `${s.ram && s.armed ? " (from the /vendor install; the RAM try has no boot rc)" : ""}${s.disabled ? "; KILL SWITCH ON" : ""}`,
+      `${s.ram && s.armed ? " (from the /vendor install; the RAM try has no boot rc)" : ""}`,
     `mods: ${(s.mods ?? []).map((m) => `${m.id} ${m.version}`).join(", ") || "none"}${s.ram ? " (RAM try: a restart brings back what is on /vendor)" : ""}`,
     `/vendor: ${s.vendor_ro ? "read-only" : "READ-WRITE"}`,
   ];
@@ -227,9 +229,9 @@ register("install", {
   run: (a, out) => installCmd(a, out, "vendor"),
 });
 
-register("push", {
+register(`${DEV}push`, {
   summary: "build the working tree (or a pull request's CI bundle: --pr=<n>, needs gh) and install it to RAM (gone after a reboot) — the dev loop; --undo: end the RAM try now, as a restart would",
-  usage: "tg push [mod...] [--bundle=zip|--pr=<n> [--repo=owner/name]] [--experimental] [--permissive] | tg push --undo",
+  usage: "tg dev push [mod...] [--bundle=zip|--pr=<n> [--repo=owner/name]] [--experimental] [--permissive] | tg dev push --undo",
   run: async (a, out) => {
     if (!a.flags.has("undo")) return installCmd(a, out, "ram");
     const dev = await connectDevice(serial(a));
@@ -289,30 +291,18 @@ register("usb", {
 });
 
 register("boot", {
-  summary: "boot start: on = start the mods at every normal power-on (also re-arms after it paused itself), off = never",
-  usage: "tg boot on|off",
+  summary: "start at power-on: on = at every normal power-on (also re-arms after it paused itself), off = only when started (tg start, the app), never = the kill switch: no session at all, at power-on or by hand, until on or off",
+  usage: "tg boot on|off|never",
   run: async (a, out) => {
-    const on = a.pos[0] === "on";
-    if (!["on", "off"].includes(a.pos[0] ?? "")) throw new Error("usage: tg boot on|off");
+    const mode = a.pos[0] as BootMode;
+    if (!BOOT_MODES.includes(mode)) throw new Error(`usage: tg boot ${BOOT_MODES.join("|")}`);
     const dev = await connectDevice(serial(a));
     const s = await status(dev).catch(() => null);
-    // a RAM try hides the installed boot rc: arming waits for the real install to be current again
-    if (on && s?.ram) throw new Error("a RAM try is running: ./tg push --undo (or restart the goggles) first, then ./tg boot on");
-    const r = await setBootStart(dev, on, { firmware: await deviceFirmware(dev), log: progress(a, out), permissive: permissive(a) });
-    out(on ? ARMED_NOTE : `boot start off (the trigger is removed)${s?.ram ? "; to turn it on again: ./tg push --undo (or a restart), then ./tg boot on" : ""}`, r);
-    return 0;
-  },
-});
-
-register("safe", {
-  summary: "kill switch: on = no mod sessions at all (also at boot)",
-  usage: "tg safe on|off",
-  run: async (a, out) => {
-    const on = a.pos[0] === "on";
-    if (!["on", "off"].includes(a.pos[0] ?? "")) throw new Error("usage: tg safe on|off");
-    const dev = await connectDevice(serial(a));
-    const r = await setSafeMode(dev, on, { firmware: await deviceFirmware(dev), log: progress(a, out), permissive: permissive(a) });
-    out(`kill switch ${on ? "on" : "off"}`, r);
+    if (mode === "on" && s?.ram) throw new Error("a RAM try is running: ./tg dev push --undo (or restart the goggles) first, then ./tg boot on");
+    const r = await setBootMode(dev, mode, { firmware: await deviceFirmware(dev), log: progress(a, out), permissive: permissive(a) });
+    out(mode === "on" ? ARMED_NOTE
+      : mode === "never" ? "never: no session starts, at power-on or by hand (the kill switch), until ./tg boot on or off"
+      : `boot start off (the trigger is removed)${s?.ram ? "; to turn it on again: ./tg dev push --undo (or a restart), then ./tg boot on" : ""}`, r);
     return 0;
   },
 });
@@ -341,7 +331,7 @@ register("config", {
     const dev = await connectDevice(serial(a));
     const bundle = await readBundle(new Uint8Array(readFileSync(join(ROOT, `out/tinkerglass-${buildVersion(ROOT)}.zip`))), "local").catch(() => null);
     const m = bundle?.meta.mods.find((x) => x.manifest.id === mod)?.manifest;
-    if (!m) throw new Error(`no manifest for ${mod} in out/ (run ./tg build)`);
+    if (!m) throw new Error(`no manifest for ${mod} in out/ (run ./tg dev build)`);
     const cur = (await dev.sh(`cat ${shq(devPath("config", `${mod}.conf`))} 2>/dev/null`)).out;
     const values: Record<string, unknown> = parseConfig(m, cur);
     for (const s of sets) {
@@ -359,9 +349,9 @@ register("config", {
   },
 });
 
-register("shell", {
+register(`${DEV}shell`, {
   summary: "run a command in the goggles' root shell, stdout and stderr together (no args: interactive adb shell); --permissive: in a short permissive window (kill or read what the shell may not under enforcing), the previous mode is restored",
-  usage: "tg shell [--permissive] [command...]",
+  usage: "tg dev shell [--permissive] [command...]",
   run: async (a, out) => {
     // -t: a terminal even with a command (the command skips DJI's debug-password rc)
     if (!a.pos.length) return spawnSync("adb", [...(serial(a) ? ["-s", serial(a)!] : []), "shell", "-t", INTERACTIVE_SHELL], { stdio: "inherit" }).status ?? 1;
@@ -375,12 +365,12 @@ register("shell", {
   },
 });
 
-register("open", {
-  summary: "start a mod's app as a tap in the goggles' menu does (e.g. tg open pcdisplay); --args=\"-V -H\": extra arguments; --snap=file.png screenshots afterwards",
-  usage: "tg open <entry|mod> [--args=\"...\"] [--snap=file.png] [--scale=1|2|4]",
+register(`${DEV}open`, {
+  summary: "start a mod's app as a tap in the goggles' menu does (e.g. tg dev open pcdisplay); --args=\"-V -H\": extra arguments; --snap=file.png screenshots afterwards",
+  usage: "tg dev open <entry|mod> [--args=\"...\"] [--snap=file.png] [--scale=1|2|4]",
   run: async (a, out) => {
     const name = a.pos[0];
-    if (!name) throw new Error("usage: tg open <entry|mod> (see the menu file: tg shell cat /vendor/tinkerglass/current/menu)");
+    if (!name) throw new Error("usage: tg dev open <entry|mod> (see the menu file: tg dev shell cat /vendor/tinkerglass/current/menu)");
     const dev = await connectDevice(serial(a));
     await launchApp(dev, name, (flagStr(a, "args") ?? "").split(/\s+/).filter(Boolean));
     const snap = flagStr(a, "snap");
@@ -394,9 +384,9 @@ register("open", {
   },
 });
 
-register("snap", {
+register(`${DEV}snap`, {
   summary: "screenshot of the goggles' UI as PNG (needs a running session); --scale=2|4 for a smaller, faster one",
-  usage: "tg snap [file.png] [--scale=1|2|4] [--alpha]",
+  usage: "tg dev snap [file.png] [--scale=1|2|4] [--alpha]",
   run: async (a, out) => {
     const dev = await connectDevice(serial(a));
     const shot = await screenshot(dev, { scale: Number(flagStr(a, "scale") ?? 1), opaque: !a.flags.has("alpha") });
@@ -407,13 +397,13 @@ register("snap", {
   },
 });
 
-register("key", {
-  summary: `press goggle buttons (${KEYS.join(", ")}), e.g. tg key DOWN DOWN OK; --snap=file.png screenshots afterwards`,
-  usage: "tg key <KEY>... [--hold=ms] [--gap=ms] [--snap=file.png] [--scale=1|2|4]",
+register(`${DEV}key`, {
+  summary: `press goggle buttons (${KEYS.join(", ")}), e.g. tg dev key DOWN DOWN OK; --snap=file.png screenshots afterwards`,
+  usage: "tg dev key <KEY>... [--hold=ms] [--gap=ms] [--snap=file.png] [--scale=1|2|4]",
   run: async (a, out) => {
     const keys = a.pos.map((k) => k.toUpperCase());
     const bad = keys.filter((k) => !isKey(k));
-    if (!keys.length || bad.length) throw new Error(`usage: tg key <KEY>... (keys: ${KEYS.join(", ")})${bad.length ? `; unknown: ${bad.join(", ")}` : ""}`);
+    if (!keys.length || bad.length) throw new Error(`usage: tg dev key <KEY>... (keys: ${KEYS.join(", ")})${bad.length ? `; unknown: ${bad.join(", ")}` : ""}`);
     const dev = await connectDevice(serial(a));
     await pressKeys(dev, keys as KeyName[], { holdMs: Number(flagStr(a, "hold") ?? device.key_hold_ms), gapMs: Number(flagStr(a, "gap") ?? 250) });
     const snap = flagStr(a, "snap");
@@ -438,7 +428,11 @@ register("doctor", {
     add("adb", adbAvailable(), adbAvailable() ? "found" : "Android platform-tools: https://developer.android.com/tools/releases/platform-tools");
     add("ndk", !!findNdk(), findNdk() ?? ndkMissing());
     add("gh", has("gh"), has("gh") ? "found" : "only for --pr and ./tg web without an NDK: https://cli.github.com");
-    add("cc", has("cc"), has("cc") ? "found" : "only for pnpm test: a C compiler (gcc or clang); Linux or macOS");
+    // the host tests: all of them natively on Linux with a C compiler, else in a container
+    const native = nativeComplete(), rt = native ? null : containerRuntime();
+    add("tests", native || !!rt, native ? "Linux with a C compiler: ./tg dev test runs every test here"
+      : rt ? `${rt}: ./tg dev test runs them in host/dev/Dockerfile's container`
+      : `only for ./tg dev test: ${noRuntimeReason()} (until then, what needs Linux and a C compiler is skipped)`);
     if (process.platform === "win32") {
       const iface = enablePlan(firmware.unknown.adb_cmd_id, []).ports[0].iface;
       const duml = windowsDrivers(device.usb.vid, device.usb.pid).find((d) => d.iface === iface);

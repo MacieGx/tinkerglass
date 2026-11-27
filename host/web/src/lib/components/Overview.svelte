@@ -1,7 +1,7 @@
 <script lang="ts">
   // Installed: what runs, start at power-on, the mods with their settings; logs and the rest
   // (developer, uninstall) one tab away. No pause switch: Stop plus start at power-on off does the
-  // same; the kill switch (`tg safe on`) still shows here, with Resume, when it is on.
+  // same; the kill switch (`tg boot never`) still shows here, with Resume, when it is on.
   import { app } from "#web/app.svelte.ts";
   import BootStart from "./BootStart.svelte";
   import Developer from "./Developer.svelte";
@@ -60,7 +60,7 @@
             {#if phase === "running" && app.finalCheck}Find them in the goggles' menu. For about half a minute they are being watched; if they crash, the previous version comes back by itself.
             {:else if phase === "running"}Find them in the goggles' menu{s?.ram ? " until the goggles restart (this is a try)" : app.bootState === "on" ? ", now and after every power-on" : " until you switch the goggles off"}.
             {:else if phase === "starting"}The goggles' menu is restarting with the mods.
-            {:else if phase === "paused"}The kill switch is on (<code>tg safe on</code>): no mods start, not even at power-on.
+            {:else if phase === "paused"}Start at power-on is set to never (<code>tg boot never</code>): no mods start, here or at power-on.
             {:else}The goggles show their normal menu. Start the mods to use them.{/if}
           </p>
         </div>

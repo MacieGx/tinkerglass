@@ -45,7 +45,7 @@ export const devPath = (dir: keyof typeof device.paths, name?: string) =>
 
 export const TGD = `${device.paths.current}/${device.files.tgd}`;
 
-/** The command for an interactive root shell (web terminal, `tg shell` without a command).
+/** The command for an interactive root shell (web terminal, `tg dev shell` without a command).
  * DJI's /system/etc/mkshrc, which every interactive mksh runs, loops on `check_secure_debug` on
  * production units ("[sec_debug_state:206] secure debug value 0x0") and waits for a debug
  * password; ENV=/dev/null gives the shell an empty rc instead, and PS1 a prompt. */

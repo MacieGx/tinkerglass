@@ -1,5 +1,5 @@
 {
-  "$comment": "Single source of truth for device paths, labels, keys and limits. C: generated device/sdk/tg_contract.h (written by tg build). TS: import this file.",
+  "$comment": "Single source of truth for device paths, labels, keys and limits. C: generated device/sdk/tg_contract.h (written by tg dev build). TS: import this file.",
   "name": "tinkerglass",
   "sdk": 1,
   "index_format": 1,
@@ -145,7 +145,7 @@
     "pid": 32,
     "config_adb": "acm,adb",
     "config_stock": "rndis,mass_storage,bulk,acm",
-    "$comment_mode": "tinkerglass USB mode (tgd usb.c, tg-usbd, boot.rc): control 0 at interface 0, control 1 at 1, DJI's mass storage 2, bulk 3-7 and ADB 8 unchanged, video at 9; RNDIS is left out (11 IN / 11 OUT endpoints). Interfaces 3-7 are never ours: DJI Assistant's driver claims them on Windows. boot.rc repeats these values (an rc file cannot include); tg build checks that it matches.",
+    "$comment_mode": "tinkerglass USB mode (tgd usb.c, tg-usbd, boot.rc): control 0 at interface 0, control 1 at 1, DJI's mass storage 2, bulk 3-7 and ADB 8 unchanged, video at 9; RNDIS is left out (11 IN / 11 OUT endpoints). Interfaces 3-7 are never ours: DJI Assistant's driver claims them on Windows. boot.rc repeats these values (an rc file cannot include); tg dev build checks that it matches.",
     "config_mode": "tinkerglass",
     "mode_bcd": "0x0540",
     "mode_guid": "{FB3E79DB-1002-4C4B-8308-ED6AE1D27E4A}",
