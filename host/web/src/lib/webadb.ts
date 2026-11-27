@@ -3,7 +3,7 @@
 // control link and the video interface, claimed per interface next to ADB's).
 import { Adb, AdbDaemonTransport } from "@yume-chan/adb";
 import AdbWebCredentialStore from "@yume-chan/adb-credential-web";
-import { AdbDaemonWebUsbDeviceManager, type AdbDaemonWebUsbDevice } from "@yume-chan/adb-daemon-webusb";
+import { AdbDaemonWebUsbDevice, AdbDaemonWebUsbDeviceManager } from "@yume-chan/adb-daemon-webusb";
 import { ReadableStream } from "@yume-chan/stream-extra";
 import { device as contract } from "#core/contract.ts";
 import { parseRc, sleep, wrapRc, type Device, type ShellResult } from "#core/device.ts";
@@ -22,7 +22,15 @@ export async function grantedAdbDevice(): Promise<AdbDaemonWebUsbDevice | undefi
 }
 
 async function open(d: AdbDaemonWebUsbDevice): Promise<Adb> {
-  const connection = await d.connect();
+  let connection;
+  try {
+    connection = await d.connect();
+  } catch (e) {
+    if (e instanceof AdbDaemonWebUsbDevice.DeviceBusyError)
+      throw new Error("The goggles' ADB is in use by another program: usually an adb server (run adb kill-server; " +
+        "Android Studio and scrcpy start one) or another tab with this app. Close it, then Connect again.");
+    throw e;
+  }
   const transport = await AdbDaemonTransport.authenticate({
     serial: d.serial,
     connection,

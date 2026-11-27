@@ -311,7 +311,9 @@ export async function openInterface(dev: USBDevice, protocol: number, what = "in
   try {
     await dev.claimInterface(iface.interfaceNumber);
   } catch (e) {
-    throw new LinkError(`the tinkerglass ${what} is in use by another program or tab (${(e as Error).message})`);
+    // ADB (an adb server) never holds it: Chrome and adb claim per interface
+    throw new LinkError(`the goggles' ${what} is in use: usually eyepiece-pc streaming, or another tab with this app. ` +
+      "Stop it there (or replug the goggles), then try again.");
   }
   const packetSize = epOut.packetSize || 512;
   let closed = false;
