@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { buildHostTgd, FAKE_HUB, fakeEnv, makeFakeRoot } from "./hostbuild.ts";
+import { buildHostTgd, FAKE_HUB, FAKE_LINK, fakeEnv, makeFakeRoot } from "./hostbuild.ts";
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
 const BIN_DIR = mkdtempSync(join(tmpdir(), "tgd-bin-"));
@@ -36,7 +36,7 @@ const sha = (b: Buffer | string) => createHash("sha256").update(b).digest("hex")
 interface StageFile { path: string; data: string; mode?: string; label?: string }
 
 /** Write a stage dir and return its device path. */
-function stage(r: Root, opts: { version?: string; rc?: boolean; extra?: string[]; files?: StageFile[]; corrupt?: string; hub?: string } = {}) {
+function stage(r: Root, opts: { version?: string; rc?: boolean; extra?: string[]; files?: StageFile[]; corrupt?: string; hub?: string; link?: string } = {}) {
   const st = join(r.dir, "data/vendor/tinkerglass/stage");
   rmSync(st, { recursive: true, force: true });
   const files: StageFile[] = opts.files ?? [
@@ -48,6 +48,7 @@ function stage(r: Root, opts: { version?: string; rc?: boolean; extra?: string[]
     { path: "menu", data: "", label: "file" },
   ];
   if (opts.hub !== undefined) files.push({ path: "core/bin/tinkerglass_hub", data: opts.hub, mode: "0755", label: "exec" });
+  if (opts.link !== undefined) files.push({ path: "core/bin/tinkerglass_link", data: opts.link, mode: "0755", label: "exec" });
   const lines = ["tinkerglass-index 1", `version ${opts.version ?? "0.1.0"}`];
   lines.push(`id ${sha(files.map((f) => f.path + f.data).join()).slice(0, 8)}`, "sdk 1");
   for (const f of files) {
@@ -59,6 +60,7 @@ function stage(r: Root, opts: { version?: string; rc?: boolean; extra?: string[]
   lines.push("preload lib/loader.so", "preload core/display.so", "preload mods/demo/demo.so");
   lines.push("mod core.display 0.1.0 core", "mod demo 1.0.0 hook", "dir display", "dir demo");
   if (opts.hub !== undefined) lines.push("mod core.hub 1.0.0 core", "dir hub");
+  if (opts.link !== undefined) lines.push("mod core.link 1.0.0 core", "dir link");
   if (opts.rc !== false) lines.push("boot_rc boot.rc");
   lines.push(...(opts.extra ?? []));
   writeFileSync(join(st, "index"), lines.join("\n") + "\n");
@@ -867,6 +869,26 @@ describe("hub", () => {
     assert.ok(hubLog(r).includes("stopper -Z"), "the stopper ran");
     assert.ok(!existsSync(join(r.dir, "data/vendor/tinkerglass/run/hub/imu_on")));
     assert.match(ctl(r), /ctl\.start dji_glasses\n$/, "the stock UI is back");
+  });
+
+  test("the link starts with the session (with the version dir), is no menu app, and stops with it", async () => {
+    const r = makeRoot();
+    assert.equal(tgd(r, "commit", stage(r, { hub: FAKE_HUB, link: FAKE_LINK })).ok, true);
+    const linkLog = () => read(r, "link.log").split("\n").filter(Boolean);
+    const c = session(r, "start");
+    await until(() => linkLog().length === 1 && hubStarts(r).length === 1);
+    const [start] = linkLog();
+    assert.match(start, /^start pid=\d+ dir=\/.*\/vendor\/tinkerglass\/v[^/]+$/, "the resolved version dir");
+    const pid = pidOf(start);
+    process.kill(pid, "SIGKILL");
+    await until(() => linkLog().filter((l) => l.startsWith("start")).length === 2);
+    assert.match(tgLog(r), /link killed by signal 9 after \d+ ms; restarting in 100 ms/);
+    const pid2 = pidOf(linkLog().filter((l) => l.startsWith("start"))[1]);
+    assert.equal(tgd(r, "stop").ok, true);
+    assert.equal(await exited(c), 0);
+    assert.ok(linkLog().includes(`stop pid=${pid2}`), "SIGTERM, an orderly stop");
+    assert.doesNotMatch(tgLog(r), /stopping tinkerglass_link/, "not stopped as a menu app");
+    assert.match(tgLog(r), /link stopped/);
   });
 
   test("a version without the hub runs without one", async () => {

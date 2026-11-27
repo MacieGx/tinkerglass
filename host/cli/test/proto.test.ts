@@ -1,11 +1,11 @@
-// PC Display bridge protocol: the committed nanopb code belongs to the committed schema.
+// protobuf schemas (the PC Display bridge, the control link): the committed nanopb code belongs to the committed schema.
 import assert from "node:assert/strict";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { PROTO, PROTO_GENERATED, PROTO_OPTIONS, PROTO_OUT, protoHash, protoStatus } from "../src/genproto.ts";
+import { CONTROL, PROTO, PROTO_GENERATED, PROTO_OPTIONS, PROTO_OUT, SCHEMAS, protoHash, protoStatus } from "../src/genproto.ts";
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const TMP = mkdtempSync(join(tmpdir(), "proto-"));
@@ -14,7 +14,7 @@ after(() => rmSync(TMP, { recursive: true, force: true }));
 /** A copy of just the files protoStatus looks at. */
 function copy(): string {
   const root = mkdtempSync(join(TMP, "r-"));
-  for (const f of [PROTO, PROTO_OPTIONS, ...PROTO_GENERATED.map((g) => `${PROTO_OUT}/${g}`)]) {
+  for (const f of SCHEMAS.flatMap((s) => [s.proto, s.options, ...s.generated.map((g) => `${s.out}/${g}`)])) {
     mkdirSync(dirname(join(root, f)), { recursive: true });
     cpSync(join(REPO, f), join(root, f));
   }
@@ -50,4 +50,13 @@ test("a missing generated file is reported", () => {
   const s = protoStatus(a);
   assert.equal(s.current, false);
   assert.match(s.problem ?? "", /missing/);
+});
+
+test("the control schema is checked too", () => {
+  const a = copy();
+  writeFileSync(join(a, CONTROL.proto), readFileSync(join(a, CONTROL.proto), "utf8") + "\n// changed\n");
+  const s = protoStatus(a);
+  assert.equal(s.current, false);
+  assert.match(s.problem ?? "", /tinkerglass-control/);
+  assert.ok(protoStatus(a, SCHEMAS[0]).current, "the bridge's code is still current");
 });

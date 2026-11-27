@@ -19,6 +19,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/file.h>
+#include <sys/stat.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <unistd.h>
@@ -316,10 +317,26 @@ static int lease_take(tg_ui *ui) {
     char p[TGC_PATH_MAX], ack[TGC_PATH_MAX];
     tgc_join(p, sizeof p, TG_PATH_RUN, TG_FILE_GUI_HIDE);
     tgc_join(ack, sizeof ack, TG_PATH_RUN, TG_FILE_GUI_HIDDEN);
-    int fd = open(p, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
-    if (fd < 0 || flock(fd, LOCK_EX | LOCK_NB) < 0) {
-        ui_log(ui, 'E', "GUI-hide lease unavailable (another app in front?)");
-        if (fd >= 0) close(fd);
+    /* core.display removes a lease file nobody holds, possibly between our open and our lock
+     * (right after the previous holder let go): the lock counts only while the path still names
+     * the locked file */
+    int fd = -1;
+    for (int tries = 0; tries < 10 && fd < 0; tries++) {
+        fd = open(p, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+        if (fd < 0 || flock(fd, LOCK_EX | LOCK_NB) < 0) {
+            ui_log(ui, 'E', "GUI-hide lease unavailable (another app in front?)");
+            if (fd >= 0) close(fd);
+            return -1;
+        }
+        struct stat locked, named;
+        if (fstat(fd, &locked) != 0 || stat(p, &named) != 0 ||
+            locked.st_dev != named.st_dev || locked.st_ino != named.st_ino) {
+            close(fd);
+            fd = -1;
+        }
+    }
+    if (fd < 0) {
+        ui_log(ui, 'E', "GUI-hide lease file keeps disappearing");
         return -1;
     }
     char b[16];

@@ -41,18 +41,27 @@ int tgd_tree_ensure(const idx_t *x, char *err, int n);
 /* Same, read-only. */
 int tgd_tree_check(const idx_t *x, char *err, int n);
 
-/* The hub (hub.c): core.hub's process, started and supervised by the session. */
-typedef struct tgd_hub {
-    char path[TGC_PATH_MAX];  /* <resolved version dir>/TG_FILE_HUB */
-    int enabled;              /* the index lists it, and the session isn't ending */
-    pid_t pid;                /* 0 = not running */
+/* The core processes (cores.c): core.hub's and core.link's, started and supervised by the
+ * session. */
+typedef struct tgd_core {
+    const char *name;          /* for the log: "hub", "link" */
+    char path[TGC_PATH_MAX];   /* <resolved version dir>/TG_FILE_HUB or TG_FILE_LINK */
+    char argv0[64];
+    char arg[TGC_PATH_MAX];    /* its one argument, "" for none (the link: the version dir) */
+    int enabled;               /* the index lists it, and the session isn't ending */
+    int imu_stopper;           /* the hub: run its MCU stopper if it left the IMU marker */
+    pid_t pid;                 /* 0 = not running */
     int64_t started, next, term_at;
     long backoff_ms;
-} tgd_hub;
-void hub_setup(tgd_hub *h, const char *version_dir, const idx_t *x);
-void hub_poll(tgd_hub *h);    /* start when due, notice a death (never blocks) */
-void hub_term(tgd_hub *h);    /* SIGTERM, no more restarts (never blocks) */
-void hub_finish(tgd_hub *h);  /* wait, kill what is left, run the IMU stopper if needed (bounded) */
+} tgd_core;
+#define TGD_CORES 2
+typedef struct tgd_cores { tgd_core c[TGD_CORES]; } tgd_cores;
+void cores_setup(tgd_cores *s, const char *version_dir, const idx_t *x);
+void cores_poll(tgd_cores *s);    /* start when due, notice a death (never blocks) */
+void cores_term(tgd_cores *s);    /* SIGTERM, no more restarts (never blocks) */
+void cores_term_link(tgd_cores *s);  /* the link only: before the menu's apps are stopped */
+void cores_finish(tgd_cores *s);  /* wait, kill what is left, run the IMU stopper if needed (bounded) */
+int cores_is_core(const char *base);  /* a core process' binary name (not an app of the menu) */
 
 int cmd_session(int boot, int detach);
 int cmd_commit(const char *stage, int ram);

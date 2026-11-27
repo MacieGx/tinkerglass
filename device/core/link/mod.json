@@ -1,0 +1,17 @@
+{
+  "schema": 2,
+  "id": "core.link",
+  "name": "Link",
+  "version": "1.0.0",
+  "summary": "Serves the control interfaces of the tinkerglass USB mode: starts apps and reports status for the web app and PC apps, without ADB.",
+  "license": "AGPL-3.0-or-later",
+  "build": {
+    "bins": {
+      "tinkerglass_link": {
+        "src": ["link.c", "gen/tinkerglass-control.pb.c", "../../runtime/common/tgc.c"],
+        "include": ["gen"],
+        "use": ["nanopb"]
+      }
+    }
+  }
+}
