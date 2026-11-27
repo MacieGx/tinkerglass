@@ -30,7 +30,7 @@ const realBackground = validateManifest(JSON.parse(readFileSync(join(REPO, "mods
 const background = validateManifest({
   schema: 2, id: "background", name: "Background", version: "3", summary: "s", build: { preload: { src: ["b.c"] } },
   config: {
-    picture: { type: "enum", label: "Background", default: "tinkerglass", options: ["tinkerglass", "Dusk", "Aurora", "Stars", "Contours", "Graphite", "My picture", "DJI picture"] },
+    picture: { type: "enum", label: "Background", default: "tinkerglass", options: ["tinkerglass", "Dusk", "Aurora", "Stars", "Contours", "My picture", "DJI picture"] },
     screensaver: { type: "enum", label: "Screensaver", default: "DJI pictures", options: ["DJI pictures", "Background", "My picture"], live: true },
   },
 });
@@ -70,11 +70,11 @@ const reload = (r: string) => existsSync(join(r, "data/vendor/tinkerglass/run/re
 test("schema lines come from mod.json config (strings left out)", () => {
   assert.equal(settingsText([{ manifest: realBackground, files: [] } as BundleMod]),
     "tinkerglass-settings\t1\nmod\tbackground\tBackground\n" +
-    "enum\tbackground\tpicture\ttinkerglass\tBackground\ttinkerglass|Dusk|Aurora|Stars|Contours|Graphite|My picture|DJI picture\n" +
+    "enum\tbackground\tpicture\ttinkerglass\tBackground\ttinkerglass|Dusk|Aurora|Stars|Contours|My picture|DJI picture\n" +
     "live\tbackground\tpicture\n");
   assert.equal(settingsText([{ manifest: background, files: [] } as BundleMod]),
     "tinkerglass-settings\t1\nmod\tbackground\tBackground\n" +
-    "enum\tbackground\tpicture\ttinkerglass\tBackground\ttinkerglass|Dusk|Aurora|Stars|Contours|Graphite|My picture|DJI picture\n" +
+    "enum\tbackground\tpicture\ttinkerglass\tBackground\ttinkerglass|Dusk|Aurora|Stars|Contours|My picture|DJI picture\n" +
     "enum\tbackground\tscreensaver\tDJI pictures\tScreensaver\tDJI pictures|Background|My picture\n" +
     "live\tbackground\tscreensaver\n");
 });

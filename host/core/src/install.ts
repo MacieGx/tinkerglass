@@ -275,10 +275,13 @@ export async function writeConfig(dev: Device, mod: string, text: string, restar
   return restart ? startSession(dev, restart) : null;
 }
 
-/** Upload a user-data file (e.g. a background picture) for a mod. */
+/** Upload a user-data file (e.g. a background picture) for a mod: written next to it and renamed,
+ * so a mod that watches the file (background) never reads a half-written one. */
 export async function writeData(dev: Device, mod: string, file: string, data: Uint8Array): Promise<void> {
   if (!/^[A-Za-z0-9._-]{1,64}$/.test(file)) throw new Error("bad file name");
-  await dev.push(devPath("data", `${dirName(mod)}/${file}`), data, 0o644);
+  const path = devPath("data", `${dirName(mod)}/${file}`);
+  await dev.push(`${path}.part`, data, 0o644);
+  await shOk(dev, `mv -f ${shq(`${path}.part`)} ${shq(path)}`);
 }
 
 /** A tgd command the ADB shell may only run while SELinux is permissive: writes to /cache

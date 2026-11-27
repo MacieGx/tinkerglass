@@ -23,7 +23,7 @@ Mods for the DJI Goggles 3, installed and managed from the browser.
 | Mod | What it does |
 |---|---|
 | [PC Display](mods/pcdisplay) | the goggles as a PC monitor over USB, with head tracking ([eyepiece-pc](https://github.com/zuim/eyepiece-pc) is the PC app) |
-| [Background](mods/background) | calm backgrounds drawn on the goggles (tinkerglass, Dusk, Aurora, Stars, Contours, Graphite) or your own picture |
+| [Background](mods/background) | calm backgrounds drawn on the goggles (tinkerglass, Dusk, Aurora, Stars, Contours) or your own picture |
 | [Button sounds](mods/sounds) | soft clicks, chimes, bubbles, wood or a quiet tick instead of the stock beep (experimental) |
 | [template](mods/template) | starting point for new mods |
 | core: [display](device/core/display), [menu](device/core/menu) | always installed: More-menu entries, the UI-hide lease, the health signal |

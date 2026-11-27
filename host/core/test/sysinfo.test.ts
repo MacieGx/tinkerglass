@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { formatKb, parseDf, parseMeminfo, parseSystemInfo } from "../src/sysinfo.ts";
+import { formatKb, parseDf, parseMeminfo, parseSystemInfo, sdCard } from "../src/sysinfo.ts";
 
 const MEMINFO = `MemTotal:        3912664 kB
 MemFree:          212480 kB
@@ -48,6 +48,15 @@ test("only real storage, bind mounts once, known partitions first", () => {
 test("no df output: memory only; nothing parses: empty", () => {
   assert.deepEqual(parseSystemInfo(`${MEMINFO}@@df\n`).disks, []);
   assert.deepEqual(parseSystemInfo(""), { memory: null, disks: [] });
+});
+
+test("the SD card: vold's mount, or none", () => {
+  const withSd = `${DF}/dev/block/mmcblk0p24     143104     77056     66048  54% /mnt/media_rw/emulated
+/dev/block/vold/sdcard0   15564032      8192  15555840   1% /mnt/media_rw/sdcard0
+`;
+  const i = parseSystemInfo(`${MEMINFO}@@df\n${withSd}`);
+  assert.deepEqual(sdCard(i.disks), { device: "/dev/block/vold/sdcard0", mount: "/mnt/media_rw/sdcard0", totalKb: 15564032, usedKb: 8192, freeKb: 15555840 });
+  assert.equal(sdCard(parseSystemInfo(`${MEMINFO}@@df\n${DF}`).disks), null, "no card: the internal media is not one");
 });
 
 test("sizes read short", () => {

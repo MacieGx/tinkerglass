@@ -7,9 +7,19 @@ import { connection } from "./connection.svelte.ts";
 import { timeline } from "./progress.ts";
 import type { WebAdbDevice } from "./webadb.ts";
 
+// memory and storage for the overview (an SD card with some recordings on it)
+const SYSINFO = `MemTotal: 459856 kB\nMemAvailable: 201344 kB\n@@df
+Filesystem              1K-blocks    Used Available Use% Mounted on
+/dev/block/dm-0            607576  559772     47804  93% /system
+/dev/block/mmcblk0p16      141024   56308     84716  40% /vendor
+/dev/block/mmcblk0p22      499656   33724    465932   7% /data
+/dev/block/mmcblk0p20      316888    2884    314004   1% /cache
+/dev/block/vold/sdcard0  15564032 4121600  11442432  27% /mnt/media_rw/sdcard0
+`;
+
 const fakeDev = {
   label: "USB demo",
-  sh: async () => ({ out: "", code: 0 }),
+  sh: async (cmd: string) => ({ out: cmd.includes("/proc/meminfo") ? SYSINFO : "", code: 0 }),
   push: async () => {},
   pull: async () => new Uint8Array(),
   close: async () => {},

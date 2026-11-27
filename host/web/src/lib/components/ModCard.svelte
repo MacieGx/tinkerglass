@@ -7,17 +7,38 @@
 
   let { id, version, manifest }: { id: string; version: string; manifest?: Manifest } = $props();
 
-  // first-party panels: mods/<id>/web/Panel.svelte, compiled into the site
-  const panels = import.meta.glob("../../../../../mods/*/web/Panel.svelte") as Record<string, () => Promise<{ default: Component<{ manifest: Manifest }> }>>;
+  // first-party panels: mods/<id>/web/Panel.svelte, compiled into the site; a panel's
+  // `handles` lists the settings it shows itself, which the form below leaves out
+  type PanelModule = { default: Component<{ manifest: Manifest }>; handles?: string[] };
+  const panels = import.meta.glob("../../../../../mods/*/web/Panel.svelte") as Record<string, () => Promise<PanelModule>>;
   const panelKey = $derived(Object.keys(panels).find((k) => k.includes(`/mods/${id}/web/`)));
+  let panel = $state<PanelModule | null>(null);
+  $effect(() => {
+    const key = panelKey;
+    panel = null;
+    if (key) panels[key]().then((m) => { if (panelKey === key) panel = m; });
+  });
+  // with a panel, its settings show once it has loaded (no flash of a field it replaces)
+  const fields = $derived(
+    !manifest?.config || (panelKey && !panel) ? [] : Object.entries(manifest.config).filter(([k]) => !panel?.handles?.includes(k)),
+  );
 
-  let values = $state<Record<string, boolean | string | number>>({});
+  type Value = boolean | string | number;
+  let values = $state<Record<string, Value>>({});
+  let saved: Record<string, Value> = {};   // what the goggles have, as last read or written
   let changed = $state<string[]>([]);   // keys edited since the last load or save
   const dirty = $derived(changed.length > 0);
   const reload = $derived(!!manifest && needsReload(manifest, changed));
-  const edit = (key: string, v: boolean | string | number) => {
+  // a live setting (the mod picks it up by itself) is written at once, on its own; the others
+  // wait for Save
+  const edit = (key: string, v: Value, commit = true) => {
     values[key] = v;
-    if (!changed.includes(key)) changed = [...changed, key];
+    if (manifest?.config?.[key]?.live) {
+      if (!commit) return;
+      saved = { ...saved, [key]: v };
+      changed = changed.filter((k) => k !== key);
+      void app.setConfig(id, configText(manifest, saved), false);
+    } else if (!changed.includes(key)) changed = [...changed, key];
   };
 
   $effect(() => {
@@ -25,6 +46,7 @@
     void app.status;   // read again after every refresh: the goggles or a panel may have changed it
     app.dev.sh(`cat ${shq(devPath("config", `${id}.conf`))} 2>/dev/null`).then((r) => {
       values = parseConfig(manifest!, r.out);
+      saved = { ...values };
       changed = [];
     });
   });
@@ -47,15 +69,13 @@
     {/if}
   </div>
 
-  {#if panelKey && manifest}
-    {#await panels[panelKey]() then mod}
-      <mod.default {manifest} />
-    {/await}
+  {#if panel && manifest}
+    <panel.default {manifest} />
   {/if}
 
-  {#if manifest?.config}
-    <form class="stack tight" onsubmit={(e) => { e.preventDefault(); app.setConfig(id, configText(manifest!, values), reload); changed = []; }}>
-      {#each Object.entries(manifest.config) as [key, f] (key)}
+  {#if manifest && fields.length}
+    <form class="stack tight" onsubmit={(e) => { e.preventDefault(); saved = { ...values }; app.setConfig(id, configText(manifest!, values), reload); changed = []; }}>
+      {#each fields as [key, f] (key)}
         {#if f.type === "bool"}
           <label class="check"><input type="checkbox" id="{id}-{key}" checked={!!values[key]} onchange={(e) => edit(key, e.currentTarget.checked)} /> {f.label}</label>
         {:else if f.type === "enum"}
@@ -66,10 +86,12 @@
         {:else if f.type === "int"}
           <label class="small">{f.label} <span class="muted">{values[key] ?? f.default}{f.unit ?? ""}</span>
             <input id="{id}-{key}" type="range" min={f.min ?? 0} max={f.max ?? 100} step={f.step ?? 1}
-              value={Number(values[key] ?? f.default)} oninput={(e) => edit(key, Number(e.currentTarget.value))} /></label>
+              value={Number(values[key] ?? f.default)} oninput={(e) => edit(key, Number(e.currentTarget.value), false)}
+              onchange={(e) => edit(key, Number(e.currentTarget.value))} /></label>
         {:else}
           <label class="small">{f.label}
-            <input id="{id}-{key}" type="text" value={String(values[key] ?? f.default)} oninput={(e) => edit(key, e.currentTarget.value)} /></label>
+            <input id="{id}-{key}" type="text" value={String(values[key] ?? f.default)} oninput={(e) => edit(key, e.currentTarget.value, false)}
+              onchange={(e) => edit(key, e.currentTarget.value)} /></label>
         {/if}
         {#if f.help}<span class="small muted">{f.help}</span>{/if}
       {/each}

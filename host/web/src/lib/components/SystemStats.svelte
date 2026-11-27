@@ -1,19 +1,9 @@
 <script lang="ts">
-  // Memory and per-partition storage of the goggles, compact; read-only (/proc/meminfo, df).
-  // Read again whenever the status is (restart, settings, refresh).
-  import { app } from "#web/app.svelte.ts";
-  import { formatKb, readSystemInfo, type SystemInfo } from "#core/sysinfo.ts";
+  // Memory (RAM) and per-partition storage of the goggles, compact; read-only (/proc/meminfo,
+  // df), by the overview.
+  import { formatKb, sdCard, type SystemInfo } from "#core/sysinfo.ts";
 
-  let info = $state<SystemInfo | null>(null);
-
-  $effect(() => {
-    void app.status;
-    const dev = app.dev;
-    if (!dev) { info = null; return; }
-    let live = true;
-    readSystemInfo(dev).then((i) => { if (live) info = i; }, () => {});
-    return () => { live = false; };
-  });
+  let { info }: { info: SystemInfo | null } = $props();
 
   const rows = $derived.by(() => {
     if (!info) return [];
@@ -23,8 +13,9 @@
       const used = m.totalKb - m.availableKb;
       out.push({ label: "RAM", used, total: m.totalKb, detail: `${formatKb(used)} of ${formatKb(m.totalKb)} in use` });
     }
+    const sd = sdCard(info.disks);
     for (const d of info.disks)
-      out.push({ label: d.mount, used: d.usedKb, total: d.totalKb, detail: `${formatKb(d.freeKb)} free of ${formatKb(d.totalKb)}` });
+      out.push({ label: d === sd ? "SD card" : d.mount, used: d.usedKb, total: d.totalKb, detail: `${formatKb(d.freeKb)} free of ${formatKb(d.totalKb)}` });
     return out;
   });
 </script>

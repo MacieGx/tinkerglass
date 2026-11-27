@@ -78,6 +78,12 @@ export function storageDisks(disks: Disk[]): Disk[] {
   return [...best.values()].sort((a, b) => rank(a.mount) - rank(b.mount) || a.mount.localeCompare(b.mount));
 }
 
+/** The removable SD card (vold mounts it at /mnt/media_rw/sdcard0, its block device is
+ * /dev/block/vold/sdcard0), or null when there is none. */
+export function sdCard(disks: Disk[]): Disk | null {
+  return disks.find((d) => /^\/dev\/block\/vold\/sdcard/.test(d.device) || /^\/mnt\/media_rw\/sdcard/.test(d.mount)) ?? null;
+}
+
 export function parseSystemInfo(out: string): SystemInfo {
   const at = out.indexOf(MARK);
   const mem = at < 0 ? out : out.slice(0, at);
