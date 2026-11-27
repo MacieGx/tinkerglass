@@ -17,44 +17,35 @@ DJI's screensaver is left as it is: it changes pictures while the goggles are wo
 A new background shows at once: the mod asks the UI to load the picture again (on the UI
 thread, through `core.display`); no restart.
 
-The drawn backgrounds are dark (mean luminance under 40 of 255), so DJI's white text stays
-readable on them and dark pixels cost the OLED screens little power. Each is drawn on the
-goggles the first time you choose it (the log says how long it took), kept as
-`data/background/gen-<name>-<version>.jpg` and replaced when you choose another. Settings
-from version 2 (`enabled`) keep showing what they showed until you choose something.
+The shipped backgrounds are dark (mean luminance under 40 of 255), so DJI's white text stays
+readable on them and dark pixels cost the OLED screens little power. Settings from version 2
+(`enabled`) keep showing what they showed until you choose something.
 
-## Look at them on a PC
+## The pictures
 
-```sh
-pnpm exec tsx mods/background/test/preview.ts out/backgrounds
-```
-
-writes each one into `out/backgrounds/` (any directory; without one, a new temporary
-directory) as the very JPEG the goggles would write. `out/` is not committed.
+Each preset is a 1920×1080 baseline JPEG in [assets/](assets) (4:4:4 with the standard Huffman
+tables, like DJI's own pictures; quality 80; 60–166 KB, 505 KB together), installed with the mod
+to `mods/background/assets/<name>.jpg`. The web app shows each one as a 320×180 thumbnail
+([web/thumbs/](web/thumbs), 2–6 KB each, bundled in the site) in the Background card, the chosen
+one marked; a click chooses it. They were generated once from the code that used to draw them
+(version 4.1 drew them on the goggles on first use; that generator is gone, and the old cache
+files `data/background/gen-*.jpg` are removed when the mod starts). To change or add a picture:
+put the JPEG and its thumbnail (file name = the option's name in lower case) next to the others
+and add the option to [mod.json](mod.json) and the table in [choice.h](choice.h); the tests check
+that they agree, that each is a 1920×1080 baseline JPEG under 200 KB, dark behind the menu, the
+status and the notifications, and that the thumbnail matches the picture.
 
 ## How it works
 
 The stock UI loads `/system/etc/extern_bitmap/background_disconnect.jpg` once when it starts;
 its image loader decodes JPEG in hardware. The mod interposes `open`/`openat` in `dji_glasses`
-and serves another file for this name; `/system` is never touched. Your picture comes from the
-app, which converts it to a 1920×1080 JPEG, uploads it to
-`/data/vendor/tinkerglass/data/background/` and chooses "My picture".
+and serves another file for this name; `/system` is never touched. A preset is served from the
+mod's own files; your picture comes from the app, which converts it to a 1920×1080 JPEG, uploads
+it to `/data/vendor/tinkerglass/data/background/` and chooses "My picture".
 
-The drawn backgrounds come from [gen.c](gen.c) (noise, gradients, a star list, computed in
-8-line strips) and [jpeg.c](jpeg.c), a small baseline JPEG encoder that writes the structure of
-DJI's own pictures (JFIF, 4:4:4, the standard Huffman tables; quality 92). Both use integer
-arithmetic or plain IEEE float without fused multiply-add and without libm, so a preset is the
-same file on the goggles as on a PC; the host tests pin each one with a sha256. On a PC a
-preset takes 0.1–0.16 s and at most 0.9 MB of memory; the files are 90–270 KB; the code adds
-about 30 KB to the bundle. A low-priority thread draws the chosen preset when the menu starts;
-if the UI asks for it before it is done, the image loader's thread waits for it. Bump
-`BG_GEN_VERSION` in [gen.h](gen.h) whenever a preset's pixels change: the goggles then
-redraw their cached file.
-
-Tests (`pnpm test`, [test/](test)): every preset decodes, with a decoder written separately
-from the encoder, to what was drawn; it stays dark behind the menu column, the status and the
-notifications; it matches its recorded checksum; the choice and its fallbacks (unknown values,
-no uploaded picture, version 2 settings); the settings schema.
+Tests (`pnpm test`, [test/](test)): every picture and thumbnail decodes, with a decoder written
+separately from the encoder that made them, and meets the checks above; the choice and its
+fallbacks (unknown values, no uploaded picture, version 2 settings); the settings schema.
 
 Planned: slow procedural motion on the video plane under a transparent UI background; it
 needs checks on the goggles first ([docs/architecture.md](../../docs/architecture.md#backgrounds)).

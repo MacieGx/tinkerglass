@@ -7,6 +7,7 @@
   import Developer from "./Developer.svelte";
   import Icon from "./Icon.svelte";
   import Logs from "./Logs.svelte";
+  import SystemStats from "./SystemStats.svelte";
   import ModCard from "./ModCard.svelte";
   import Working from "./Working.svelte";
 
@@ -78,6 +79,8 @@
   </div>
 
   {#if app.progress && app.op && (app.op.kind === "restart" || app.op.kind === "save")}<Working compact />{/if}
+
+  <SystemStats />
 
   {#if s?.last_crash && s.last_crash !== dismissed && !app.running && !app.busy}
     <div class="note bad">

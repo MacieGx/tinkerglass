@@ -1,5 +1,5 @@
 // A strict decoder for the JPEGs the background mod writes, written separately from the
-// encoder (jpeg.c): baseline (SOF0), 8 bit, every component unsubsampled, Huffman tables
+// encoder that drew the pictures: baseline (SOF0), 8 bit, every component unsubsampled, Huffman tables
 // from the file, one scan, no restart markers, nothing after EOI. Anything else throws, so a
 // stream the goggles' hardware decoder might choke on fails the tests. Test-only, not fast.
 

@@ -341,26 +341,19 @@ Mod `background` interposes `open`/`openat` and serves another file for it. The 
 pictures stay DJI's: the screensaver changes pictures while the goggles are worn but idle,
 which a fixed picture would defeat.
 
-A small generator for calm, dark backgrounds with six presets (tinkerglass, the
-branded default: the mark in the app's accent colour; Dusk, Aurora, Stars, Contours, Graphite),
-the user's uploaded picture and DJI's, chosen on the goggles (setting `picture`); no web
-settings beyond the upload. Options considered:
+Six calm, dark presets (tinkerglass, the branded default: the mark in the app's accent colour;
+Dusk, Aurora, Stars, Contours, Graphite), the user's uploaded picture and DJI's, chosen on the
+goggles or from the thumbnails in the web app (setting `picture`). The presets are JPEG files
+shipped as assets of the mod (60–166 KB each at 1920×1080, about 0.5 MB together, counted in the
+bundle's size budget), served from the installed files. Options considered:
 
 | Option | Good | Bad |
 |---|---|---|
-| JPEGs drawn at build time, shipped in the bundle | no code on the goggles | 90–270 KB each, about 0.8 MB for six against the 1.5 MB code budget; every new preset grows every install |
-| **drawn on the goggles on demand** (chosen) | about 30 KB of code for any number of presets; one file of 90–270 KB in `data/`, only for the chosen one | a JPEG encoder on the goggles (small, integer); the first start after a choice waits for the drawing |
-
-The generator ([gen.c](../mods/background/gen.c)) and encoder ([jpeg.c](../mods/background/jpeg.c))
-use integer arithmetic or plain IEEE float without fused multiply-add (`-ffp-contract=off`, and
-a pragma) and without libm, so the goggles should write the same bytes the host tests pin (on
-the host the output is identical with gcc, clang on FMA hardware and `-O0`; on the goggles not
-yet checked). The drawn file is cached in `data/background/` (not `run/`, which every start
-clears) under a name with the preset and the generator version; a low-priority thread draws it
-at start if missing, and an open that comes first waits on the image loader's thread.
+| drawn on the goggles on demand (the first version) | about 30 KB of code for any number of presets; a file in `data/` only for the chosen one | a JPEG encoder and a generator on the goggles; floating point that had to give the same bytes there and in tests; the first start after a choice waits for the drawing |
+| **JPEG files shipped in the bundle** (chosen) | no generator or encoder to keep exact, a new preset is a file; nothing to wait for | about 0.5 MB of the bundle; every new preset grows every install |
 
 Live: a new background shows at once, without a UI reload. The mod's watcher thread notices a
-new choice or upload (every 0.5 s), draws a preset off the UI thread if needed, then has
+new choice or upload (every 0.5 s), then has
 `core.display` run the home bitmap's `Reload` on the UI thread (`ui_post`, display API v2:
 Embedded Wizard state may only be touched there; `core.display` runs queued functions after
 `EwProcessSignals` in the UI's main loop). `stat` of the stock path is redirected too, so the

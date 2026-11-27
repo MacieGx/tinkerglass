@@ -10,6 +10,7 @@ export * from "./manifest.ts";
 export * from "./plan.ts";
 export * from "./report.ts";
 export * from "./selinux.ts";
+export * from "./sysinfo.ts";
 export * from "./session.ts";
 export * from "./bootstart.ts";
 export * from "./apps.ts";

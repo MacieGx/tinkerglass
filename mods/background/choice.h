@@ -8,12 +8,25 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "gen.h"
-
 #define BG_MINE_NAME "My picture"        /* the uploaded picture */
 #define BG_STOCK_NAME "DJI picture"      /* the stock file */
 
-enum { BG_STOCK = -1, BG_MINE = -2 };    /* else a preset (gen.h) */
+enum { BG_STOCK = -1, BG_MINE = -2 };    /* else a preset: an index into BG_PRESETS */
+
+/* The shipped presets, in the order of mod.json's options; 0 is the default. A preset's
+ * picture is assets/<slug>.jpg (1920x1080 JPEG), the web app's thumbnail web/thumbs/<slug>.jpg. */
+static const struct { const char *name, *slug; } BG_PRESETS[] = {
+    { "tinkerglass", "tinkerglass" }, { "Dusk", "dusk" },     { "Aurora", "aurora" },
+    { "Stars", "stars" },             { "Contours", "contours" }, { "Graphite", "graphite" },
+};
+#define BG_PRESET_COUNT ((int)(sizeof BG_PRESETS / sizeof BG_PRESETS[0]))
+
+/* index of the preset called `name`, or -1 */
+static inline int bg_preset_find(const char *name) {
+    for (int i = 0; i < BG_PRESET_COUNT; i++)
+        if (!strcmp(name, BG_PRESETS[i].name)) return i;
+    return -1;
+}
 
 /* picture, enabled: the settings `picture` and `enabled` (mod 2.x), NULL when
  * unset; mine: the uploaded picture exists. An unknown picture is the default
@@ -30,10 +43,9 @@ static inline int bg_decide(const char *picture, const char *enabled, int mine) 
     return p >= 0 ? p : 0;
 }
 
-/* File name of a drawn preset in the mod's data folder; a new BG_GEN_VERSION
- * makes the old files stale (they are removed when the next one is drawn). */
-static inline int bg_cache_name(int preset, char *out, size_t n) {
-    return snprintf(out, n, "gen-%s-%d.jpg", bg_preset_slug(preset), BG_GEN_VERSION);
+/* The preset's shipped file, below the mod's installed files directory `files`. */
+static inline int bg_preset_path(int preset, const char *files, char *out, size_t n) {
+    return snprintf(out, n, "%s/assets/%s.jpg", files, BG_PRESETS[preset].slug);
 }
 
 #endif

@@ -129,7 +129,7 @@ Hardware results are from one unit on fw 01.00.1600.
 | Settings applied through `run/reload.req` from the web app | host-tested; **not yet validated** on hardware |
 | PC Display: bridge, hardware decode, display output, BACK exit, also under enforcing | **validated on hardware** with eyepiece-pc 0.3; streaming and head tracking under enforcing **not yet tested** |
 | Background mod: uploaded picture | **validated on hardware** |
-| Background presets drawn on the goggles, live refresh | host-tested (`mods/background/test`); **not yet validated** on hardware |
+| Background presets (shipped JPEGs served by the mod), live refresh | host-tested (`mods/background/test`); **not yet validated** on hardware |
 | Sounds mod (sets, live setting with preview, volume slider) | **validated on hardware**; loudness per volume step not yet judged by ear |
 | Screenshots (`tg snap`) and buttons (`tg key`) | **validated on hardware** |
 | Hub: lifecycle under `tgd`, IMU fan-out, the MCU stop on every exit path (I10) | host-tested with a fake MCU (`device/core/hub/test`); **not yet validated** on hardware |
