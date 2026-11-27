@@ -18,7 +18,7 @@ import { encodePng } from "../../core/src/png.ts";
 import { collectReport } from "../../core/src/report.ts";
 import { screenshot } from "../../core/src/screen.ts";
 import { sessionView } from "../../core/src/session.ts";
-import { ensureEnforcing, ensurePermissive, kernelLog, selinuxMode } from "../../core/src/selinux.ts";
+import { ensureEnforcing, ensurePermissive, kernelLog, parseUptime, selinuxMode, UPTIME_SH } from "../../core/src/selinux.ts";
 import { adbAvailable, adbDevices, connectDevice } from "./adb.ts";
 import { build, buildVersion, findNdk, ndkMissing } from "./build.ts";
 import { ROOT, register, type Args, type Out } from "./registry.ts";
@@ -115,13 +115,21 @@ async function sinceMs(dev: Device, v: string | undefined, now: number): Promise
 /** One timeline: tinkerglass's log (wall time), the bridge's log (ms since boot) and the kernel
  *  log (s since boot), all in wall time, sorted. */
 async function timeline(dev: Device, lines: number): Promise<{ t: number; line: string }[]> {
-  const clock = (await dev.sh("date +%s%3N; cat /proc/uptime")).out.trim().split(/\s+/);
-  const boot = Number(clock[0]) - parseFloat(clock[1]) * 1000;
-  const iso = (t: number) => new Date(t).toISOString();
+  const clock = (await dev.sh(`date +%s%3N; ${UPTIME_SH}`)).out.trim();
+  const [first, ...rest] = clock.split("\n");
+  const now = Number(first), up = parseUptime(rest.join("\n"));
+  // without a clock or an uptime the bridge and kernel lines can't be placed: leave them out
+  const boot = Number.isFinite(now) && Number.isFinite(up) ? now - up * 1000 : NaN;
+  // a line whose number is no time (or out of Date's range) must not end the whole command
+  const iso = (t: number) => { const d = new Date(t); return Number.isNaN(d.getTime()) ? "????-??-??T??:??:??.???Z" : d.toISOString(); };
   const out: { t: number; line: string }[] = [];
   for (const l of (await tgdLog(dev, lines)).split("\n")) {
     const t = Date.parse(l.slice(0, 24));
     if (l && !Number.isNaN(t)) out.push({ t, line: l });
+  }
+  if (Number.isNaN(boot)) {
+    out.push({ t: Date.now(), line: `${new Date().toISOString()} (tg) bridge and kernel lines left out: the goggles' uptime is not readable` });
+    return out.sort((x, y) => x.t - y.t);
   }
   const bridge = await dev.sh(`tail -n ${lines} ${shq(devPath("run", "pcdisplay/bridge.log"))} 2>/dev/null`);
   for (const l of bridge.out.split("\n")) {

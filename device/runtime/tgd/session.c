@@ -84,7 +84,7 @@ static int acquire_lock(void) {
 
 static void clear_run(void) {
     static const char *files[] = { TG_FILE_HEALTH, TG_FILE_BREADCRUMB, TG_FILE_CRASH, TG_FILE_SESSION,
-                                   TG_FILE_STOP_REQ, TG_FILE_RESTART_REQ, TG_FILE_RELOAD_REQ, TG_FILE_GUI_HIDE,
+                                   TG_FILE_RESTART_REQ, TG_FILE_RELOAD_REQ, TG_FILE_GUI_HIDE,
                                    TG_FILE_GUI_HIDDEN, TG_FILE_UI_BUSY, TG_FILE_SCREENCAP_REQ, TG_FILE_SCREENCAP };
     for (size_t i = 0; i < sizeof files / sizeof files[0]; i++) {
         char p[TGC_PATH_MAX];
@@ -192,6 +192,15 @@ static void let_ui_settle(long age, const char *who) {
     tgc_log('I', "tgd", "%s started %ld ms ago; waiting %ld ms before stopping it", who, age,
             (long)UI_SETTLE_MS - age);
     tgc_sleep_ms((int)(UI_SETTLE_MS - age));
+}
+
+long tgd_ui_settle_ms(void) { return UI_SETTLE_MS; }
+
+/* A host asked this session to stop (tgd stop), or init is ending it. */
+static int stop_requested(void) {
+    char p[TGC_PATH_MAX];
+    runf(p, sizeof p, TG_FILE_STOP_REQ);
+    return g_term || tgc_exists(p);
 }
 
 static void kill_child(pid_t child) {
@@ -318,9 +327,22 @@ static long stock_ui_age_ms(void) {
 #endif
 }
 
+/* Stop the stock UI for the modded one. 1 (stock UI untouched) when a stop is requested while
+ * it settles: a host that starts and then stops right away (the app's Stop while the mods are
+ * starting) must not get the stock UI stopped, a modded UI started and, after that one has
+ * settled too, the stock UI back (half a minute of a dark or changing screen). */
 static int stop_stock(void) {
     char st[32];
-    let_ui_settle(stock_ui_age_ms(), "the stock UI");
+    long age = stock_ui_age_ms();
+    if (age >= 0 && age < UI_SETTLE_MS) {
+        tgc_log('I', "tgd", "the stock UI started %ld ms ago; waiting %ld ms before stopping it", age,
+                (long)UI_SETTLE_MS - age);
+        for (long t = age; t < UI_SETTLE_MS; t += 100) {
+            if (stop_requested()) return 1;
+            tgc_sleep_ms(100);
+        }
+    }
+    if (stop_requested()) return 1;
     plat_service(TG_INIT_UI_SERVICE, 0);
     for (int t = 0; t < TG_LIMIT_STOP_TIMEOUT_MS; t += 100) {
         plat_service_state(TG_INIT_UI_SERVICE, st, sizeof st);
@@ -494,7 +516,12 @@ int cmd_session(int boot, int detach) {
         if (boot) boot_trigger_ensure();    /* a manual session holds it, retry next boot */
         return boot ? 0 : tgd_fail("a session is already running");
     }
+    /* A stop request from before the lock was ours is stale; from here on one is for this
+     * session, also while it still decides or waits for the stock UI (clear_run keeps it). */
+    runf(p, sizeof p, TG_FILE_STOP_REQ);
+    unlink(p);
 
+    long boot_attempts = -1;   /* boot: the count before this attempt */
     if (boot) {
 
         char b_now[300], b_inst[300];
@@ -530,6 +557,7 @@ int cmd_session(int boot, int detach) {
             close(lock);
             return 0;
         }
+        boot_attempts = attempts;
         if (tgc_write_long(p, attempts + 1) < 0) {
             tgc_log('E', "tgd", "boot: cannot count the attempt, stock UI");
             idx_free(&x);
@@ -562,7 +590,21 @@ int cmd_session(int boot, int detach) {
 
     clear_run();
     tgc_log('I', "tgd", "%s: starting dji_glasses with %d module(s)", mode, expected);
-    stop_stock();
+    if (stop_stock()) {
+        /* stopped before anything was taken over: the stock UI simply stays */
+        runf(p, sizeof p, TG_FILE_STOP_REQ);
+        unlink(p);
+        tgc_log('I', "tgd", "%s: stop requested before the stock UI was stopped; it stays", mode);
+        if (boot && boot_attempts >= 0) {
+            statef(p, sizeof p, TG_FILE_ATTEMPTS);
+            tgc_write_long(p, boot_attempts);    /* nothing ran: not an attempt */
+            set_last_boot("stopped before the start");
+        }
+        if (boot && !g_term) usb_mode_start();   /* the USB mode does not depend on the mods */
+        free(preload);
+        close(lock);
+        return 0;
+    }
 
     pid_t self = getpid();
     int64_t window_start = tgc_mono_ms(), started;

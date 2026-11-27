@@ -63,10 +63,23 @@ export async function ensureEnforcing(dev: Device, fw: FirmwareInfo, log?: (s: s
   if ((await settled(dev, "Enforcing")) !== "Enforcing") throw new Error("could not switch SELinux back to enforcing");
 }
 
-/** Seconds since boot on the goggles (for `bootDenials`). */
+/** Prints the goggles' seconds since boot. Under enforcing the ADB shell (`su`) may not read
+ * /proc/uptime; then the start time of the shell's own `cut` (/proc/self/stat field 22, in
+ * USER_HZ = 100 ticks since boot) stands in for it: "T <ticks>". Parse with `parseUptime`. */
+export const UPTIME_SH = `cat /proc/uptime 2>/dev/null || echo "T $(cut -d' ' -f22 /proc/self/stat 2>/dev/null)"`;
+
+/** Seconds since boot from `UPTIME_SH`'s output, NaN when there is none. */
+export function parseUptime(out: string): number {
+  const t = /^T\s+(\d+)/m.exec(out);
+  if (t) return Number(t[1]) / 100;
+  const u = /^\s*(\d+(?:\.\d+)?)\s/m.exec(out + " ");
+  return u ? parseFloat(u[1]) : NaN;
+}
+
+/** Seconds since boot on the goggles (for `bootDenials`); 0 when unknown. */
 export async function uptime(dev: Device): Promise<number> {
-  const r = await dev.sh("cat /proc/uptime");
-  return parseFloat(r.out) || 0;
+  const r = await dev.sh(UPTIME_SH);
+  return parseUptime(r.out) || 0;
 }
 
 /** Denials of the boot domain since uptime `sinceS`: refused calls when the kernel is

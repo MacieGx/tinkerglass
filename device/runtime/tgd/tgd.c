@@ -301,7 +301,7 @@ static int cmd_safe(int on) {
 }
 
 static int cmd_stop(void) {
-    if (tgd_session_stop(TG_LIMIT_STOP_TIMEOUT_MS + 3000) < 0) return tgd_fail("session did not stop");
+    if (tgd_session_stop(TGD_STOP_WAIT_MS) < 0) return tgd_fail("session did not stop");
     char st[32];
     plat_service_state(TG_INIT_UI_SERVICE, st, sizeof st);
     if (strcmp(st, "running")) plat_service(TG_INIT_UI_SERVICE, 1);

@@ -1,7 +1,7 @@
 // The "would be denied at boot" report: parsing the kernel's AVC lines.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parseDenials } from "../src/selinux.ts";
+import { parseDenials, parseUptime, UPTIME_SH } from "../src/selinux.ts";
 
 // formats as the goggles' kernel prints them (dmesg and the blackbox kmsg copy)
 const LINES = [
@@ -21,4 +21,12 @@ test("denials after the session start, one entry per process, permission, target
 test("nothing before the start counts; garbage is ignored", () => {
   assert.deepEqual(parseDenials(LINES.join("\n") + "\nnot an avc line\n", 200), []);
   assert.deepEqual(parseDenials("", 0), []);
+});
+
+test("uptime: /proc/uptime when readable, else the ticks of the shell's own process", () => {
+  assert.equal(parseUptime("23566.43 90012.55\n"), 23566.43);
+  assert.equal(parseUptime("T 2357514\n"), 23575.14, "enforcing: /proc/uptime denied, /proc/self/stat field 22");
+  assert.ok(Number.isNaN(parseUptime("T \n")), "nothing readable");
+  assert.ok(Number.isNaN(parseUptime("")));
+  assert.match(UPTIME_SH, /\/proc\/self\/stat/);
 });

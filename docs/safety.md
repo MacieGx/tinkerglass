@@ -122,6 +122,7 @@ Hardware results are from one unit on fw 01.00.1600.
 | Bypass key at boot | **not yet tested** |
 | ADB enable while the UI is stopped or crash-looping | **not yet tested** (expected to work: the handler runs in `dji_network`) |
 | core.display detour, GUI-hide lease, `EVIOCGRAB` block | **validated on hardware** |
+| Background suppression while a shown GUI lies over an app's picture (layer opacity only; visibility and key focus untouched) | **validated on hardware**: background gone, OSD shown during the stream, menu and BACK work afterwards; unit host-tested (`device/core/display/test/bgsupp.test.ts`) |
 | Key filter in core.display | host-tested (`device/core/display/test`); **not yet validated** on hardware |
 | core.menu: entries from manifests, apps started with fork/exec | **validated on hardware** |
 | UI toolkit and settings app (self-drawn frames on the video plane, buttons, screenshots, save, reload) | **validated on hardware** |
