@@ -27,8 +27,9 @@ async function open(d: AdbDaemonWebUsbDevice): Promise<Adb> {
     connection = await d.connect();
   } catch (e) {
     if (e instanceof AdbDaemonWebUsbDevice.DeviceBusyError)
-      throw new Error("The goggles' ADB is in use by another program: usually an adb server (run adb kill-server; " +
-        "Android Studio and scrcpy start one) or another tab with this app. Close it, then Connect again.");
+      throw new Error("The goggles' ADB is in use by another program; close it, then Connect again:\n" +
+        "- an adb server: run adb kill-server (Android Studio and scrcpy start one)\n" +
+        "- another tab or window with this app");
     throw e;
   }
   const transport = await AdbDaemonTransport.authenticate({

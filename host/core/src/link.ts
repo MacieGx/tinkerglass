@@ -312,8 +312,10 @@ export async function openInterface(dev: USBDevice, protocol: number, what = "in
     await dev.claimInterface(iface.interfaceNumber);
   } catch (e) {
     // ADB (an adb server) never holds it: Chrome and adb claim per interface
-    throw new LinkError(`the goggles' ${what} is in use: usually eyepiece-pc streaming, or another tab with this app. ` +
-      "Stop it there (or replug the goggles), then try again.");
+    throw new LinkError(`The goggles' ${what} is in use by another program; stop it, then try again:\n` +
+      "- eyepiece-pc streaming to the goggles\n" +
+      "- another tab or window with this app\n" +
+      "- none of these: replug the goggles");
   }
   const packetSize = epOut.packetSize || 512;
   let closed = false;

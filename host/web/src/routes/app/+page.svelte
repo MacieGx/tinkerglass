@@ -4,6 +4,7 @@
   import FirmwareDialog from "#web/components/FirmwareDialog.svelte";
   import Icon from "#web/components/Icon.svelte";
   import Install from "#web/components/Install.svelte";
+  import Message from "#web/components/Message.svelte";
   import Overview from "#web/components/Overview.svelte";
   import Working from "#web/components/Working.svelte";
 
@@ -24,7 +25,7 @@
     <div class="note bad" role="alert">
       <Icon name="alert" />
       <strong>Something went wrong</strong>
-      <span>{app.error}</span>
+      <Message text={app.error} />
       <div><button class="link" onclick={() => (app.error = null)}>Dismiss</button></div>
     </div>
   {/if}
