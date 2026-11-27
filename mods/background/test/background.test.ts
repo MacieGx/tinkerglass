@@ -1,8 +1,8 @@
 // The background mod: the shipped preset pictures (assets/*.jpg, checked with an independent
-// decoder, jpeg.ts), their web thumbnails, the choice from the settings (choice.h) and the
+// decoder, jpeg.ts; the web app shows the same files), the choice from the settings (choice.h) and the
 // settings schema.
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { after, before, test } from "node:test";
@@ -22,7 +22,6 @@ after(() => rmSync(TMP, { recursive: true, force: true }));
 const manifest = validateManifest(JSON.parse(readFileSync(resolve(HERE, "../mod.json"), "utf8")));
 const W = 1920, H = 1080;
 const ASSETS = resolve(HERE, "../assets");
-const THUMBS = resolve(HERE, "../web/thumbs");
 
 const presets = () => run(["presets"])[0].map((l) => l.split("\t") as [string, string]);
 const loaded = new Map<string, { jpeg: Buffer; decoded: Jpeg }>();
@@ -48,7 +47,7 @@ test("the settings app gets the picture choice", () => {
   assert.equal(settingsText([{ manifest, files: [] } as BundleMod]), [
     "tinkerglass-settings\t1",
     "mod\tbackground\tBackground",
-    "enum\tbackground\tpicture\ttinkerglass\tBackground\ttinkerglass|Dusk|Aurora|Stars|Contours|Graphite|My picture|DJI picture",
+    "enum\tbackground\tpicture\ttinkerglass\tBackground\ttinkerglass|Dusk|Aurora|Stars|Contours|My picture|DJI picture",
     "live\tbackground\tpicture",
   ].join("\n") + "\n");
 });
@@ -58,7 +57,6 @@ test("the mod ships its pictures as assets and compiles no generator", () => {
   assert.deepEqual(manifest.assets, ["assets/*.jpg"]);
   const files = presets().map(([, slug]) => `${slug}.jpg`).sort();
   assert.deepEqual(readdirSync(ASSETS).sort(), files, "one picture per preset, nothing else");
-  assert.deepEqual(readdirSync(THUMBS).sort(), files, "and one thumbnail per preset for the web app");
 });
 
 test("every preset is a 1920x1080 baseline JPEG built like DJI's own pictures, and small", () => {
@@ -69,26 +67,6 @@ test("every preset is a 1920x1080 baseline JPEG built like DJI's own pictures, a
     assert.deepEqual(j.components, [{ id: 1, sampling: 0x11, table: 0 }, { id: 2, sampling: 0x11, table: 1 }, { id: 3, sampling: 0x11, table: 1 }]);
     assert.deepEqual(j.tables, { "00": 12, "10": 162, "01": 12, "11": 162 }, `${name}: the standard Huffman tables`);
     assert.ok(jpeg.length > 20_000 && jpeg.length < 200_000, `${name}: ${jpeg.length} bytes`);
-  }
-});
-
-test("the thumbnails are small 16:9 JPEGs of the same pictures", () => {
-  for (const [name, slug] of presets()) {
-    const file = join(THUMBS, `${slug}.jpg`);
-    const t = decodeJpeg(readFileSync(file));
-    assert.deepEqual([t.width, t.height], [320, 180], name);
-    assert.ok(statSync(file).size < 10_000, `${name}: ${statSync(file).size} bytes`);
-    // the picture shrunk 6x (box filter) matches the thumbnail
-    const big = load(slug).decoded;
-    let se = 0, n = 0;
-    for (let y = 0; y < 180; y += 3) for (let x = 0; x < 320; x += 3) for (let c = 0; c < 3; c++) {
-      let sum = 0;
-      for (let dy = 0; dy < 6; dy++) for (let dx = 0; dx < 6; dx++) sum += big.rgb[((y * 6 + dy) * W + x * 6 + dx) * 3 + c];
-      se += (sum / 36 - t.rgb[(y * 320 + x) * 3 + c]) ** 2;
-      n++;
-    }
-    const rms = Math.sqrt(se / n);
-    assert.ok(rms < 4, `${name}: the thumbnail differs from the picture (rms ${rms.toFixed(1)})`);
   }
 });
 
@@ -133,7 +111,7 @@ test("choice: settings from mod 2.x keep showing what they showed", () => {
 
 test("a preset's file is assets/<slug>.jpg below the mod's installed files", () => {
   for (const [name, slug] of presets()) {
-    assert.equal(slug, name.toLowerCase(), "the web panel finds the thumbnail by the lower case name");
+    assert.equal(slug, name.toLowerCase(), "the web panel finds the picture by the lower case name");
     assert.equal(run(["path", name, "/vendor/x/mods/background"])[0][0], `/vendor/x/mods/background/assets/${slug}.jpg`);
   }
 });

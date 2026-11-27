@@ -14,10 +14,10 @@
 enum { BG_STOCK = -1, BG_MINE = -2 };    /* else a preset: an index into BG_PRESETS */
 
 /* The shipped presets, in the order of mod.json's options; 0 is the default. A preset's
- * picture is assets/<slug>.jpg (1920x1080 JPEG), the web app's thumbnail web/thumbs/<slug>.jpg. */
+ * picture is assets/<slug>.jpg (1920x1080 JPEG), also shown in the web app. */
 static const struct { const char *name, *slug; } BG_PRESETS[] = {
     { "tinkerglass", "tinkerglass" }, { "Dusk", "dusk" },     { "Aurora", "aurora" },
-    { "Stars", "stars" },             { "Contours", "contours" }, { "Graphite", "graphite" },
+    { "Stars", "stars" },             { "Contours", "contours" },
 };
 #define BG_PRESET_COUNT ((int)(sizeof BG_PRESETS / sizeof BG_PRESETS[0]))
 

@@ -10,6 +10,7 @@
   import SystemStats from "./SystemStats.svelte";
   import ModCard from "./ModCard.svelte";
   import Working from "./Working.svelte";
+  import { formatKb, readSystemInfo, sdCard, type SystemInfo } from "#core/sysinfo.ts";
 
   const s = $derived(app.status);
   const phase = $derived(
@@ -34,6 +35,17 @@
   const dismissedKey = "tg.crash.dismissed";
   let dismissed = $state((() => { try { return localStorage.getItem(dismissedKey); } catch { return null; } })());
   const dismissCrash = () => { dismissed = s?.last_crash ?? null; try { localStorage.setItem(dismissedKey, dismissed ?? ""); } catch { /* private window */ } };
+  // memory and storage (More), the SD card's free space (here); read again with every status
+  let info = $state<SystemInfo | null>(null);
+  $effect(() => {
+    void app.status;
+    const dev = app.dev;
+    if (!dev) { info = null; return; }
+    let live = true;
+    readSystemInfo(dev).then((i) => { if (live) info = i; }, () => {});
+    return () => { live = false; };
+  });
+  const sd = $derived(info ? sdCard(info.disks) : null);
   const titles = { running: "Mods are running", starting: "Mods are starting", paused: "Mods are paused", stopped: "Mods are stopped" };
 </script>
 
@@ -70,19 +82,18 @@
     <div class="chips">
       <span class="chip" class:warn={!fwOk}><Icon name={fwOk ? "check" : "alert"} size={15} /> Firmware {app.fw?.version ?? "unknown"}{fwOk ? "" : " · untested"}</span>
       <span class="chip"><Icon name="chip" size={15} /> tinkerglass {s?.version ?? ""}{s?.ram ? " · try" : ""}</span>
+      {#if sd}
+        {@const low = sd.freeKb < sd.totalKb * 0.05}
+        <span class="chip" class:warn={low} title="SD card: {formatKb(sd.freeKb)} free of {formatKb(sd.totalKb)}"><Icon name={low ? "alert" : "check"} size={15} /> SD {formatKb(sd.freeKb)} free</span>
+      {/if}
+      <span class="chip conn"><Icon name="plug" size={15} /> USB
+        <button class="link" onclick={app.disconnect} disabled={!!app.busy}
+          title="Lets go of USB/ADB so other programs can use the goggles. Nothing on them changes.">Disconnect</button></span>
     </div>
     <BootStart />
-    <div class="conn small">
-      <Icon name="plug" size={15} />
-      <span>Connected over USB.</span>
-      <button class="link" onclick={app.disconnect} disabled={!!app.busy}>Disconnect</button>
-      <span class="muted">Disconnect only lets go of USB/ADB, so other programs can use the goggles. It changes nothing on them: the mods, start at power-on and all settings stay as they are.</span>
-    </div>
   </div>
 
   {#if app.progress && app.op && (app.op.kind === "restart" || app.op.kind === "save")}<Working compact />{/if}
-
-  <SystemStats />
 
   {#if s?.last_crash && s.last_crash !== dismissed && !app.running && !app.busy}
     <div class="note bad">
@@ -148,6 +159,7 @@
         </div>
       </div>
       {#if app.devMode}<Developer />{/if}
+      <SystemStats {info} />
       <div class="card danger-zone">
         <h3>Uninstall</h3>
         <p class="muted small">Removes tinkerglass from the goggles and brings back their normal menu. Settings and pictures stay unless you remove them too.</p>
@@ -185,8 +197,7 @@
   .tight { gap: 4px; }
   .acts { gap: 8px; }
   .chips { display: flex; flex-wrap: wrap; gap: 8px; }
-  .conn { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding-top: 14px; border-top: 1px solid var(--line); }
-  .conn .muted { flex-basis: 100%; }
+  .conn .link { font-size: inherit; margin-left: 2px; }
   .chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border-radius: 999px; font-size: 13px; font-weight: 600; background: var(--surface-2); color: var(--muted); }
   .chip.warn { background: var(--warn-soft); color: var(--warn); }
   .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: 16px; }

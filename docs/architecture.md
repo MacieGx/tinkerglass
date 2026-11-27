@@ -342,10 +342,10 @@ Mod `background` interposes `open`/`openat` and serves another file for it. The 
 pictures stay DJI's: the screensaver changes pictures while the goggles are worn but idle,
 which a fixed picture would defeat.
 
-Six calm, dark presets (tinkerglass, the branded default: the mark in the app's accent colour;
-Dusk, Aurora, Stars, Contours, Graphite), the user's uploaded picture and DJI's, chosen on the
-goggles or from the thumbnails in the web app (setting `picture`). The presets are JPEG files
-shipped as assets of the mod (60–166 KB each at 1920×1080, about 0.5 MB together, counted in the
+Five calm, dark presets (tinkerglass, the branded default: the mark in the app's accent colour;
+Dusk, Aurora, Stars, Contours), the user's uploaded picture and DJI's, chosen on the goggles or
+from the pictures in the web app (setting `picture`). The presets are JPEG files shipped as
+assets of the mod (60–166 KB each at 1920×1080, about 0.44 MB together, counted in the
 bundle's size budget), served from the installed files. Options considered:
 
 | Option | Good | Bad |
