@@ -2,8 +2,8 @@
 #
 # Each PR gets its own origin, https://pr-<n>.tinkerglass-prs.pages.dev/app/, so a
 # preview never shares the browser's USB permission or stored ADB key with
-# production or with another PR. Every push updates the same address; the PR
-# shows it as a GitHub deployment. Without it, `./tg web --pr=<n>` serves a PR's site locally.
+# production or with another PR. Every push updates the same address, the same
+# PR comment and a GitHub deployment on the PR. Without it, `./tg web --pr=<n>` serves a PR's site locally.
 #
 # Setup (done once):
 #   1. Pages project for direct uploads, never the production site's project:
@@ -30,6 +30,7 @@ on:
 permissions:
   actions: read
   deployments: write
+  pull-requests: write
 jobs:
   deploy:
     if: >-
@@ -104,3 +105,28 @@ jobs:
               core.warning(`No GitHub deployment recorded: ${e.message}`);
             }
             await core.summary.addRaw(`**Preview:** ${URL}\n\nBuilt from ${SHA.slice(0, 8)}. This code is untested and potentially unsafe.`, true).write();
+      # The same address as a PR comment (one comment, edited on every push), so it also reaches
+      # people who follow the PR by mail. If writing it fails, the deployment and summary stay.
+      - name: Comment the address on the PR
+        if: steps.ready.outputs.ok == 'true'
+        uses: actions/github-script@v9
+        env:
+          PR: ${{ steps.pr.outputs.n }}
+          URL: https://pr-${{ steps.pr.outputs.n }}.${{ vars.CF_PAGES_PROJECT }}.pages.dev/app/
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        with:
+          script: |
+            const { PR, URL, SHA } = process.env;
+            const marker = "<!-- tinkerglass-preview -->";
+            const body = `${marker}\n**Preview:** ${URL}\n\nBuilt from ${SHA.slice(0, 8)}. ` +
+              `"Try" runs it from the goggles' RAM; a restart brings back what was installed. ` +
+              `**Warning:** this code is untested and potentially unsafe. Use it at your own risk.`;
+            const issue_number = Number(PR);
+            try {
+              const comments = await github.paginate(github.rest.issues.listComments, { ...context.repo, issue_number, per_page: 100 });
+              const old = comments.find((c) => c.body?.includes(marker));
+              if (old) await github.rest.issues.updateComment({ ...context.repo, comment_id: old.id, body });
+              else await github.rest.issues.createComment({ ...context.repo, issue_number, body });
+            } catch (e) {
+              core.warning(`No PR comment written: ${e.message}`);
+            }
