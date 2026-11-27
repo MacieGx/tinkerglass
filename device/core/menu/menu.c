@@ -13,7 +13,7 @@
  * Launch requests: a line "<entry id or mod id> [extra args...]" in
  * run/menu/launch.req starts that entry's app exactly as a tap does (same
  * environment, same SELinux domain as the UI), with the extra args after the
- * entry's own. Hosts use it (`tg open`, eyepiece-pc) instead of starting apps
+ * entry's own. Hosts use it (`tg dev open`, eyepiece-pc) instead of starting apps
  * from the ADB shell, whose domain may not use the hub under enforcing.
  *
  * Injection: PLT interposition of

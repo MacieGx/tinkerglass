@@ -69,7 +69,7 @@ __attribute__((unused)) static void to_nv12(const uint32_t *px, uint8_t *out) {
     }
 }
 
-/* ---- screenshots (tg snap) while the app is in front --------------------- */
+/* ---- screenshots (tg dev snap) while the app is in front --------------------- */
 
 static void answer_screencap(tg_ui *ui) {
     if (ui->popup) return;        /* the UI is in front and core.display answers */

@@ -4,7 +4,7 @@ Mods for the DJI Goggles 3, installed and managed from the browser.
 
 ![The tinkerglass settings on the goggles, over the stock home screen with the Aurora background](docs/images/settings-on-goggles.png)
 
-*More → tinkerglass on the goggles: the mods' settings as a card over the live stock menu (screenshot with `./tg snap`).*
+*More → tinkerglass on the goggles: the mods' settings as a card over the live stock menu (screenshot with `./tg dev snap`).*
 
 - **On the goggles:** a 50 KB launcher/supervisor (`tgd`), a loader and the mods, in their own
   directories. No stock file is changed and `/system` is never written. Any failure falls back to
@@ -40,9 +40,9 @@ undoes it.
 pnpm install          # Node >= 24
 ./tg doctor           # what is missing (adb, Android NDK, gh); Windows: .\tg or pnpm tg
 ./tg web              # build the mods and start the app on http://localhost:5173/app/
-./tg push             # build and install the working tree to RAM on the goggles
+./tg dev push         # build and install the working tree to RAM on the goggles
 ./tg logs -f          # follow the goggles' log
-pnpm test             # host tests: tgd safety logic, install flow, planner, DUML
+./tg dev test         # host tests: tgd safety logic, install flow, planner, DUML (container off Linux)
 ```
 
 More: [docs/dev.md](docs/dev.md) (setup, commands, testing PRs, releases),

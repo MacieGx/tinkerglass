@@ -1,5 +1,5 @@
 // Install, update (= reinstall), "try" (RAM until reboot), uninstall.
-// The same code runs in the web app and in `tg install` / `tg push`.
+// The same code runs in the web app and in `tg install` / `tg dev push`.
 import type { Bundle } from "./bundle.ts";
 import { device, devPath, STAGE_TGD, type FirmwareInfo } from "./contract.ts";
 import { retrying, shq, shOk, sleep, type Device } from "./device.ts";

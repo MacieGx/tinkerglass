@@ -184,7 +184,7 @@ session (`tg start`, the app's Restart) uses the reload request the same way.
 
 `core.menu` starts an entry's app when `run/menu/launch.req` holds `<entry or mod id> [args]`:
 the same environment and SELinux domain as a tap (`dji_services`), the args after the entry's
-own. `tg open`, the PC Display panel and eyepiece-pc use it. An app started from the ADB shell
+own. `tg dev open`, the PC Display panel and eyepiece-pc use it. An app started from the ADB shell
 runs as `su`, which under enforcing may not connect to the hub (no head tracking for PC
 Display). The request needs the mods running; nothing else picks it up.
 
@@ -386,10 +386,10 @@ scaled; at 100 % it is the untouched stock path. Warnings keep the stock volume.
 
 ### Remote access (people and agents)
 
-`tg snap` (screenshot of the GUI plane, scale 1/2/4) and `tg key` (evdev taps from the
+`tg dev snap` (screenshot of the GUI plane, scale 1/2/4) and `tg dev key` (evdev taps from the
 contract's key map) use the same host-core calls as the app's Remote panel (Developer mode):
 the screenshot with the joystick and BACK laid over it. An agent loop is
-`tg push` → `tg key … --snap=ui.png` → read the picture → repeat. The screenshot follows the
+`tg dev push` → `tg dev key … --snap=ui.png` → read the picture → repeat. The screenshot follows the
 buffer the UI pushed last (its frame descriptor's memory object holds the mapped address);
 the video plane is not captured.
 

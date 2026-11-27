@@ -1,0 +1,65 @@
+// tg dev test: every host test. The repository's `test` script (package.json) and the PC Display
+// bridge's C tests (mods/pcdisplay/bridge/tests/run.sh), natively where all of them can run here
+// (Linux with a C compiler), else in the container of host/dev/Dockerfile, which only provides
+// the environment (Node, pnpm, gcc). Natively elsewhere, the tests that need Linux or a C compiler
+// are reported as skipped (host/testing.ts).
+import { spawnSync } from "node:child_process";
+import { join } from "node:path";
+import { DEV, register, ROOT } from "./registry.ts";
+
+const IMAGE = "tinkerglass-dev";
+const STORE = "tinkerglass-dev-pnpm-store";   // volume: pnpm's package store, kept between runs
+const BRIDGE_TESTS = "mods/pcdisplay/bridge/tests/run.sh";
+
+const ok = (cmd: string, args: string[], timeout?: number) =>
+  spawnSync(cmd, args, { stdio: "ignore", timeout }).status === 0;
+const run = (cmd: string, args: string[], shell = false) =>
+  spawnSync(cmd, args, { cwd: ROOT, stdio: "inherit", shell }).status ?? 1;
+
+/** Linux with a C compiler: every test runs natively. */
+export const nativeComplete = () => process.platform === "linux" && ok("cc", ["--version"]);
+
+/** A container runtime whose engine answers (Docker Desktop can hang when its engine is stuck). */
+export function containerRuntime(): string | null {
+  for (const rt of ["docker", "podman"]) if (ok(rt, ["info", "--format", "{{.ServerVersion}}"], 10_000)) return rt;
+  return null;
+}
+
+function native(): number {
+  // npm comes with Node and runs the same script `pnpm test` does; on Windows it is npm.cmd,
+  // which only a shell starts
+  const code = run("npm run --silent test", [], true);
+  if (process.platform !== "linux" || !ok("gcc", ["--version"])) {
+    process.stderr.write(`(skipped ${BRIDGE_TESTS}: needs Linux and gcc; ./tg dev test --container runs it)\n`);
+    return code;
+  }
+  return run("bash", [BRIDGE_TESTS]) || code;
+}
+
+function container(): number {
+  const rt = containerRuntime();
+  if (!rt) throw new Error("no container runtime answers (docker or podman): start it for the tests that need Linux "
+    + "and a C compiler, or ./tg dev test --native for the rest (those are reported as skipped)");
+  const built = run(rt, ["build", "--quiet", "--tag", IMAGE, join(ROOT, "host/dev")]);
+  if (built !== 0) return built;
+  // the checkout read-only; the tests run in a copy, so nothing in it changes and this machine's
+  // node_modules never meet the container's
+  const script = [
+    "mkdir /work && cd /src",
+    "tar --exclude=./node_modules --exclude=./out --exclude=./.git -cf - . | tar -xf - -C /work",
+    "cd /work && pnpm install --frozen-lockfile --store-dir /pnpm-store --reporter=silent",
+    "pnpm test",
+    `bash ${BRIDGE_TESTS}`,
+  ].join(" && ");
+  return run(rt, ["run", "--rm", "--volume", `${ROOT}:/src:ro`, "--volume", `${STORE}:/pnpm-store`, IMAGE, "sh", "-c", script]);
+}
+
+register(`${DEV}test`, {
+  summary: "every host test: natively on Linux with a C compiler, else in the container (host/dev/Dockerfile; docker or podman); --native: here regardless (what needs Linux or a C compiler is skipped), --container: in the container",
+  usage: "tg dev test [--native|--container]",
+  run: (a) => {
+    if (a.flags.has("native")) return native();
+    if (a.flags.has("container") || !nativeComplete()) return container();
+    return native();
+  },
+});

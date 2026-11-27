@@ -1,9 +1,12 @@
-// tg — tinkerglass dev CLI. Every command supports --json; exit code 0 = success.
-// Commands live in build.ts (build; it also regenerates generated code, gen.ts), commands.ts (device), web.ts (web).
+// tg — tinkerglass CLI. Every command supports --json; exit code 0 = success.
+// Commands live here (build, proto: build.ts, gen.ts, genproto.ts), commands.ts (device), web.ts
+// (web) and devtest.ts (tests). Those for developing tinkerglass itself are `tg dev <command>`
+// (registered as "dev <command>"); the old top-level names of the moved ones still work, unlisted.
 import { build } from "./build.ts";
 import "./commands.ts";
+import "./devtest.ts";
 import { generateProto } from "./genproto.ts";
-import { commands, register, ROOT, type Args, type Out } from "./registry.ts";
+import { alias, commands, DEV, register, ROOT, type Args, type Out } from "./registry.ts";
 import "./web.ts";
 
 export function parseArgs(argv: string[]): Args {
@@ -19,13 +22,14 @@ export function parseArgs(argv: string[]): Args {
     } else if (a === "-f") flags.set("follow", true);
     else pos.push(a);
   }
-  const cmd = pos.shift() ?? "help";
+  let cmd = pos.shift() ?? "help";
+  if (cmd === "dev") cmd = pos.length ? `${DEV}${pos.shift()}` : "help";
   return { cmd, pos, flags, json: flags.has("json") };
 }
 
-register("build", {
+register(`${DEV}build`, {
   summary: "regenerate generated code, compile runtime, core and mods with the NDK; write out/tinkerglass-<version>.zip",
-  usage: "tg build [--only=<id,...>] [--experimental]",
+  usage: "tg dev build [--only=<id,...>] [--experimental]",
   run: async (a, out) => {
     const only = typeof a.flags.get("only") === "string" ? String(a.flags.get("only")).split(",") : undefined;
     const r = await build(ROOT, { only, experimental: a.flags.has("experimental"), log: a.json ? undefined : (s) => out(s) });
@@ -35,9 +39,9 @@ register("build", {
   },
 });
 
-register("proto", {
-  summary: "regenerate the PC Display bridge's protobuf code (nanopb); --from=<eyepiece-pc checkout> takes that repository's schema first",
-  usage: "tg proto [--from=dir]",
+register(`${DEV}proto`, {
+  summary: "regenerate the protobuf code (nanopb) of the PC Display bridge and the control link; --from=<eyepiece-pc checkout> takes that repository's bridge schema first",
+  usage: "tg dev proto [--from=dir]",
   run: async (a, out) => {
     const from = a.flags.get("from");
     if (from === true) { out("--from needs a directory: --from=../eyepiece-pc", { ok: false }); return 2; }
@@ -47,14 +51,23 @@ register("proto", {
   },
 });
 
+// moved under `tg dev`; the old names keep working (scripts, notes, habits) but are not listed
+for (const c of ["build", "proto", "push", "shell", "open", "snap", "key"]) alias(c, `${DEV}${c}`);
+
 function help(out: Out) {
   const lines = [
-    "tg — tinkerglass dev CLI (Node >= 24). Add --json to any command for machine output.",
+    "tg — tinkerglass CLI (Node >= 24). Add --json to any command for machine output.",
     "Device commands use the system adb; --serial=S picks a device.",
     "",
   ];
-  for (const c of Object.values(commands)) lines.push(`  ${c.usage.padEnd(52)} ${c.summary}`);
-  out(lines.join("\n"), { ok: true, commands: Object.fromEntries(Object.entries(commands).map(([n, c]) => [n, c.usage])) });
+  const listed = Object.entries(commands).filter(([, c]) => !c.hidden);
+  const list = (dev: boolean) => {
+    for (const [n, c] of listed) if (n.startsWith(DEV) === dev) lines.push(`  ${c.usage.padEnd(52)} ${c.summary}`);
+  };
+  list(false);
+  lines.push("", "Developing tinkerglass (build this tree, try it in RAM, drive the goggles, test):");
+  list(true);
+  out(lines.join("\n"), { ok: true, commands: Object.fromEntries(listed.map(([n, c]) => [n, c.usage])) });
 }
 
 export async function main(argv: string[]): Promise<number> {
