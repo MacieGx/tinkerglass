@@ -1,0 +1,12 @@
+# Fixed sizes for the control protocol (contract/tinkerglass-control.proto): no callbacks, no heap.
+tinkerglass.control.v1.Hello.client max_size:64
+tinkerglass.control.v1.Welcome.version max_size:48
+tinkerglass.control.v1.Welcome.capabilities max_count:8
+tinkerglass.control.v1.Response.message max_size:200
+tinkerglass.control.v1.Launch.entry max_size:64
+tinkerglass.control.v1.Launch.args max_count:12 max_size:64
+tinkerglass.control.v1.Status.version max_size:48
+tinkerglass.control.v1.Status.session max_size:16
+tinkerglass.control.v1.Status.apps max_count:16
+tinkerglass.control.v1.App.entry max_size:64
+tinkerglass.control.v1.App.label max_size:48
