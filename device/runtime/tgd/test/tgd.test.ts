@@ -570,6 +570,44 @@ describe("start", () => {
     assert.ok(Date.now() - t0 >= 500, "the stop waited for the UI to settle");
   });
 
+  test("a stop while the stock UI settles leaves it alone: no modded UI in between", async () => {
+    const r = makeRoot();
+    installArmed(r);
+    r.env.TG_TEST_SETTLE_MS = "20000";          // longer than a stop used to wait
+    r.env.TG_TEST_STOCK_AGE_MS = "300";
+    const logPath = join(r.dir, "data/vendor/tinkerglass/log/tinkerglass.log");
+    const log = () => read(r, "data/vendor/tinkerglass/log/tinkerglass.log");
+    for (const mode of ["start", "boot"] as const) {
+      const before = read(r, "data/vendor/tinkerglass/state/attempts").trim();
+      writeFileSync(logPath, "");
+      const c = session(r, mode);
+      await until(() => /the stock UI started 300 ms ago/.test(log()));
+      const t0 = Date.now();
+      assert.equal(tgd(r, "stop").ok, true);
+      assert.equal(await exited(c), 0);
+      assert.ok(Date.now() - t0 < 5000, "answered without waiting for the settle time");
+      assert.match(log(), new RegExp(`${mode}: stop requested before the stock UI was stopped; it stays`));
+      assert.equal(read(r, "ui.log"), "", "no modded UI started");
+      assert.doesNotMatch(ctl(r), /ctl\.stop dji_glasses/, "the stock UI was never stopped");
+      assert.equal(read(r, "data/vendor/tinkerglass/state/attempts").trim(), before, "not counted as an attempt");
+      assert.equal((tgd(r, "status") as unknown as { session: { running: boolean } }).session.running, false);
+    }
+  });
+
+  test("a stop request written before the session took its lock is stale", async () => {
+    const r = makeRoot();
+    tgd(r, "commit", stage(r));
+    writeFileSync(join(r.dir, "data/vendor/tinkerglass/run/stop.req"), "stop\n");
+    const c = session(r, "start");
+    try {
+      await until(() => read(r, "ui.log").includes("start"));
+      assert.equal((tgd(r, "status") as unknown as { session: { running: boolean } }).session.running, true);
+    } finally {
+      assert.equal(tgd(r, "stop").ok, true);
+      await exited(c);
+    }
+  });
+
   test("apps started from the menu stop before the UI does", async () => {
     const r = makeRoot();
     tgd(r, "commit", stage(r));

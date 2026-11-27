@@ -103,7 +103,7 @@ static int leave_ram(char *err, size_t n) {
     char root[TGC_PATH_MAX], st[32];
     vendor_root(root, sizeof root);
     if (!plat_is_tmpfs(root)) return 0;
-    if (tgd_session_stop(TG_LIMIT_STOP_TIMEOUT_MS + 3000) < 0) { snprintf(err, n, "the RAM session did not stop"); return -1; }
+    if (tgd_session_stop(TGD_STOP_WAIT_MS) < 0) { snprintf(err, n, "the RAM session did not stop"); return -1; }
     plat_service_state(TG_INIT_UI_SERVICE, st, sizeof st);
     if (strcmp(st, "running")) plat_service(TG_INIT_UI_SERVICE, 1);
     if (plat_umount(root) < 0) { snprintf(err, n, "cannot unmount the RAM install"); return -1; }
@@ -385,7 +385,7 @@ int cmd_rollback(void) {
 }
 
 int cmd_uninstall(int purge) {
-    if (tgd_session_stop(TG_LIMIT_STOP_TIMEOUT_MS + 3000) < 0) return tgd_fail("session did not stop");
+    if (tgd_session_stop(TGD_STOP_WAIT_MS) < 0) return tgd_fail("session did not stop");
     char st[32];
     plat_service_state(TG_INIT_UI_SERVICE, st, sizeof st);
     if (strcmp(st, "running")) plat_service(TG_INIT_UI_SERVICE, 1);

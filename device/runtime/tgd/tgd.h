@@ -32,6 +32,11 @@ int tgd_is_ram(void);
 int tgd_session_running(void);
 /* Ask a running session to stop and wait. 0 when stopped (or none ran). */
 int tgd_session_stop(int timeout_ms);
+/* How long the session may need to wait before stopping a dji_glasses (session.c). */
+long tgd_ui_settle_ms(void);
+/* How long a stop may take: a UI that just started settles first (up to tgd_ui_settle_ms),
+ * then apps, cores and the UI each get their bounded stop. */
+#define TGD_STOP_WAIT_MS ((int)tgd_ui_settle_ms() + TG_LIMIT_STOP_TIMEOUT_MS + 6000)
 
 /* Directory tree (tree.c). tree_dir: 0 ok, 1 mode/label not fixable (why set),
  * -1 missing / not a directory. */
