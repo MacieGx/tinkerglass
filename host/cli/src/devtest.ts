@@ -4,6 +4,7 @@
 // the environment (Node, pnpm, gcc). Natively elsewhere, the tests that need Linux or a C compiler
 // are reported as skipped (host/testing.ts).
 import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DEV, register, ROOT } from "./registry.ts";
 
@@ -48,7 +49,9 @@ function container(): number {
   const rt = containerRuntime();
   if (!rt) throw new Error(`no container for the tests that need Linux and a C compiler: ${noRuntimeReason()}. `
     + "./tg dev test --native runs the rest (those are reported as skipped)");
-  const built = run(rt, ["build", "--quiet", "--tag", IMAGE, join(ROOT, "host/dev")]);
+  // pnpm at package.json's version ("pnpm@12.23.0" is also what npm installs)
+  const pnpm = String(JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).packageManager ?? "pnpm").split("+")[0];
+  const built = run(rt, ["build", "--quiet", "--build-arg", `PNPM=${pnpm}`, "--tag", IMAGE, join(ROOT, "host/dev")]);
   if (built !== 0) return built;
   // the checkout read-only; the tests run in a copy, so nothing in it changes and this machine's
   // node_modules never meet the container's
