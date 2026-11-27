@@ -11,7 +11,7 @@ export function buildHostTgd(repo: string, out: string): void {
   execFileSync("cc", [
     "-DTG_HOST", '-DTG_BUILD_VERSION="test"', "-O1", "-g", "-Wall", "-Wextra", "-Wno-unused-parameter",
     "-Wno-format-truncation", "-std=gnu11", "-I", join(repo, "device/sdk"), "-I", join(repo, "device/runtime/common"),
-    "-o", out, ...["boot", "tgd", "hub", "index", "install", "plat", "session", "tree", "usb"].map((f) => join(repo, `device/runtime/tgd/${f}.c`)),
+    "-o", out, ...["boot", "tgd", "cores", "index", "install", "plat", "session", "tree", "usb"].map((f) => join(repo, `device/runtime/tgd/${f}.c`)),
     join(repo, "device/runtime/common/tgc.c"),
   ], { stdio: "inherit" });
 }
@@ -28,6 +28,28 @@ export function buildHostHub(repo: string, out: string): void {
     "-lm", "-lpthread",
   ], { stdio: "inherit" });
 }
+
+/** The link (core.link) for the host: paths under $TG_ROOT; its endpoints are files (fifos in the
+ *  tests) at $TG_ROOT/dev/usb-ffs/<function>/ep1 and ep2. */
+export function buildHostLink(repo: string, out: string): void {
+  gen(repo, false);
+  const link = join(repo, "device/core/link"), pb = join(repo, "device/lib/nanopb");
+  execFileSync("cc", [
+    "-DTG_HOST", '-DTG_BUILD_VERSION="test"', "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-Wno-unused-parameter",
+    "-Wno-format-truncation", "-std=gnu11", "-I", join(repo, "device/sdk"), "-I", join(repo, "device/runtime/common"),
+    "-I", join(link, "gen"), "-I", pb,
+    "-o", out, join(link, "link.c"), join(link, "gen/tinkerglass-control.pb.c"), join(repo, "device/runtime/common/tgc.c"),
+    ...["pb_common", "pb_encode", "pb_decode"].map((f) => join(pb, `${f}.c`)), "-lpthread",
+  ], { stdio: "inherit" });
+}
+
+// Fake link (core/bin/tinkerglass_link): logs its argument (the version dir), stops on SIGTERM.
+export const FAKE_LINK = `#!/bin/sh
+R="$TG_ROOT"
+echo "start pid=$$ dir=$1" >> "$R/link.log"
+trap 'echo "stop pid=$$" >> "$R/link.log"; exit 0' TERM
+while true; do sleep 0.05; done
+`;
 
 // Fake UI. Behaviour from $TG_ROOT/ui.mode: ok | crash | crash-in-init | silent | late-crash
 // (reports healthy modules, then crashes after a second: fine at the early report, never healthy)

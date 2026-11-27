@@ -65,6 +65,9 @@
 #define TG_FILE_HUB_SOCKET "hub/hub.sock"
 #define TG_FILE_HUB_LOCK "hub/hub.lock"
 #define TG_FILE_HUB_IMU_ON "hub/imu_on"
+#define TG_FILE_LINK "core/bin/tinkerglass_link"
+#define TG_FILE_LINK_LOCK "link/link.lock"
+#define TG_FILE_APP_READY "ready"
 
 #define TG_LABEL_EXEC "u:object_r:dji_services_exec:s0"
 #define TG_LABEL_LIB "u:object_r:vendor_file:s0"
@@ -119,6 +122,9 @@
 #define TG_LIMIT_HUB_RESTART_MAX_MS 60000
 #define TG_LIMIT_HUB_STOP_MS 5000
 #define TG_LIMIT_HUB_STOPPER_MS 3000
+#define TG_LIMIT_LINK_PAYLOAD_MAX 16384
+#define TG_LIMIT_LINK_LAUNCH_TAKE_MS 2000
+#define TG_LIMIT_LINK_READY_MAX_MS 15000
 
 #define TG_KEY_BACK_DEV "event0"
 #define TG_KEY_BACK_CODE 158

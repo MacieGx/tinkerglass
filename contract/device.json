@@ -63,7 +63,10 @@
     "hub": "core/bin/tinkerglass_hub",
     "hub_socket": "hub/hub.sock",
     "hub_lock": "hub/hub.lock",
-    "hub_imu_on": "hub/imu_on"
+    "hub_imu_on": "hub/imu_on",
+    "link": "core/bin/tinkerglass_link",
+    "link_lock": "link/link.lock",
+    "app_ready": "ready"
   },
   "labels": {
     "exec": "u:object_r:dji_services_exec:s0",
@@ -121,7 +124,10 @@
     "hub_restart_min_ms": 1000,
     "hub_restart_max_ms": 60000,
     "hub_stop_ms": 5000,
-    "hub_stopper_ms": 3000
+    "hub_stopper_ms": 3000,
+    "link_payload_max": 16384,
+    "link_launch_take_ms": 2000,
+    "link_ready_max_ms": 15000
   },
   "keys_note": "Hardware buttons as the UI reads them (getevent on fw 01.00.1600). The joystick (omc_keys, a uinput device) reports both axes mirrored: pushing it up sends KEY_DOWN. A physical press lasts about 240 ms; injected taps use key_hold_ms (100): with sendevent process overhead, 240 ms sometimes auto-repeats.",
   "keys": {
