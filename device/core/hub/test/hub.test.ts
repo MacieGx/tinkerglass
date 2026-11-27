@@ -8,9 +8,11 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { after, before, describe, test } from "node:test";
+import { linuxC } from "../../../../host/testing.ts";
 import { fileURLToPath } from "node:url";
 import { buildHostTgd, buildHostHub, fakeEnv, makeFakeRoot } from "../../../runtime/tgd/test/hostbuild.ts";
+
+const { after, before, describe, test } = linuxC;
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
 const BIN = mkdtempSync(join(tmpdir(), "hub-bin-"));

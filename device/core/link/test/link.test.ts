@@ -2,19 +2,20 @@
 // fifos as its endpoint files, the TypeScript client of host/core/src/link.ts as the host (so
 // they also check that client's hand-written protobuf against the nanopb code), and the test
 // playing core.menu (it takes run/menu/launch.req and starts the app).
-// Run: pnpm test (or tsx --test device/core/link/test/link.test.ts); Linux only (mkfifo, /proc).
+// Run: pnpm test (or tsx --test device/core/link/test/link.test.ts); Linux and a C compiler (mkfifo, /proc; skipped elsewhere).
 import assert from "node:assert/strict";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { copyFileSync, createReadStream, createWriteStream, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, unlinkSync, writeFileSync, type ReadStream, type WriteStream } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { after, before, describe, test } from "node:test";
+import { linuxC } from "../../../../host/testing.ts";
 import { fileURLToPath } from "node:url";
 import { buildHostLink } from "../../../runtime/tgd/test/hostbuild.ts";
 import { CODE, ControlLink, FRAME_HEADER, LinkError, ROLE, frame, type Pipe } from "../../../../host/core/src/link.ts";
 
+const { after, before, describe, test } = linuxC;
+
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
-const linux = process.platform === "linux";
 const BIN = mkdtempSync(join(tmpdir(), "link-bin-"));
 const LINK = join(BIN, "tinkerglass_link");
 // the apps: our own programs, compiled here. Not copies of sleep/true: where coreutils is one
@@ -33,7 +34,6 @@ async function until(f: () => boolean, ms = 5000, what = "condition") {
 }
 
 before(() => {
-  if (!linux) return;
   buildHostLink(REPO, LINK);
   for (const [m, out] of Object.entries(APPS)) {
     writeFileSync(`${out}.c`, APP_SRC[m as keyof typeof APPS]);
@@ -131,7 +131,7 @@ async function connect(r: Root, n: 0 | 1 = 1): Promise<ControlLink & { fifo: Ret
 }
 
 // a timeout for the suite (~10 s): a read on a fifo waits for ever, so a broken link would hang the run
-describe("core.link", { skip: !linux && "needs Linux (fifos, /proc)", timeout: 60_000 }, () => {
+describe("core.link", { timeout: 60_000 }, () => {
   test("hello on either interface: the same server, the interface's number, its capabilities", async () => {
     const r = makeRoot();
     startLink(r);

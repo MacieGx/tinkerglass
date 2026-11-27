@@ -5,13 +5,15 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { after, before, test } from "node:test";
+import { hostC } from "../../../host/testing.ts";
 import { fileURLToPath } from "node:url";
 import type { BundleMod } from "../../../host/core/src/bundle.ts";
 import { validateManifest } from "../../../host/core/src/manifest.ts";
 import { settingsText } from "../../../host/core/src/plan.ts";
 import { buildDriver } from "./driver.ts";
 import { decodeJpeg, type Jpeg } from "./jpeg.ts";
+
+const { after, before, test } = hostC;
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const TMP = mkdtempSync(join(tmpdir(), "background-"));

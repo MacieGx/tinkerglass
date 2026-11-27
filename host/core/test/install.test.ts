@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { after, before, test } from "node:test";
+import { linuxC } from "../../testing.ts";
 import { fileURLToPath } from "node:url";
 import { buildHostTgd, fakeEnv, makeFakeRoot } from "../../../device/runtime/tgd/test/hostbuild.ts";
 import { readBundle, sha256Hex, writeBundle, type BundleMeta, type FileEntry } from "../src/bundle.ts";
@@ -14,6 +14,8 @@ import { install, reloadSession, startSession, uninstall } from "../src/install.
 import { isRunning, sessionView } from "../src/session.ts";
 import { validateManifest } from "../src/manifest.ts";
 import { FakeGoggles } from "./fake.ts";
+
+const { after, before, test } = linuxC;
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const TMP = mkdtempSync(join(tmpdir(), "install-"));

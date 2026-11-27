@@ -5,9 +5,11 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { after, before, test } from "node:test";
+import { hostC } from "../../../host/testing.ts";
 import { fileURLToPath } from "node:url";
 import { validateManifest } from "../../../host/core/src/manifest.ts";
+
+const { after, before, test } = hostC;
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const TMP = mkdtempSync(join(tmpdir(), "sounds-"));
@@ -44,11 +46,13 @@ const parse = (s: string): Note[] => s.trim().split(/\s+/).map((n) => {
   const [hz, duty, ms] = n.split("/").map(Number);
   return { hz, duty, ms };
 });
-const patterns = new Map(run(["sets"])[0].map((l) => {
+/** every set's patterns, from the driver (built by before(), so only inside tests) */
+let cached: Map<string, Note[]> | undefined;
+const patterns = () => cached ??= new Map(run(["sets"])[0].map((l) => {
   const [set, kind, notes] = l.split("\t");
   return [`${set}/${kind}`, parse(notes)];
 }));
-const pattern = (set: string, kind: string) => patterns.get(`${set}/${kind}`)!;
+const pattern = (set: string, kind: string) => patterns().get(`${set}/${kind}`)!;
 /** sounding time: DJI's player adds ~6 ms of switching around each note */
 const length = (p: Note[]) => p.reduce((t, n) => t + n.ms + (n.duty ? 6 : 0), 0);
 
@@ -94,8 +98,8 @@ test("a WAV name with a directory is matched by its file name", () => {
 });
 
 test("every note suits the piezo and stays as quiet as the stock click's range", () => {
-  assert.equal(patterns.size, SETS.length * 4);
-  for (const [name, p] of patterns) {
+  assert.equal(patterns().size, SETS.length * 4);
+  for (const [name, p] of patterns()) {
     assert.ok(p.length >= 1 && p[0].duty > 0 && p[p.length - 1].duty > 0, `${name}: starts and ends with a tone`);
     for (const n of p) {
       if (!n.duty) { assert.ok(n.ms >= 10 && n.ms <= 60, `${name}: rest ${n.ms} ms`); continue; }
