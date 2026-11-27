@@ -1,6 +1,6 @@
 // protobuf schemas with committed nanopb C code, so building the device code needs the NDK and
-// nothing else. `./tg proto` regenerates (protoc + nanopb's generator: `pip install nanopb
-// grpcio-tools`); `./tg build` and the tests only check that the committed code belongs to its
+// nothing else. `./tg dev proto` regenerates (nanopb's generator: a local Python with `pip install nanopb
+// grpcio-tools`, else in a python container); `./tg build` and the tests only check that the committed code belongs to its
 // schema (a hash in the header of each generated file).
 //
 //  - the PC Display bridge protocol: eyepiece-pc's `contract/eyepiece-rpc.proto` (protobuf over a
@@ -12,6 +12,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
+import { containerRuntime, noRuntimeReason } from "./devtest.ts";
 
 export interface Schema {
   /** the .proto file */
@@ -82,26 +83,52 @@ function python(): string[] {
   return own ? [own] : process.platform === "win32" ? ["py", "python", "python3"] : ["python3", "python"];
 }
 
-function generate(root: string, s: Schema): string[] {
-  const out = join(root, s.out);
-  mkdirSync(out, { recursive: true });
-  let last = "";
+const NANOPB = "nanopb==0.4.9.1";
+const GENERATOR = "nanopb.generator.nanopb_generator";
+const generatorArgs = (s: Schema, at: (p: string) => string) =>
+  ["-m", GENERATOR, "-I", at(dirname(s.proto)), "-f", at(s.options), "-D", at(s.out), at(s.proto)];
+
+/** A local Python with nanopb's generator, or null. */
+function localPython(): string | null {
   for (const py of python()) {
-    const r = spawnSync(py, ["-m", "nanopb.generator.nanopb_generator", "-I", dirname(join(root, s.proto)), "-f", join(root, s.options),
-      "-D", out, join(root, s.proto)], { encoding: "utf8" });
-    if (r.error) { last = `${py}: ${r.error.message}`; continue; }
-    if (r.status !== 0) throw new Error(`nanopb generator failed:\n${r.stderr || r.stdout}\n(pip install "nanopb==0.4.9.1" grpcio-tools)`);
-    const head = `${mark(s)}${protoHash(root, s)} */\n`;
-    const changed: string[] = [];
-    for (const f of s.generated) {
-      const p = join(out, f);
-      const body = readFileSync(p, "utf8").replace(/\r\n/g, "\n").replace(/^\/\* tinkerglass: generated.*\n/, "");
-      writeFileSync(p, head + body);
-      changed.push(`${s.out}/${f}`);
-    }
-    return changed;
+    const r = spawnSync(py, ["-c", "import nanopb.generator.nanopb_generator, grpc_tools"], { stdio: "ignore", timeout: 30_000 });
+    if (r.status === 0) return py;
   }
-  throw new Error(`no Python found (${last}); install Python 3, then: pip install "nanopb==0.4.9.1" grpcio-tools`);
+  return null;
+}
+
+/** Marks the generated files with the schema's hash; returns them. */
+function mark_(root: string, s: Schema): string[] {
+  const head = `${mark(s)}${protoHash(root, s)} */\n`;
+  return s.generated.map((f) => {
+    const p = join(root, s.out, f);
+    const body = readFileSync(p, "utf8").replace(/\r\n/g, "\n").replace(/^\/\* tinkerglass: generated.*\n/, "");
+    writeFileSync(p, head + body);
+    return `${s.out}/${f}`;
+  });
+}
+
+/** Runs the generator: with a local Python that has nanopb, else in a python container (docker
+ *  or podman; nothing to install here). */
+function generate(root: string, schemas: Schema[]): string[] {
+  for (const s of schemas) mkdirSync(join(root, s.out), { recursive: true });
+  const py = localPython();
+  if (py) {
+    for (const s of schemas) {
+      const r = spawnSync(py, generatorArgs(s, (p) => join(root, p)), { encoding: "utf8" });
+      if (r.status !== 0) throw new Error(`nanopb generator failed:\n${r.stderr || r.stdout || r.error?.message}`);
+    }
+  } else {
+    const rt = containerRuntime();
+    if (!rt) throw new Error(`no Python with nanopb's generator here and no container: ${noRuntimeReason()} `
+      + `(or: pip install "${NANOPB}" grpcio-tools)`);
+    const script = [`pip install --quiet --disable-pip-version-check --root-user-action=ignore "${NANOPB}" grpcio-tools`,
+      ...schemas.map((s) => ["python", ...generatorArgs(s, (p) => p)].join(" "))].join(" && ");
+    const r = spawnSync(rt, ["run", "--rm", "--volume", `${root}:/src`, "--workdir", "/src", "python:3.12-slim", "sh", "-c", script],
+      { stdio: ["ignore", "inherit", "inherit"] });
+    if (r.status !== 0) throw new Error(`nanopb generator failed in the container (${rt}, exit ${r.status})`);
+  }
+  return schemas.flatMap((s) => mark_(root, s));
 }
 
 /** Regenerate the nanopb code of every schema. With `from` (an eyepiece-pc checkout), first take
@@ -115,6 +142,6 @@ export function generateProto(root: string, from?: string): string[] {
       if (readFileSync(src, "utf8") !== readFileSync(join(root, s.proto), "utf8")) { copyFileSync(src, join(root, s.proto)); changed.push(s.proto); }
     }
   }
-  for (const s of SCHEMAS) changed.push(...generate(root, s));
+  changed.push(...generate(root, SCHEMAS));
   return changed;
 }

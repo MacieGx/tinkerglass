@@ -22,7 +22,11 @@ export const nativeComplete = () => process.platform === "linux" && ok("cc", ["-
 
 /** A container runtime whose engine answers (Docker Desktop can hang when its engine is stuck). */
 export function containerRuntime(): string | null {
-  for (const rt of ["docker", "podman"]) if (ok(rt, ["info", "--format", "{{.ServerVersion}}"], 10_000)) return rt;
+  for (const rt of ["docker", "podman"]) {
+    // an engine that answers prints its version; a broken one may exit 0 with an error on stderr
+    const r = spawnSync(rt, ["info", "--format", "{{.ServerVersion}}"], { encoding: "utf8", timeout: 10_000 });
+    if (r.status === 0 && /^\d/.test(r.stdout.trim())) return rt;
+  }
   return null;
 }
 
@@ -30,8 +34,8 @@ export function containerRuntime(): string | null {
 export function noRuntimeReason(): string {
   const installed = ["docker", "podman"].filter((rt) => ok(rt, ["--version"], 10_000));
   if (!installed.length) return "neither docker nor podman is installed";
-  return `${installed.join(" and ")} installed, but no engine answers within 10 s: start it, or restart it if it `
-    + "seems to run (Docker Desktop: Troubleshoot → Restart, or quit and start it; a stuck engine hangs `docker info`)";
+  return `${installed.join(" and ")} installed, but its engine does not answer (no reply within 10 s, or an error): `
+    + "start it, or restart it if it seems to run (Docker Desktop: Troubleshoot → Restart, or quit and start it)";
 }
 
 function native(): number {
