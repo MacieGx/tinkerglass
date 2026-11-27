@@ -1,0 +1,57 @@
+<script lang="ts">
+  // Memory and per-partition storage of the goggles, compact; read-only (/proc/meminfo, df).
+  // Read again whenever the status is (restart, settings, refresh).
+  import { app } from "#web/app.svelte.ts";
+  import { formatKb, readSystemInfo, type SystemInfo } from "#core/sysinfo.ts";
+
+  let info = $state<SystemInfo | null>(null);
+
+  $effect(() => {
+    void app.status;
+    const dev = app.dev;
+    if (!dev) { info = null; return; }
+    let live = true;
+    readSystemInfo(dev).then((i) => { if (live) info = i; }, () => {});
+    return () => { live = false; };
+  });
+
+  const rows = $derived.by(() => {
+    if (!info) return [];
+    const out: { label: string; used: number; total: number; detail: string }[] = [];
+    const m = info.memory;
+    if (m) {
+      const used = m.totalKb - m.availableKb;
+      out.push({ label: "RAM", used, total: m.totalKb, detail: `${formatKb(used)} of ${formatKb(m.totalKb)} in use` });
+    }
+    for (const d of info.disks)
+      out.push({ label: d.mount, used: d.usedKb, total: d.totalKb, detail: `${formatKb(d.freeKb)} free of ${formatKb(d.totalKb)}` });
+    return out;
+  });
+</script>
+
+{#if rows.length}
+  <div class="card sys">
+    <h3>Memory and storage</h3>
+    <div class="rows small">
+      {#each rows as r (r.label)}
+        {@const pct = Math.min(100, Math.round((r.used / r.total) * 100))}
+        <div class="name mono">{r.label}</div>
+        <div class="bar" class:warn={pct >= 80} class:bad={pct >= 95} role="meter" aria-label={r.label} aria-valuemin="0" aria-valuemax="100" aria-valuenow={pct}><span style:width="{pct}%"></span></div>
+        <div class="muted">{pct}% · {r.detail}</div>
+      {/each}
+    </div>
+  </div>
+{/if}
+
+<style>
+  .sys { gap: 10px; }
+  .rows { display: grid; grid-template-columns: max-content minmax(60px, 1fr) minmax(0, max-content); gap: 6px 14px; align-items: center; }
+  .bar { height: 8px; border-radius: 4px; background: var(--surface-2); overflow: hidden; }
+  .bar span { display: block; height: 100%; background: var(--accent); }
+  .bar.warn span { background: var(--warn); }
+  .bar.bad span { background: var(--bad); }
+  @media (max-width: 600px) {
+    .rows { grid-template-columns: max-content 1fr; }
+    .rows .muted { grid-column: 1 / -1; margin-top: -4px; }
+  }
+</style>

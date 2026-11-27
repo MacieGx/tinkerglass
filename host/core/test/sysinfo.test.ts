@@ -1,0 +1,58 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { formatKb, parseDf, parseMeminfo, parseSystemInfo } from "../src/sysinfo.ts";
+
+const MEMINFO = `MemTotal:        3912664 kB
+MemFree:          212480 kB
+MemAvailable:    1530124 kB
+Buffers:           48320 kB
+Cached:          1210000 kB
+SwapTotal:             0 kB
+SwapFree:              0 kB
+`;
+
+// toybox df: 1K-blocks; a long device name sits on its own line
+const DF = `Filesystem                 1K-blocks      Used Available Use% Mounted on
+tmpfs                        1956332       864   1955468   1% /dev
+/dev/block/mmcblk0p16         1015560    511004    504556  51% /vendor
+/dev/block/dm-3              2038096    1990000     48096  98% /system
+/dev/block/mmcblk0p22        4062048    980124   3081924  25% /data
+/dev/block/mmcblk0p22        4062048    980124   3081924  25% /mnt/runtime/default/emulated
+/dev/block/by-name/blackbox
+                             3998000   1200000   2798000  31% /blackbox
+/dev/block/mmcblk0p20         120000      3000    117000   3% /cache
+/dev/block/loop3                 1024      1024         0 100% /apex/x
+/dev/fuse                    4062048    980124   3081924  25% /storage/emulated
+`;
+
+test("meminfo: total and available, with a fallback for kernels without MemAvailable", () => {
+  assert.deepEqual(parseMeminfo(MEMINFO), { totalKb: 3912664, availableKb: 1530124, swapTotalKb: 0, swapFreeKb: 0 });
+  assert.equal(parseMeminfo("MemTotal: 1000 kB\nMemFree: 100 kB\nBuffers: 10 kB\nCached: 200 kB\n")!.availableKb, 310);
+  assert.equal(parseMeminfo("garbage"), null);
+});
+
+test("df: rows, a device name on its own line, other block sizes", () => {
+  const d = parseDf(DF);
+  assert.equal(d.length, 9);
+  assert.deepEqual(d.find((x) => x.mount === "/blackbox"), { device: "/dev/block/by-name/blackbox", mount: "/blackbox", totalKb: 3998000, usedKb: 1200000, freeKb: 2798000 });
+  assert.equal(parseDf("Filesystem 512-blocks Used Available Use% Mounted on\n/dev/block/x 2000 1000 1000 50% /data\n")[0].totalKb, 1000);
+  assert.deepEqual(parseDf("df: /proc/x: Permission denied\n"), []);
+});
+
+test("only real storage, bind mounts once, known partitions first", () => {
+  const i = parseSystemInfo(`${MEMINFO}@@df\n${DF}`);
+  assert.equal(i.memory!.totalKb, 3912664);
+  assert.deepEqual(i.disks.map((d) => d.mount), ["/data", "/cache", "/vendor", "/system", "/blackbox", "/storage/emulated"]);
+});
+
+test("no df output: memory only; nothing parses: empty", () => {
+  assert.deepEqual(parseSystemInfo(`${MEMINFO}@@df\n`).disks, []);
+  assert.deepEqual(parseSystemInfo(""), { memory: null, disks: [] });
+});
+
+test("sizes read short", () => {
+  assert.equal(formatKb(512), "1 MB");
+  assert.equal(formatKb(340 * 1024), "340 MB");
+  assert.equal(formatKb(3912664), "3.7 GB");
+  assert.equal(formatKb(120 * 1024 * 1024), "120 GB");
+});

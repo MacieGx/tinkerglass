@@ -1,13 +1,13 @@
 /*
- * background — the home screen background: a picture drawn on the goggles
- * (gen.c), the user's own, or DJI's.
+ * background — the home screen background: one of the shipped pictures (JPEG files in
+ * assets/), the user's own, or DJI's.
  *
  * The stock UI loads its idle-screen background from
  * /system/etc/extern_bitmap/background_disconnect.jpg once, when it starts
  * (DuBackground::BackgroundImage). The image loader opens it on its own worker
  * thread and decodes it in hardware. This mod interposes open/openat and
  * serves instead (/system stays untouched):
- *   picture=<preset>       a picture drawn by gen.c, kept in data/background/
+ *   picture=<preset>       the shipped assets/<slug>.jpg (choice.h)
  *   picture=My picture     data/background/background_disconnect.jpg (uploaded by the app)
  *   picture=DJI picture    nothing: the stock file
  * DJI's screensaver pictures (screenprotector_*.jpg) are left alone: the
@@ -18,15 +18,14 @@
  * (ZV902ResourcesBackgroundExternBitmap, what ZV902Resources_GetBackgroundExternalBitmap
  * returns). Its Reload (DuBitmapExternBitmap_Reload) posts a new load request for the same
  * name; when the image loader is done, the bitmap is swapped and the image repaints. A watcher
- * thread notices a new choice (or a new uploaded picture), draws a preset if needed, and has
+ * thread notices a new choice (or a new uploaded picture) and has
  * core.display run the Reload on the UI thread (Embedded Wizard is not thread-safe). `stat`
  * of the stock path is redirected too: the image loader's cache key includes the file's
  * size and time, so it changes with the picture served.
  *
- * Drawing: a preset is drawn once and kept as gen-<slug>-<version>.jpg;
- * drawing another removes the old one. At start a low-priority thread draws
- * the chosen preset if it is missing; an open that needs it earlier waits for
- * it (on the image loader's thread). If drawing fails, DJI's picture is shown.
+ * Presets are plain files shipped with the mod, so nothing is drawn or cached on the goggles
+ * (version 4.1 drew them into data/background/gen-*.jpg; init removes those leftovers). If a
+ * shipped file is missing, DJI's picture is shown.
  *
  * Based on natartos' hook_bitmap (see NOTICE). SPDX-License-Identifier: AGPL-3.0-or-later
  */
@@ -39,30 +38,25 @@
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
-#include <time.h>
 #include <unistd.h>
 
 #include <dlfcn.h>
 
 #include "choice.h"
 #include "tg.h"
-#include "gen.h"
 
 TG_MOD("background");
 
 #define PICTURE "background_disconnect.jpg"
 
 static const tg_host *H;
-static char g_dir[256], g_conf[256];
+static char g_dir[256], g_conf[256], g_files[256];
 static int g_ready;                  /* tg_mod_init ran: only then is anything redirected */
 
 static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;        /* the settings below */
 static struct stat g_conf_st;
 static char g_picture[64], g_enabled[8];
 static int g_has_picture, g_has_enabled;
-
-static pthread_mutex_t g_draw_mu = PTHREAD_MUTEX_INITIALIZER;   /* drawing a preset */
-static unsigned g_failed;            /* presets that could not be drawn this session */
 
 static const char *const SOURCES[] = { "/system/etc/extern_bitmap/", "/etc/extern_bitmap/" };
 
@@ -74,7 +68,7 @@ static reload_fn g_reload;
 static const tg_display_api *g_display;
 
 static const char *choice_name(int c) {
-    return c == BG_STOCK ? "DJI's" : c == BG_MINE ? "mine" : bg_preset_name(c);
+    return c == BG_STOCK ? "DJI's" : c == BG_MINE ? "mine" : BG_PRESETS[c].name;
 }
 
 static void read_settings(void) {
@@ -102,19 +96,13 @@ static int current(int *changed) {
     return c;
 }
 
-static long ms_since(const struct timespec *t0) {
-    struct timespec t;
-    clock_gettime(CLOCK_MONOTONIC, &t);
-    return (t.tv_sec - t0->tv_sec) * 1000L + (t.tv_nsec - t0->tv_nsec) / 1000000L;
-}
-
-/* remove drawn presets other than `keep` (stale choices and versions) */
-static void prune(const char *keep) {
+/* remove what version 4.1 drew into the data folder */
+static void remove_drawn(void) {
     DIR *d = opendir(g_dir);
     if (!d) return;
     struct dirent *e;
     while ((e = readdir(d))) {
-        if (strncmp(e->d_name, "gen-", 4) || !strcmp(e->d_name, keep)) continue;
+        if (strncmp(e->d_name, "gen-", 4)) continue;
         char p[320];
         snprintf(p, sizeof p, "%s/%s", g_dir, e->d_name);
         unlink(p);
@@ -122,41 +110,10 @@ static void prune(const char *keep) {
     closedir(d);
 }
 
-/* Draw a preset into `path` (write, sync, rename). Called with g_draw_mu held. */
-static int draw(int preset, const char *path, const char *name) {
-    if (g_failed & (1u << preset)) return -1;
-    struct timespec t0;
-    clock_gettime(CLOCK_MONOTONIC, &t0);
-    char tmp[340];
-    snprintf(tmp, sizeof tmp, "%s.tmp", path);
-    int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
-    int r = fd < 0 ? -1 : bg_write(fd, preset, BG_W, BG_H);
-    if (fd >= 0) {
-        if (r == 0 && fsync(fd) < 0) r = -1;
-        if (close(fd) < 0) r = -1;
-    }
-    if (r == 0 && rename(tmp, path) < 0) r = -1;
-    if (r < 0) {
-        unlink(tmp);
-        g_failed |= 1u << preset;
-        TG_LOG(H, TG_WARN, "could not draw %s; showing DJI's picture", bg_preset_name(preset));
-        return -1;
-    }
-    prune(name);
-    TG_LOG(H, TG_INFO, "drew %s in %ld ms", bg_preset_name(preset), ms_since(&t0));
-    return 0;
-}
-
-/* the drawn preset's path in out; draws it first if needed (or waits for a draw in progress) */
-static int ensure(int preset, char *out, size_t n) {
-    char name[64];
-    bg_cache_name(preset, name, sizeof name);
-    snprintf(out, n, "%s/%s", g_dir, name);
-    if (access(out, R_OK) == 0) return 0;
-    pthread_mutex_lock(&g_draw_mu);
-    int r = access(out, R_OK) == 0 ? 0 : draw(preset, out, name);
-    pthread_mutex_unlock(&g_draw_mu);
-    return r;
+/* a preset's shipped file in out; 0 when it is there */
+static int preset_path(int preset, char *out, size_t n) {
+    bg_preset_path(preset, g_files, out, n);
+    return access(out, R_OK) == 0 ? 0 : -1;
 }
 
 static void log_choice(int c) {
@@ -178,7 +135,7 @@ static int redirect(const char *path, char *out, size_t n) {
             snprintf(out, n, "%s/%s", g_dir, PICTURE);
             return access(out, R_OK) == 0;
         }
-        return ensure(pick, out, n) == 0;
+        return preset_path(pick, out, n) == 0;
     }
     return 0;
 }
@@ -253,14 +210,10 @@ static long long mine_stamp(void) {
     return (long long)st.st_mtim.tv_sec * 1000000000LL + st.st_mtim.tv_nsec + st.st_size;
 }
 
-/* Draws the chosen preset early (so it is usually ready when the UI asks for
- * it), then watches the choice: a new one is drawn here, off the UI thread,
- * and then shown through the bitmap's Reload. */
+/* Watches the choice; a new one is shown through the bitmap's Reload (on the UI thread). */
 static void *watch(void *arg) {
     setpriority(PRIO_PROCESS, (id_t)gettid(), 10);
-    char out[320];
     int shown = (int)(long)arg;
-    if (shown >= 0) ensure(shown, out, sizeof out);
     long long stamp = mine_stamp();
     for (;;) {
         usleep(500 * 1000);
@@ -269,7 +222,6 @@ static void *watch(void *arg) {
         long long s = mine_stamp();
         if (c == shown && !(c == BG_MINE && s != stamp)) continue;
         log_choice(c);
-        if (c >= 0) ensure(c, out, sizeof out);
         shown = c;
         stamp = s;
         if (!g_reload || !g_display || g_display->ui_post(reload_on_ui, NULL) < 0)
@@ -282,6 +234,8 @@ __attribute__((visibility("default"))) int tg_mod_init(const tg_host *host) {
     H = host;
     if (H->path(TG_PATH_KIND_DATA, NULL, g_dir, sizeof g_dir) < 0) return -1;
     if (H->path(TG_PATH_KIND_CONFIG, NULL, g_conf, sizeof g_conf) < 0) return -1;
+    if (H->path(TG_PATH_KIND_FILES, NULL, g_files, sizeof g_files) < 0) return -1;
+    remove_drawn();
     int changed;
     int p = current(&changed);
     log_choice(p);
