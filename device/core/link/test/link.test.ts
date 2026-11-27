@@ -17,6 +17,13 @@ const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
 const linux = process.platform === "linux";
 const BIN = mkdtempSync(join(tmpdir(), "link-bin-"));
 const LINK = join(BIN, "tinkerglass_link");
+// the apps: our own programs, compiled here. Not copies of sleep/true: where coreutils is one
+// multi-call binary (uutils, Ubuntu 26.04) a copy named "app" is neither.
+const APPS = { demo: join(BIN, "sleeper"), quick: join(BIN, "exiter") };
+const APP_SRC = {
+  demo: "#include <stdlib.h>\n#include <unistd.h>\nint main(int c, char **v) { sleep(c > 1 ? (unsigned)atoi(v[1]) : 30); return 0; }\n",
+  quick: "int main(void) { return 0; }\n",
+};
 const procs: ChildProcess[] = [];
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 async function until(f: () => boolean, ms = 5000, what = "condition") {
@@ -25,7 +32,14 @@ async function until(f: () => boolean, ms = 5000, what = "condition") {
   throw new Error(`timed out waiting for ${what}`);
 }
 
-before(() => { if (linux) buildHostLink(REPO, LINK); });
+before(() => {
+  if (!linux) return;
+  buildHostLink(REPO, LINK);
+  for (const [m, out] of Object.entries(APPS)) {
+    writeFileSync(`${out}.c`, APP_SRC[m as keyof typeof APPS]);
+    execFileSync("cc", ["-O1", "-o", out, `${out}.c`], { stdio: "inherit" });
+  }
+});
 after(() => {
   for (const p of procs) p.kill("SIGKILL");
   rmSync(BIN, { recursive: true, force: true });
@@ -50,10 +64,9 @@ function makeRoot(): Root {
     mkdirSync(join(dir, "dev/usb-ffs", f), { recursive: true });
     for (const ep of ["ep1", "ep2"]) execFileSync("mkfifo", [join(dir, "dev/usb-ffs", f, ep)]);
   }
-  // the apps: a copy of sleep (its /proc/<pid>/exe is the copy) and one of true (exits at once)
-  for (const [m, src] of [["demo", "sleep"], ["quick", "true"]]) {
+  // the apps, copied per root (their /proc/<pid>/exe is the copy): demo sleeps, quick exits at once
+  for (const [m, bin] of Object.entries(APPS)) {
     mkdirSync(join(version, "mods", m, "bin"), { recursive: true });
-    const bin = ["/usr/bin", "/bin"].map((d) => join(d, src)).find((p) => existsSync(p))!;   // not the shell builtin
     copyFileSync(bin, join(version, "mods", m, "bin/app"));
     execFileSync("chmod", ["755", join(version, "mods", m, "bin/app")]);
   }
@@ -117,7 +130,8 @@ async function connect(r: Root, n: 0 | 1 = 1): Promise<ControlLink & { fifo: Ret
   return link;
 }
 
-describe("core.link", { skip: !linux && "needs Linux (fifos, /proc)" }, () => {
+// a timeout for the suite (~10 s): a read on a fifo waits for ever, so a broken link would hang the run
+describe("core.link", { skip: !linux && "needs Linux (fifos, /proc)", timeout: 60_000 }, () => {
   test("hello on either interface: the same server, the interface's number, its capabilities", async () => {
     const r = makeRoot();
     startLink(r);
@@ -157,11 +171,11 @@ describe("core.link", { skip: !linux && "needs Linux (fifos, /proc)" }, () => {
     try {
       const l = await connect(r);
       await l.hello(ROLE.PC_APP, "test", 4000);
-      const t0 = Date.now();
+      const t0 = performance.now();            // monotonic: the wall clock may be adjusted meanwhile
       const res = await l.launch({ entry: "demo", args: ["-1", "-x"], replace: true, readyTimeoutMs: 5000 });
       assert.equal(res.code, CODE.OK);
       assert.equal(res.ready, true);
-      assert.ok(Date.now() - t0 >= 250, "answered after ready, not at the start");
+      assert.ok(performance.now() - t0 >= 250, "answered after ready, not at the start");
       assert.deepEqual(lines, ["demo.app -1 -x"], "the mod id resolves to its entry; args after it");
       assert.equal(readFileSync(join(r.run, "demo/ready"), "utf8").trim(), String(res.pid));
 
