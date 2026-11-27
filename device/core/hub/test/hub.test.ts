@@ -103,7 +103,8 @@ describe("hub: IMU provider", () => {
     await until(() => mcu(r) === "off", 3000, "MCU off");
     assert.equal(starts(r), 1);
     assert.equal(stops(r), 1);
-    assert.ok(!marker(r), "marker removed after the acknowledged stop");
+    // the hub removes the marker after the MCU acknowledges the stop, a moment after "off"
+    await until(() => !marker(r), 3000, "marker removed after the acknowledged stop");
     await stopHub(h);
     assert.equal(stops(r), 1, "nothing more to stop at exit");
   });
@@ -163,7 +164,7 @@ describe("hub: IMU provider", () => {
     assert.equal(stops(r), 1);
     const helper = mcuLog(r)[0].split(" ")[1];
     assert.equal(mcuLog(r)[1], `stop ${helper}`, "the helper itself (parent-death signal)");
-    assert.ok(!marker(r));
+    await until(() => !marker(r), 3000, "marker removed");
     assert.equal(await exited(a.p), 1, "the client saw the hub go");
     assert.match(a.out(), /closed/);
   });
@@ -202,7 +203,7 @@ describe("hub: IMU provider", () => {
     assert.ok(marker(r));
     const h2 = await startHub(r);
     await until(() => mcu(r) === "off", 4000, "stopper of the new hub");
-    assert.ok(!marker(r));
+    await until(() => !marker(r), 3000, "marker removed");
     assert.match(log(r), /an earlier helper may have left the MCU stream on/);
     await stopHub(h2);
   });

@@ -25,6 +25,14 @@ export function containerRuntime(): string | null {
   return null;
 }
 
+/** Why no runtime answers: installed but its engine is stopped or stuck, or none installed. */
+export function noRuntimeReason(): string {
+  const installed = ["docker", "podman"].filter((rt) => ok(rt, ["--version"], 10_000));
+  if (!installed.length) return "neither docker nor podman is installed";
+  return `${installed.join(" and ")} installed, but no engine answers within 10 s: start it, or restart it if it `
+    + "seems to run (Docker Desktop: Troubleshoot → Restart, or quit and start it; a stuck engine hangs `docker info`)";
+}
+
 function native(): number {
   // npm comes with Node and runs the same script `pnpm test` does; on Windows it is npm.cmd,
   // which only a shell starts
@@ -38,8 +46,8 @@ function native(): number {
 
 function container(): number {
   const rt = containerRuntime();
-  if (!rt) throw new Error("no container runtime answers (docker or podman): start it for the tests that need Linux "
-    + "and a C compiler, or ./tg dev test --native for the rest (those are reported as skipped)");
+  if (!rt) throw new Error(`no container for the tests that need Linux and a C compiler: ${noRuntimeReason()}. `
+    + "./tg dev test --native runs the rest (those are reported as skipped)");
   const built = run(rt, ["build", "--quiet", "--tag", IMAGE, join(ROOT, "host/dev")]);
   if (built !== 0) return built;
   // the checkout read-only; the tests run in a copy, so nothing in it changes and this machine's

@@ -9,7 +9,7 @@ import { shq, sleep, type Device } from "../../core/src/device.ts";
 import { tgd, tgdOk, isHealthy, log as tgdLog, status, suspect, type TgdStatus } from "../../core/src/tgd.ts";
 import { bootStartText } from "../../core/src/bootstart.ts";
 import { launchApp } from "../../core/src/apps.ts";
-import { BOOT_MODES, install, privileged, readStatus, reloadSession, setBootMode, setSafeMode, startSession, uninstall, writeConfig, type BootMode } from "../../core/src/install.ts";
+import { BOOT_MODES, install, privileged, readStatus, reloadSession, setBootMode, startSession, uninstall, writeConfig, type BootMode } from "../../core/src/install.ts";
 import { isKey, KEYS, pressKeys, type KeyName } from "../../core/src/input.ts";
 import { detectLegacy } from "../../core/src/legacy.ts";
 import { configText, needsReload, parseConfig } from "../../core/src/manifest.ts";
@@ -22,7 +22,7 @@ import { ensureEnforcing, ensurePermissive, kernelLog, parseUptime, selinuxMode,
 import { adbAvailable, adbDevices, connectDevice } from "./adb.ts";
 import { build, buildVersion, findNdk, ndkMissing } from "./build.ts";
 import { DEV, ROOT, register, type Args, type Out } from "./registry.ts";
-import { containerRuntime, nativeComplete } from "./devtest.ts";
+import { containerRuntime, nativeComplete, noRuntimeReason } from "./devtest.ts";
 import { ciBundle } from "./web.ts";
 import { explainUnopenable, windowsDrivers } from "./winusb.ts";
 import { enablePlan } from "../../core/src/duml.ts";
@@ -307,21 +307,6 @@ register("boot", {
   },
 });
 
-// the kill switch's own command before `tg boot never`; tgd keeps `safe on|off`
-register("safe", {
-  hidden: true,
-  summary: "kill switch: on = no mod sessions at all (also at boot); now tg boot never, ended by tg boot on|off",
-  usage: "tg safe on|off",
-  run: async (a, out) => {
-    const on = a.pos[0] === "on";
-    if (!["on", "off"].includes(a.pos[0] ?? "")) throw new Error("usage: tg safe on|off");
-    const dev = await connectDevice(serial(a));
-    const r = await setSafeMode(dev, on, { firmware: await deviceFirmware(dev), log: progress(a, out), permissive: permissive(a) });
-    out(`kill switch ${on ? "on" : "off"}`, r);
-    return 0;
-  },
-});
-
 register("start", {
   summary: "start the mods exactly as at boot (stock UI's SELinux domain, enforcing), wait until healthy, list SELinux denials; a running session reloads its UI instead (no stock UI in between, no settle wait); --full: stop it and start anew",
   usage: "tg start [--full] [--permissive]",
@@ -447,7 +432,7 @@ register("doctor", {
     const native = nativeComplete(), rt = native ? null : containerRuntime();
     add("tests", native || !!rt, native ? "Linux with a C compiler: ./tg dev test runs every test here"
       : rt ? `${rt}: ./tg dev test runs them in host/dev/Dockerfile's container`
-      : "only for ./tg dev test: a running Docker or Podman, or Linux with a C compiler (natively here, what needs them is skipped)");
+      : `only for ./tg dev test: ${noRuntimeReason()} (until then, what needs Linux and a C compiler is skipped)`);
     if (process.platform === "win32") {
       const iface = enablePlan(firmware.unknown.adb_cmd_id, []).ports[0].iface;
       const duml = windowsDrivers(device.usb.vid, device.usb.pid).find((d) => d.iface === iface);

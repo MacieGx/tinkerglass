@@ -23,7 +23,7 @@ SUBSYSTEM=="usb", ATTR{idVendor}=="2ca3", MODE="0660", TAG+="uaccess"
 Windows: `tg` runs as `tg.cmd` (`.\tg dev build`, …) or `pnpm tg …` anywhere; build, the device
 commands and `tg web` work. `pnpm test` runs here too, but skips (and says so) every test that
 compiles C for the host: those need a C compiler, most of them also Linux. `./tg dev test` runs
-them in the container (Docker Desktop or Podman); WSL with Node and gcc works as well.
+them in the container (Docker Desktop or Podman); nothing else (no WSL setup, no local gcc) is needed.
 
 The browser and `tg connect` (through the `usb` package, which is libusb) can only open the DUML
 interface (interface 4) when Windows has bound it to **WinUSB**. DJI Assistant installs
@@ -212,6 +212,11 @@ Podman), which gets the checkout read-only and tests a copy, so nothing in the t
 this machine's `node_modules` never meet the container's (pnpm's store is a volume,
 `tinkerglass-dev-pnpm-store`). `--native` runs here regardless, `--container` forces the
 container. `tg doctor` says which way it will go.
+
+If `docker` is installed but hangs (`docker info` never returns; Docker Desktop's backend log says
+`connect tcp 192.168.65.7:2375: operation timed out`), its engine is stuck even though the Docker
+Desktop window is open: restart Docker Desktop (Troubleshoot → Restart, or quit and start it).
+`tg dev test` and `tg doctor` give up on an engine that does not answer within 10 s and say so.
 
 `pnpm test` alone works on any OS: a test that compiles C for the host takes `test`, `before`
 and `after` from [host/testing.ts](../host/testing.ts) (`hostC`: a C compiler; `linuxC`: Linux and
