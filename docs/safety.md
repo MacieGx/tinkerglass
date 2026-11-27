@@ -31,7 +31,7 @@ menu.
 | 2 | the start never becomes healthy (35 s) | nothing | stock menu; the log names the suspected module |
 | 3 | 2 boots in a row that never ran stably: not healthy, a crash loop, a hang, power-cycling within 35 s, or anything that ends the boot within 2.5 min of a healthy start without an orderly shutdown (a kernel panic, a hard reset) | nothing | boot start pauses until re-armed |
 | 4 | tap BACK repeatedly from power-on until about 25 s in (the stock menu shows from ~10 s, `tgd boot` looks for BACK at ~17–20 s; under enforcing it sees key events, not a held key, since the policy blocks `EVIOCGKEY` and the keys have no autorepeat) | the goggles | stock menu for this boot |
-| 5 | the app: Stop, start at power-on off, Uninstall; `tg safe on` (kill switch: no start at all, also refused from the host, until `tg safe off`) | PC/phone + USB | stock menu |
+| 5 | the app: Stop, start at power-on off, Uninstall; `tg boot never` (the kill switch: no start at all, also refused from the host, until `tg boot on` or `off`) | PC/phone + USB | stock menu |
 
 **Health** = 35 s after start, the `dji_glasses` that `tgd` started is still running and the loader
 reports that every expected module initialised. Frames pushed by the UI are logged but not
@@ -78,6 +78,12 @@ which exits before touching the UI and plants nothing (the stock reader already 
 files), so the boot after that is plain stock. That lets the first boot on new hardware prove the
 handoff without taking over the stock UI.
 
+`tg boot never` is that kill switch (`tgd safe on`, after stopping a running session); `tg boot
+on` and `tg boot off` end it, in one permissive window and in an order where no step in between
+allows more than the end state: `off` disarms (removing the trigger) before the kill switch goes;
+`on` lifts it only right before arming (tgd refuses to arm while it is on) and puts it back if
+arming fails. tgd itself is unchanged: `arm`, `disarm` and `safe on|off` are its commands.
+
 The same tag carries DJI's own saved command (upgrade_test's resume after a reboot). When the
 stock reader would run a command that is not ours on the next boot (the tag names a size, the
 block holds that many bytes with the marker, and it is not our payload), `tgd` neither overwrites
@@ -118,6 +124,7 @@ Hardware results are from one unit on fw 01.00.1600.
 | Real install on `/vendor`: atomic swap, labels, `/vendor` read-only afterwards, natartos removed, `/vendor` otherwise byte-identical to stock | **validated on hardware** |
 | Mods and host sessions under SELinux enforcing, in `dji_services` | **validated on hardware** (host sessions open a short permissive window for `runcon` only) |
 | Boot start: `ctl.loadrc` of the runtime rc, its `on property:` action, `tgd boot` in `dji_services` | **validated on hardware** (kill-switch boot); a boot that takes over the UI is **not yet tested** |
+| `tg boot on\|off\|never` (the order of arm, disarm and the kill switch) | host-tested (`host/core/test/install.test.ts`, against the host `tgd`); **not yet validated** on hardware |
 | Labels persisting across a reboot, nothing starting by itself | **not yet tested** |
 | Bypass key at boot | **not yet tested** |
 | ADB enable while the UI is stopped or crash-looping | **not yet tested** (expected to work: the handler runs in `dji_network`) |

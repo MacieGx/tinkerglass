@@ -56,9 +56,9 @@ old top-level names (`tg build`, `tg push`, …) still work but are no longer li
 | `./tg dev push [mod...] [--pr=<n>] [--permissive] [--verbose]` | install the working tree (or a PR's CI bundle) to RAM (a reboot undoes it), wait for health, list SELinux denials, then enforcing as after a boot. A running session switches to the new version in place (no stock UI, no settle wait) unless tgd itself changed. Progress lines carry the seconds since the command started; `--verbose` lists every built file |
 | `./tg dev push --undo` | end the RAM try now, as a restart would: stock UI back, the version on `/vendor` current again |
 | `./tg install [--mods=a,b] [--boot-start] [--pr=<n>] [--permissive] [--replace-natartos]` | real install on `/vendor`; `--replace-natartos`: the one-time migration from natartos (removes it and its leftovers; the web app always does it) |
-| `./tg start [--full] [--permissive]` / `./tg stop` / `./tg safe on\|off` | session control (exactly as at boot), kill switch; `start` reloads a running session's UI (`--full`: stop and start anew) |
+| `./tg start [--full] [--permissive]` / `./tg stop` | session control (exactly as at boot); `start` reloads a running session's UI (`--full`: stop and start anew) |
 | `./tg dev open <entry\|mod> [--args="..."] [--snap=ui.png]` | start a mod's app as a tap in the goggles' menu does (core.menu's launch request: the UI's SELinux domain, so e.g. PC Display gets the hub) |
-| `./tg boot on\|off` | boot start: plant/remove the `/cache` trigger; `on` also re-arms after boot start paused itself (see safety.md) |
+| `./tg boot on\|off\|never` | start at power-on: `on` plants the `/cache` trigger (also re-arms after boot start paused itself, see safety.md), `off` removes it (sessions only when started), `never` is the kill switch: no session at all, at power-on or by hand (a running one stops), until `on` or `off` |
 | `./tg usb [on\|off]` | the USB mode at boot start (control 0, control 1 and video next to DJI's interfaces; ADB without a DUML enable): on by default, applies at the next boot start; without an argument it shows the state (architecture.md, "USB mode") |
 | `./tg rollback` | swap back to the previous version |
 | `./tg logs [-f] [--mod=<id>] [--since=90s\|5m\|session\|<date>] [--grep=<regex>] [--all] [--bridge] [--report=file.json]` | the goggles' log; `--all`: one timeline in wall time with the PC Display bridge (`B`) and kernel (`K`, periodic chatter left out) logs; `--since=session`: from the running session's start; `--report`: every log, whole, as JSON (what the app's "Download report" saves) |
@@ -179,7 +179,7 @@ SELinux is enforcing as after a boot, with short permissive windows only where t
   The host switches back to enforcing as soon as `tgd` has detached; `tgd` first stops the stock
   UI (a second or more), so the modded UI and the mods start enforcing;
 - an install's commit (`/vendor` remount, labels, the RAM tmpfs) and arming;
-- `/cache` writes (`tg boot on|off`, `tg safe on|off`: the trigger is `cache_file`) and
+- `/cache` writes (`tg boot on|off|never`: the trigger is `cache_file`) and
   `tg rollback` (`/vendor` remount).
 
 Status, logs, snap, key and stop work from the ADB shell under enforcing (the data tree and its

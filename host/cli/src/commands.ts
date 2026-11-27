@@ -9,7 +9,7 @@ import { shq, sleep, type Device } from "../../core/src/device.ts";
 import { tgd, tgdOk, isHealthy, log as tgdLog, status, suspect, type TgdStatus } from "../../core/src/tgd.ts";
 import { bootStartText } from "../../core/src/bootstart.ts";
 import { launchApp } from "../../core/src/apps.ts";
-import { install, privileged, readStatus, reloadSession, setBootStart, setSafeMode, startSession, uninstall, writeConfig } from "../../core/src/install.ts";
+import { BOOT_MODES, install, privileged, readStatus, reloadSession, setBootMode, setSafeMode, startSession, uninstall, writeConfig, type BootMode } from "../../core/src/install.ts";
 import { isKey, KEYS, pressKeys, type KeyName } from "../../core/src/input.ts";
 import { detectLegacy } from "../../core/src/legacy.ts";
 import { configText, needsReload, parseConfig } from "../../core/src/manifest.ts";
@@ -68,8 +68,9 @@ function describe(s: TgdStatus | null): string {
   const lines = [
     `tinkerglass ${s.version ?? "?"} (${s.dir ?? "no current version"}), tgd ${s.tgd}`,
     `session: ${s.session.running ? (isHealthy(s) ? "running, healthy" : "running, not yet healthy") : "not running"}; stock UI ${s.stock_ui || "?"}`,
+    s.disabled ? "boot start: NEVER (the kill switch: no session starts, at power-on or by hand, until ./tg boot on or off)" :
     `boot start: ${s.armed ? `armed (${s.attempts}/${s.attempts_max} failed starts)${s.boot_trigger === false ? ", but NO TRIGGER planted (./tg boot on)" : ""}` : s.boot_start_installed ? "installed, not armed" : "off"}` +
-      `${s.ram && s.armed ? " (from the /vendor install; the RAM try has no boot rc)" : ""}${s.disabled ? "; KILL SWITCH ON" : ""}`,
+      `${s.ram && s.armed ? " (from the /vendor install; the RAM try has no boot rc)" : ""}`,
     `mods: ${(s.mods ?? []).map((m) => `${m.id} ${m.version}`).join(", ") || "none"}${s.ram ? " (RAM try: a restart brings back what is on /vendor)" : ""}`,
     `/vendor: ${s.vendor_ro ? "read-only" : "READ-WRITE"}`,
   ];
@@ -290,23 +291,26 @@ register("usb", {
 });
 
 register("boot", {
-  summary: "boot start: on = start the mods at every normal power-on (also re-arms after it paused itself), off = never",
-  usage: "tg boot on|off",
+  summary: "start at power-on: on = at every normal power-on (also re-arms after it paused itself), off = only when started (tg start, the app), never = the kill switch: no session at all, at power-on or by hand, until on or off",
+  usage: "tg boot on|off|never",
   run: async (a, out) => {
-    const on = a.pos[0] === "on";
-    if (!["on", "off"].includes(a.pos[0] ?? "")) throw new Error("usage: tg boot on|off");
+    const mode = a.pos[0] as BootMode;
+    if (!BOOT_MODES.includes(mode)) throw new Error(`usage: tg boot ${BOOT_MODES.join("|")}`);
     const dev = await connectDevice(serial(a));
     const s = await status(dev).catch(() => null);
-    // a RAM try hides the installed boot rc: arming waits for the real install to be current again
-    if (on && s?.ram) throw new Error("a RAM try is running: ./tg dev push --undo (or restart the goggles) first, then ./tg boot on");
-    const r = await setBootStart(dev, on, { firmware: await deviceFirmware(dev), log: progress(a, out), permissive: permissive(a) });
-    out(on ? ARMED_NOTE : `boot start off (the trigger is removed)${s?.ram ? "; to turn it on again: ./tg dev push --undo (or a restart), then ./tg boot on" : ""}`, r);
+    if (mode === "on" && s?.ram) throw new Error("a RAM try is running: ./tg dev push --undo (or restart the goggles) first, then ./tg boot on");
+    const r = await setBootMode(dev, mode, { firmware: await deviceFirmware(dev), log: progress(a, out), permissive: permissive(a) });
+    out(mode === "on" ? ARMED_NOTE
+      : mode === "never" ? "never: no session starts, at power-on or by hand (the kill switch), until ./tg boot on or off"
+      : `boot start off (the trigger is removed)${s?.ram ? "; to turn it on again: ./tg dev push --undo (or a restart), then ./tg boot on" : ""}`, r);
     return 0;
   },
 });
 
+// the kill switch's own command before `tg boot never`; tgd keeps `safe on|off`
 register("safe", {
-  summary: "kill switch: on = no mod sessions at all (also at boot)",
+  hidden: true,
+  summary: "kill switch: on = no mod sessions at all (also at boot); now tg boot never, ended by tg boot on|off",
   usage: "tg safe on|off",
   run: async (a, out) => {
     const on = a.pos[0] === "on";

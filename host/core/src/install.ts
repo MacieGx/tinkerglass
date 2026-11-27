@@ -303,6 +303,40 @@ export async function setSafeMode(dev: Device, on: boolean, o: Omit<SessionOpts,
   return privileged(dev, `safe ${on ? "on" : "off"}`, o);
 }
 
+/** Start at power-on: "on" at every normal power-on (also re-arms after boot start paused
+ * itself), "off" only when started (tg start, the app), "never" the kill switch: no session at
+ * all, at power-on or by hand (a running one stops) until "on" or "off". */
+export type BootMode = "on" | "off" | "never";
+export const BOOT_MODES: readonly BootMode[] = ["on", "off", "never"];
+
+/** Set the start at power-on (tgd: arm, disarm, safe on|off), in one permissive window. No step
+ * in between opens anything: "off" disarms before the kill switch goes; "on" lifts it right
+ * before arming (arm refuses while it is on) and puts it back if arming fails. */
+export async function setBootMode(dev: Device, mode: BootMode, o: Omit<SessionOpts, "healthTimeoutMs">) {
+  if (mode === "never") return setSafeMode(dev, true, o);
+  const s = await status(dev).catch(() => null);
+  // a RAM try hides the installed boot rc: arming waits for the real install to be current again
+  if (mode === "on" && s?.ram) throw new Error("a RAM try is running: end it first (restart the goggles, or tg dev push --undo), then turn start at power-on on");
+  const never = s?.disabled !== false;   // unknown: lift it anyway (a no-op when it is off)
+  await ensurePermissive(dev, o.firmware);
+  try {
+    if (mode === "off") {
+      const r = await tgdOk(dev, "disarm");
+      if (never) await tgdOk(dev, "safe off");
+      return r;
+    }
+    if (never) await tgdOk(dev, "safe off");
+    try {
+      return await tgdOk(dev, "arm");
+    } catch (e) {
+      if (s?.disabled) await tgd(dev, "safe on").catch(() => {});
+      throw e;
+    }
+  } finally {
+    if (!o.permissive) await ensureEnforcing(dev, o.firmware);
+  }
+}
+
 /** `status`, also for an install from before the data tree was relabelled for enforcing (its
  * files then can't be read from the ADB shell): one retry under permissive. */
 export async function readStatus(dev: Device, fw: FirmwareInfo, log: (s: string) => void): Promise<TgdStatus | null> {

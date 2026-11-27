@@ -10,7 +10,7 @@ import { buildHostTgd, fakeEnv, makeFakeRoot } from "../../../device/runtime/tgd
 import { readBundle, sha256Hex, writeBundle, type BundleMeta, type FileEntry } from "../src/bundle.ts";
 import { firmwareInfo } from "../src/contract.ts";
 import { status } from "../src/tgd.ts";
-import { install, reloadSession, startSession, uninstall } from "../src/install.ts";
+import { install, reloadSession, setBootMode, startSession, uninstall } from "../src/install.ts";
 import { isRunning, sessionView } from "../src/session.ts";
 import { validateManifest } from "../src/manifest.ts";
 import { FakeGoggles } from "./fake.ts";
@@ -172,6 +172,38 @@ test("install with --boot-start arms boot start and plants the trigger", async (
   assert.equal(s?.boot_trigger, true);
   const tag = readFileSync(join(dev.root, "cache/upgrade_test/upgrade_info"), "utf8");
   assert.match(tag, /upgrade_tag:client_saved_cmd_size/);
+});
+
+test("tg boot never|off|on: the kill switch and boot start, no step in between opening more", async () => {
+  const dev = goggles();
+  const res = await install(dev, await bundle("0.1.0"), { mods: [], bootStart: true }, { firmware: fw, target: "vendor", log: quiet });
+  assert.equal(res.ok, true, res.error);
+  const o = { firmware: fw, log: quiet };
+  const mode = async () => {
+    const s = await status(dev);
+    return { never: s?.disabled, armed: s?.armed, trigger: s?.boot_trigger, running: s?.session.running };
+  };
+
+  await setBootMode(dev, "never", o);
+  assert.deepEqual(await mode(), { never: true, armed: true, trigger: true, running: false },
+    "the session stops; the trigger stays for the next boot to prove the handoff (tgd boot then removes it)");
+  const byHand = await startSession(dev, { firmware: fw, log: quiet }).catch((e: Error) => ({ ok: false, error: e.message }));
+  assert.equal(byHand.ok, false, "not even started by hand");
+  assert.equal((await status(dev))?.session.running, false);
+
+  await setBootMode(dev, "off", o);
+  assert.deepEqual(await mode(), { never: false, armed: false, trigger: false, running: false });
+
+  await setBootMode(dev, "never", o);
+  await setBootMode(dev, "on", o);
+  assert.deepEqual(await mode(), { never: false, armed: true, trigger: true, running: false });
+
+  // arming that fails leaves the kill switch as it was
+  await setBootMode(dev, "off", o);
+  await setBootMode(dev, "never", o);
+  rmSync(join(dev.root, "vendor/tinkerglass/boot.rc"));
+  await assert.rejects(setBootMode(dev, "on", o), /boot start is not installed/);
+  assert.deepEqual(await mode(), { never: true, armed: false, trigger: false, running: false });
 });
 
 test("RAM try: tgd mounts it, nothing persistent on /vendor; data dirs get the contract mode", async () => {
