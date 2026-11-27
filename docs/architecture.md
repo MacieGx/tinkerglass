@@ -132,7 +132,8 @@ Result:
   passes only after a press the UI got), the UI's busy state (`run/display/ui_busy`: its menu, a
   panel, the quick bar or a dialog shows; found by class through the exported `__vmt_` symbols),
   the suppression of the home picture while a shown GUI lies over an app's picture (the
-  background layer's visibility slot, found in its class's method table by value), and
+  background layer's opacity, set to 0 and back: never its visibility, which the UI reads back as
+  state; hiding the layer moved the UI's key focus to it and could leave the UI blank), and
   screenshots on request (`run/display/screencap.req`).
 
 ### Failure handling: fall back to stock, name the suspect

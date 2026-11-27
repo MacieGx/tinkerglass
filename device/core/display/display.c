@@ -66,6 +66,7 @@
 #include "tg_popup.h"
 #include "tg.h"
 #include "keyfilter.h"
+#include "bgsupp.h"
 
 TG_MOD("core.display");
 
@@ -524,7 +525,8 @@ static struct {
     int (*count_views)(void *);
     void *(*view_at)(void *, int);
     unsigned char (*get_visible)(void *);
-    void (*set_visible)(void *, unsigned char);
+    int (*get_opacity)(void *);
+    void (*set_opacity)(void *, int);
     void *vmt_osd, *vmt_dialogs, *vmt_drawer, *vmt_bg, *vmt_gripper;
 } U;
 static int g_u_ok = -1;
@@ -536,10 +538,13 @@ static int ui_load(void) {
     if (g_u_ok >= 0) return g_u_ok;
 #define S(f, n) (*(void **)&U.f = dlsym(RTLD_DEFAULT, n))
     g_u_ok = S(count_views, "CoreGroup_CountViews") && S(view_at, "CoreGroup_GetViewAtIndex") &&
-             S(get_visible, "CoreGroup_OnGetVisible") && S(set_visible, "CoreGroup_OnSetVisible") &&
+             S(get_visible, "CoreGroup_OnGetVisible") &&
              S(vmt_osd, "__vmt_DuOSDOALayer") && S(vmt_dialogs, "__vmt_DuGlobalDialogsGlobalDialogLayer") &&
              S(vmt_drawer, "__vmt_DuDrawerContainer") && S(vmt_bg, "__vmt_DuBackgroundBackgroundLayer") &&
              S(vmt_gripper, "__vmt_DuThemedControlsDrawerGripper");
+    /* optional: without them the background simply stays */
+    if (g_u_ok && !(S(get_opacity, "CoreGroup_OnGetOpacity") && S(set_opacity, "CoreGroup_OnSetOpacity")))
+        TG_LOG(H, TG_WARN, "UI layers: no opacity setter; no background suppression");
 #undef S
     if (!g_u_ok) TG_LOG(H, TG_WARN, "UI layers: symbols missing; no UI-busy state, no background suppression");
     return g_u_ok;
@@ -585,47 +590,14 @@ static int drawer_open(void *drawer) {
     return 0;
 }
 
-/* The background layer's visibility goes through its class's OnSetVisible slot (both DJI's
- * update and its onActive dispatch there). That slot, found in the class's method table by
- * value, is wrapped: the wrapper remembers the UI's latest request and hides the layer while a
- * shown GUI lies over an app's picture. Only this class's table changes. */
-static void (*g_bg_real)(void *, unsigned char);
-static unsigned char g_bg_request = 1;
-static int g_bg_suppressed, g_bg_patch = -1;   /* -1 not tried, 0 failed, 1 wrapped */
-
-static void bg_set_visible(void *self, unsigned char visible) {
-    g_bg_request = visible;
-    g_bg_real(self, g_bg_suppressed ? 0 : visible);
-}
-
-static int bg_wrap(void) {
-    if (g_bg_patch >= 0) return g_bg_patch;
-    g_bg_patch = 0;
-    void **vmt = U.vmt_bg;
-    const int span = 512;
-    if (!readable(vmt, span * sizeof(void *))) { TG_LOG(H, TG_WARN, "background: method table not readable"); return 0; }
-    /* the tables lie back to back: this one ends where an address belongs to the next symbol */
-    int slot = -1, hits = 0, len = 0;
-    for (; len < span; len++) {
-        Dl_info di;
-        if (!dladdr(&vmt[len], &di) || di.dli_saddr != (void *)vmt) break;
-        if (vmt[len] == (void *)U.set_visible) { slot = len; hits++; }
-    }
-    if (hits != 1) {
-        TG_LOG(H, TG_WARN, "background: %d visibility slots in its %d-entry method table; not suppressed", hits, len);
-        return 0;
-    }
-    unsigned long page = (unsigned long)&vmt[slot] & ~0xFFFUL;
-    if (mprotect((void *)page, 0x1000, PROT_READ | PROT_WRITE) < 0) {
-        TG_LOG(H, TG_WARN, "background: mprotect failed: %s", strerror(errno));
-        return 0;
-    }
-    g_bg_real = U.set_visible;
-    __atomic_store_n(&vmt[slot], (void *)bg_set_visible, __ATOMIC_RELEASE);
-    mprotect((void *)page, 0x1000, PROT_READ);
-    TG_LOG(H, TG_INFO, "background: visibility wrapped (method table slot %d)", slot);
-    return g_bg_patch = 1;
-}
+/* The background is suppressed through its opacity, never its visibility. DJI's UI reads the
+ * layer's visibility back as state: hiding it moved the UI's key focus to the background layer
+ * (observed: "FocusChanged ... DuBackground::BackgroundLayer" at every suppress and restore), and
+ * after one session the UI drew an empty GUI and ignored BACK and OK until it was restarted.
+ * Opacity only changes how the layer is drawn (bgsupp.h keeps the UI's own value). */
+static bg_supp g_bgs;
+static int bg_get_opacity(void *ctx) { return U.get_opacity(ctx); }
+static void bg_set_opacity(void *ctx, int v) { U.set_opacity(ctx, v); }
 
 /* every round of the UI's loop: the busy state, and the background's suppression */
 static void ui_tick(void) {
@@ -637,14 +609,11 @@ static void ui_tick(void) {
     int busy = (g_ul_osd && !U.get_visible(g_ul_osd)) || (g_ul_dialogs && U.get_visible(g_ul_dialogs)) ||
                (g_ul_drawer && drawer_open(g_ul_drawer));
     __atomic_store_n(&g_ui_busy, busy, __ATOMIC_RELAXED);
-    int want = __atomic_load_n(&g_bg_want, __ATOMIC_RELAXED);
-    if (want != g_bg_suppressed && g_ul_bg) {
-        if (want && !bg_wrap()) return;
-        if (want) g_bg_request = U.get_visible(g_ul_bg);
-        g_bg_suppressed = want;
-        g_bg_real(g_ul_bg, want ? 0 : g_bg_request);
-        TG_LOG(H, TG_INFO, "background %s", want ? "suppressed" : "restored");
-    }
+    if (!g_ul_bg || !U.get_opacity || !U.set_opacity) return;
+    int was = g_bgs.suppressed;
+    bgsupp_tick(&g_bgs, __atomic_load_n(&g_bg_want, __ATOMIC_RELAXED), g_ul_bg, bg_get_opacity, bg_set_opacity);
+    if (was != g_bgs.suppressed)
+        TG_LOG(H, TG_INFO, "background %s (opacity %d)", g_bgs.suppressed ? "suppressed" : "restored", g_bgs.saved);
 }
 
 /* ---- screenshot ----------------------------------------------------------- */
