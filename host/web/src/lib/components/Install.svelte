@@ -11,7 +11,7 @@
   );
   let chosen = $state<string[]>(app.selection());
   const reinstall = $derived(!!app.status?.installed);
-  const blocked = $derived(!!app.busy || !!app.legacy?.running);
+  const blocked = $derived(!!app.busy);
   const icon = (m: Manifest): IconName => m.id === "pcdisplay" ? "monitor" : m.id === "background" ? "image" : m.id === "sounds" ? "bolt" : "puzzle";
 
   function toggle(id: string, on: boolean) {
@@ -77,6 +77,8 @@
       {/each}
     </ul>
 
+    <!-- natartos running: nothing can be installed until the goggles restart (see the note above) -->
+    {#if !app.legacy?.running}
     <div class="row actions">
       {#if app.tryDefault}
         <button class="primary big" onclick={() => go(true)} disabled={blocked}><Icon name="play" /> Try until restart</button>
@@ -89,6 +91,7 @@
         {#if !reinstall}<button class="big ghost" onclick={() => go(true)} disabled={blocked}>Just try it (until restart)</button>{/if}
       {/if}
     </div>
+    {/if}
     <p class="small muted">{chosen.length} of {mods.length} selected. The display and menu services come with every install.</p>
   </div>
 
