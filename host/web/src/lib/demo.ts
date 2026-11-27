@@ -3,6 +3,7 @@
 import { firmwareInfo } from "#core/contract.ts";
 import type { TgdStatus } from "#core/tgd.ts";
 import { app } from "./app.svelte.ts";
+import { AdbGoggles } from "#core/goggles.ts";
 import { connection } from "./connection.svelte.ts";
 import { timeline } from "./progress.ts";
 import type { WebAdbDevice } from "./webadb.ts";
@@ -44,6 +45,7 @@ export async function demo(name: string) {
   const fw = name.includes("untested") ? firmwareInfo("01.00.1500") : firmwareInfo("01.00.1600");
   const connect = () => {
     app.dev = fakeDev;
+    app.g = new AdbGoggles(fakeDev);
     app.fw = fw;
     connection.fw = fw;
     connection.connected = true;

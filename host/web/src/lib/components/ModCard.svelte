@@ -1,9 +1,7 @@
 <script lang="ts">
   import type { Component } from "svelte";
   import { app } from "#web/app.svelte.ts";
-  import { devPath } from "#core/contract.ts";
-  import { shq } from "#core/device.ts";
-  import { configText, needsReload, parseConfig, type Manifest } from "#core/manifest.ts";
+  import { needsReload, parseConfig, type Manifest } from "#core/manifest.ts";
 
   let { id, version, manifest }: { id: string; version: string; manifest?: Manifest } = $props();
 
@@ -25,37 +23,42 @@
 
   type Value = boolean | string | number;
   let values = $state<Record<string, Value>>({});
-  let saved: Record<string, Value> = {};   // what the goggles have, as last read or written
   let changed = $state<string[]>([]);   // keys edited since the last load or save
   const dirty = $derived(changed.length > 0);
   const reload = $derived(!!manifest && needsReload(manifest, changed));
-  // a live setting (the mod picks it up by itself) is written at once, on its own; the others
-  // wait for Save
+  // as the goggles store them (they check each value against the installed schema)
+  const stored = (v: Value) => (typeof v === "boolean" ? (v ? "1" : "0") : String(v));
+  const only = (keys: string[]) => Object.fromEntries(keys.map((k) => [k, stored(values[k])]));
+  // a live setting (the mod picks it up by itself) is saved at once, on its own; the others wait
+  // for Save. Each save sends only its keys: the goggles merge them with the rest.
   const edit = (key: string, v: Value, commit = true) => {
     values[key] = v;
     if (manifest?.config?.[key]?.live) {
       if (!commit) return;
-      saved = { ...saved, [key]: v };
       changed = changed.filter((k) => k !== key);
-      void app.setConfig(id, configText(manifest, saved), false);
+      void app.setConfig(id, only([key]));
     } else if (!changed.includes(key)) changed = [...changed, key];
   };
+  const save = () => { const keys = changed; changed = []; void app.setConfig(id, only(keys)); };
 
+  // read again when the settings changed anywhere (an event over the link) or after a refresh
   $effect(() => {
-    if (!manifest?.config || !app.dev) return;
-    void app.status;   // read again after every refresh: the goggles or a panel may have changed it
-    app.dev.sh(`cat ${shq(devPath("config", `${id}.conf`))} 2>/dev/null`).then((r) => {
-      values = parseConfig(manifest!, r.out);
-      saved = { ...values };
-      changed = [];
-    });
+    const g = app.g;
+    void app.configTick;
+    void app.status;
+    if (!manifest?.config || !g) return;
+    g.getConfig(id).then((c) => {
+      const fresh = parseConfig(manifest!, Object.entries(c).map(([k, v]) => `${k}=${v}`).join("\n"));
+      for (const k of changed) fresh[k] = values[k];       // keep what is being edited
+      values = fresh;
+    }, () => {});
   });
 
   async function upload(slot: { file: string; max_kb: number }, input: HTMLInputElement) {
     const f = input.files?.[0];
     if (!f) return;
     if (f.size > slot.max_kb * 1024) { app.error = `${f.name} is larger than ${slot.max_kb} KB`; return; }
-    await app.setData(id, slot.file, new Uint8Array(await f.arrayBuffer()), true);
+    await app.setData(id, slot.file, new Uint8Array(await f.arrayBuffer()));
     input.value = "";
   }
 </script>
@@ -74,7 +77,7 @@
   {/if}
 
   {#if manifest && fields.length}
-    <form class="stack tight" onsubmit={(e) => { e.preventDefault(); saved = { ...values }; app.setConfig(id, configText(manifest!, values), reload); changed = []; }}>
+    <form class="stack tight" onsubmit={(e) => { e.preventDefault(); save(); }}>
       {#each fields as [key, f] (key)}
         {#if f.type === "bool"}
           <label class="check"><input type="checkbox" id="{id}-{key}" checked={!!values[key]} onchange={(e) => edit(key, e.currentTarget.checked)} /> {f.label}</label>

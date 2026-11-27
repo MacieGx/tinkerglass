@@ -1,7 +1,6 @@
 <script lang="ts">
   import { app } from "#web/app.svelte.ts";
   import { devPath } from "#core/contract.ts";
-  import { shq } from "#core/device.ts";
   import { collectReport } from "#core/report.ts";
 
   let source = $state<"tinkerglass" | "bridge">("tinkerglass");
@@ -12,12 +11,11 @@
   let copied = $state(false);
 
   async function load() {
-    if (!app.dev) return;
-    text = source === "bridge"
-      ? (await app.dev.sh(`tail -n 400 ${shq(devPath("run", "pcdisplay/bridge.log"))} 2>/dev/null`)).out
-      : await app.deviceLog(600);
+    const g = app.g;
+    if (!g) return;
+    text = source === "bridge" ? await g.tail(devPath("run", "pcdisplay/bridge.log"), 400) : await app.deviceLog(600);
   }
-  $effect(() => { void source; load(); });
+  $effect(() => { void source; void app.g; load(); });
   $effect(() => {
     if (!follow) return;
     const t = setInterval(load, 3000);
@@ -29,13 +27,13 @@
   const shown = $derived(lines.filter((l) =>
     (comp === "all" || l.includes(` ${comp}[`)) && (level === "all" || / [WE] /.test(l.slice(24, 28)))));
 
-  /** Every log, whole and unfiltered (not just what this page shows), as JSON. */
+  /** Every log, whole and unfiltered (not just what this page shows), as JSON. It includes the
+   *  kernel's SELinux denials, which only a root shell reads: ADB for this one step. */
   async function report(): Promise<string> {
-    if (!app.dev) throw new Error("not connected");
-    const r = await collectReport(app.dev, {
+    const r = await app.adb((dev) => collectReport(dev, {
       client: `web ${app.bundle?.meta.version ?? "?"} (${app.bundle?.meta.git ?? "?"})`,
       firmware: app.fw?.version ?? null, status: app.status,
-    });
+    }));
     return JSON.stringify(r, null, 2);
   }
   async function copy() {

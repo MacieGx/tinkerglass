@@ -10,7 +10,7 @@
   import SystemStats from "./SystemStats.svelte";
   import ModCard from "./ModCard.svelte";
   import Working from "./Working.svelte";
-  import { formatKb, readSystemInfo, sdCard, type SystemInfo } from "#core/sysinfo.ts";
+  import { formatKb, sdCard, type SystemInfo } from "#core/sysinfo.ts";
 
   const s = $derived(app.status);
   const phase = $derived(
@@ -39,10 +39,10 @@
   let info = $state<SystemInfo | null>(null);
   $effect(() => {
     void app.status;
-    const dev = app.dev;
-    if (!dev) { info = null; return; }
+    const g = app.g;
+    if (!g) { info = null; return; }
     let live = true;
-    readSystemInfo(dev).then((i) => { if (live) info = i; }, () => {});
+    g.systemInfo().then((i) => { if (live) info = i; }, () => {});
     return () => { live = false; };
   });
   const sd = $derived(info ? sdCard(info.disks) : null);
@@ -71,7 +71,7 @@
         {:else if phase === "paused"}
           <button class="primary" onclick={() => app.safeMode(false)}><Icon name="play" size={18} /> Resume mods</button>
         {:else if phase === "stopped"}
-          <button class="primary" onclick={app.restart}><Icon name="play" size={18} /> Start mods</button>
+          <button class="primary" onclick={app.start}><Icon name="play" size={18} /> Start mods</button>
         {:else}
           <button onclick={app.restart}><Icon name="refresh" size={18} /> Restart</button>
           <button onclick={app.stop}><Icon name="stop" size={18} /> Stop</button>
@@ -86,7 +86,7 @@
         {@const low = sd.freeKb < sd.totalKb * 0.05}
         <span class="chip" class:warn={low} title="SD card: {formatKb(sd.freeKb)} free of {formatKb(sd.totalKb)}"><Icon name={low ? "alert" : "check"} size={15} /> SD {formatKb(sd.freeKb)} free</span>
       {/if}
-      <span class="chip conn"><Icon name="plug" size={15} /> USB
+      <span class="chip conn" title={app.link ? "Over the control link: no ADB in use" : "Over ADB"}><Icon name="plug" size={15} /> USB{app.dev ? " · ADB" : ""}
         <button class="link" onclick={app.disconnect} disabled={!!app.busy}
           title="Lets go of USB/ADB so other programs can use the goggles. Nothing on them changes.">Disconnect</button></span>
     </div>

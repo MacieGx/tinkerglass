@@ -10,9 +10,8 @@
   // converted to a 1920×1080 JPEG in the browser, uploaded and chosen. DJI's tile shows the stock
   // picture read from the goggles.
   import { app } from "#web/app.svelte.ts";
-  import { devPath } from "#core/contract.ts";
-  import { shq } from "#core/device.ts";
-  import { configText, parseConfig, type Manifest } from "#core/manifest.ts";
+  import { dataPath } from "#core/goggles.ts";
+  import type { Manifest } from "#core/manifest.ts";
   import { toScreenJpeg } from "./image.ts";
 
   const MINE = "My picture", STOCK = "DJI picture";
@@ -34,30 +33,29 @@
   let input: HTMLInputElement | undefined = $state();
 
   const presets = $derived((manifest.config?.picture.options ?? []).filter((o) => pictureOf(o)));
-  const confPath = devPath("config", "background.conf");
-  const minePath = devPath("data", `background/${FILE}`);
+  const minePath = dataPath("background", FILE);
   const locked = $derived(!!app.busy || working);
 
   const toUrl = (bytes: Uint8Array) => URL.createObjectURL(new Blob([bytes as BlobPart], { type: "image/jpeg" }));
   function setMine(url: string | null) { if (mine) URL.revokeObjectURL(mine); mine = url; }
 
-  // the current choice; read again after every status refresh (the goggles' menu may have changed it)
+  // the current choice; read again when the settings changed anywhere (the goggles' menu too)
   $effect(() => {
+    const g = app.g;
+    void app.configTick;
     void app.status;
-    if (!app.dev) return;
-    app.dev.sh(`cat ${shq(confPath)} 2>/dev/null`).then((r) => {
-      chosen = String(parseConfig(manifest, r.out).picture ?? manifest.config?.picture.default ?? "");
-    });
+    if (!g) return;
+    g.getConfig("background").then((c) => { chosen = c.picture ?? String(manifest.config?.picture.default ?? ""); }, () => {});
   });
 
   // the uploaded picture and DJI's, read from the goggles once per connection
   $effect(() => {
-    const dev = app.dev;
-    if (!dev) return;
+    const g = app.g;
+    if (!g) return;
     let live = true;
     const pull = async (path: string) => {
-      if (!(await dev.sh(`[ -s ${shq(path)} ] && echo yes`)).out.includes("yes")) return null;
-      return toUrl(await dev.pull(path));
+      const b = await g.readFile(path);
+      return b?.length ? toUrl(b) : null;
     };
     pull(minePath).then((u) => { if (live) setMine(u); else if (u) URL.revokeObjectURL(u); }, () => {});
     pull(STOCK_PATH).then((u) => { if (live) stock = u; else if (u) URL.revokeObjectURL(u); }, () => {});
@@ -70,19 +68,18 @@
   });
 
   async function choose(name: string) {
-    if (!app.dev || chosen === name) return;
-    const conf = (await app.dev.sh(`cat ${shq(confPath)} 2>/dev/null`)).out;
-    await app.setConfig("background", configText(manifest, { ...parseConfig(manifest, conf), picture: name }), false);
-    if (!app.error) { chosen = name; await app.refresh().catch(() => {}); }
+    if (!app.g || chosen === name) return;
+    await app.setConfig("background", { picture: name });
+    if (!app.error) chosen = name;
   }
 
   // upload first, then choose it: the mod never sees "My picture" without the picture
   async function upload(f: File) {
-    if (!app.dev) return;
+    if (!app.g) return;
     working = true;
     try {
       const jpg = await toScreenJpeg(f, fit);
-      await app.setData("background", FILE, jpg, false);
+      await app.setData("background", FILE, jpg);
       if (app.error) return;
       setMine(toUrl(jpg));
       await choose(MINE);
@@ -111,10 +108,10 @@
   }
 
   async function remove() {
-    if (!app.dev) return;
+    if (!app.g) return;
     working = true;
     try {
-      await app.dev.sh(`rm -f ${shq(minePath)}`);
+      await app.removeData("background", FILE);
       setMine(null);
       file = null;
       if (chosen === MINE) await choose(String(manifest.config?.picture.default ?? presets[0]));
