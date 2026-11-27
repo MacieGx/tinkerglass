@@ -122,13 +122,18 @@ Result:
   resolved by name (`MxBindableAbstractMenu_Postreload`), not by vtable slot, and there is no
   entry limit.
 - **`core.display`** (`device/core/display`). The atomic `push_frame` detour (frame counter for
-  the health check, finds the GUI plane), the GUI-hide lease (an app holds `flock` on
-  `run/display/gui_hide`; when the lock disappears, also when the app dies, the GUI comes back),
-  the `EVIOCGRAB` block (so apps can grab the buttons where the policy allows it), the key filter
-  (while an app holds the lease, the UI's own `read`/`__read_chk` of the input devices lose the
-  button presses, so the hidden UI can't navigate behind the app; under enforcing `dji_services`
-  may not `EVIOCGRAB`, and a release passes only after a press the UI got), and screenshots on
-  request (`run/display/screencap.req`).
+  the health check, finds the GUI plane), the GUI lease (an app holds `flock` on
+  `run/display/gui_hide`, whose line gives the GUI's alpha and the app's keys: 0 hides the UI,
+  above 0 shows it at that opacity over the app's picture; when the lock disappears, also when the
+  app dies, the stock GUI comes back), the `EVIOCGRAB` block (so apps can grab the buttons where
+  the policy allows it), the key filter (the UI's own `read`/`__read_chk` of the input devices
+  lose the button presses an app takes: all of them while the UI is hidden, only the lease's keys
+  while it shows and is not busy; under enforcing `dji_services` may not `EVIOCGRAB`, and a release
+  passes only after a press the UI got), the UI's busy state (`run/display/ui_busy`: its menu, a
+  panel, the quick bar or a dialog shows; found by class through the exported `__vmt_` symbols),
+  the suppression of the home picture while a shown GUI lies over an app's picture (the
+  background layer's visibility slot, found in its class's method table by value), and
+  screenshots on request (`run/display/screencap.req`).
 
 ### Failure handling: fall back to stock, name the suspect
 
@@ -279,7 +284,7 @@ Some hardware has room for one user at a time:
 | Resource | Why it can't be shared directly | Model in the hub |
 |---|---|---|
 | Head IMU attitude | one on/off switch on the MCU; the stream goes to one bus address (`test:3`); a second user's "stop" breaks the first, a forgotten stop floods the system log | shared stream: the first subscriber starts it, the last one (or its death, when its socket closes) stops it; 100 Hz fan-out (**implemented**) |
-| Screen (video plane + GUI hidden) | one plane, one GUI-hide lease | exclusive "foreground" grant; ends when the app exits or dies (not yet: `core.display`'s lease) |
+| Screen (video plane + GUI hidden or shown over it) | one plane, one GUI lease | exclusive "foreground" grant; ends when the app exits or dies (not yet: `core.display`'s lease) |
 | Buttons | `EVIOCGRAB` is exclusive, and refused to `dji_services` under enforcing | the foreground app reads them; core.display's key filter keeps them from the hidden UI; BACK ends the grant if the app doesn't (not yet) |
 
 Decision: this is **core, not extensible**. One process, `hub`, started and restarted by `tgd`

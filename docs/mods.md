@@ -103,8 +103,17 @@ Rules:
 
 Services: `menu` (`tg_menu_api`: add/remove entries with a callback) and `display`
 (`tg_display_api`: frame count, GUI plane, whether the GUI is hidden). An app that shows its own
-picture on a video plane takes the GUI-hide lease: create and `flock(LOCK_EX)` the file
+picture on a video plane takes the GUI lease: create and `flock(LOCK_EX)` the file
 `$TG_RUN_ROOT/display/gui_hide` and keep it locked while showing (see the PC Display bridge).
+Its one line is `<pid> [alpha=N] [keys=C,C...]`, rewritten in place (same length) when it changes:
+
+- `alpha=0` (the default): the UI is hidden and gets no buttons; the app reads them itself.
+- `alpha` 1–255: the UI is shown at that opacity over the app's picture (its home picture is
+  suppressed), and it gets the buttons, except the `keys` (Linux key codes, e.g. 28 OK, 158 Back)
+  while it is not busy. `display/ui_busy` exists while the UI shows something that needs its
+  buttons (its menu, a panel, a quick bar, a dialog); the app ignores its keys then too.
+
+`display/gui_hidden` acknowledges: it appears once the lease is applied and reads `alpha=N`.
 
 ## Shared hardware: the hub
 
