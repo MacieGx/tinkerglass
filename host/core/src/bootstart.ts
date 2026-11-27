@@ -1,4 +1,4 @@
-// Boot start as people see it: what it does, when it steps aside by itself, and its state, in
+// Boot start as people see it: what it does, when it turns itself off, and its state, in
 // one place for `tg boot`/`tg status` and the web app. The behaviour is tgd's (session.c, boot.c;
 // docs/safety.md); the numbers come from the contract.
 import { device } from "./contract.ts";
@@ -12,19 +12,19 @@ export function bootStartNote(again = "here") {
   return {
     what: "The mods start by themselves at every normal power-on, about 20 s in, after the stock menu.",
     oneBoot: {
-      title: "Steps aside for one boot",
+      title: "Skipped for one boot only",
       items: [
-        "you tap BACK repeatedly during the first ~25 s",
+        "you tap BACK repeatedly in the first ~25 s after power-on",
         "the goggles start in charging mode (switched off on USB)",
-        "DJI's own update test is pending",
+        "DJI is about to test a firmware update",
       ],
     },
     untilOn: {
-      title: `Stays off until you switch it on again ${again}`,
+      title: `Turned off until you switch it on again ${again}`,
       items: [
-        `${count(device.limits.boot_attempts_max)} starts in a row didn't run ${minutes(device.limits.boot_stable_s)} minutes without trouble (a crash, a hang, a power cut; switching off normally is fine)`,
-        "after a DJI firmware update",
-        "when DJI clears the goggles' cache",
+        `${count(device.limits.boot_attempts_max)} starts in a row failed to run ${minutes(device.limits.boot_stable_s)} minutes without trouble (a crash, a hang or a power cut; a normal switch-off is fine)`,
+        "DJI updated the goggles' firmware",
+        "DJI cleared the goggles' cache",
       ],
     },
   };
@@ -40,7 +40,7 @@ export type BootStartState =
   | "unavailable"   // this firmware has no known boot trigger
   | "off"
   | "on"
-  | "paused";       // armed, but tgd stepped aside until it is armed again
+  | "paused";       // armed, but tgd turned it off until it is armed again
 
 /** Why an armed boot start does nothing until it is switched on again; null when it will run. */
 export function bootStartPause(s: TgdStatus | null): string | null {

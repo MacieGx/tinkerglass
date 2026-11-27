@@ -1,6 +1,6 @@
 <script lang="ts">
   // "Start automatically at power-on": the one switch that makes the mods persistent, with
-  // when it steps aside by itself, the last boot and the failed-start counter. The text is
+  // when it turns itself off, the last boot and the failed-start counter. The text is
   // host/core's (the CLI prints the same). It sits inside the status card ("Mods are running").
   import { app } from "#web/app.svelte.ts";
   import { bootStartNote, bootStartPause, lastBoot } from "#core/bootstart.ts";
@@ -41,15 +41,16 @@
         <span class="small muted">
           {#if bs === "unavailable"}Not possible on firmware {app.fw?.version ?? "unknown"}: start the mods from this app after each power-on.
           {:else if bs === "on"}On: {note.what.replace(/^The mods/, "the mods")}
-          {:else if bs === "paused"}Paused: it stepped aside by itself and stays off until you turn it on again.
+          {:else if bs === "paused"}Turned itself off. It stays off until you turn it on again.
           {:else}Off: after a power-off the goggles start as usual, without mods, until you start them here.{/if}
+          {#if app.busy && bs !== "unavailable"}<br />The switch is locked until “{app.busy}” is done.{/if}
         </span>
       </div>
     </div>
     {#if bs !== "unavailable"}
       <label class="switch">
         <span class="sr">Start automatically at power-on</span>
-        <input type="checkbox" role="switch" id="boot-start" checked={bs === "on"} disabled={!!app.busy || !s?.installed}
+        <input type="checkbox" role="switch" id="boot-start" checked={bs === "on"} disabled={!!app.busy}
           onchange={(e) => app.bootStart(e.currentTarget.checked)} />
       </label>
     {/if}
@@ -58,7 +59,7 @@
   {#if bs === "paused"}
     <div class="note warn">
       <Icon name="alert" />
-      <strong>It stepped aside: {pause}.</strong>
+      <strong>It turned itself off: {pause}.</strong>
       <span>Turn it on again when you have checked that the mods run fine.</span>
       <div><button class="primary" onclick={() => app.bootStart(true)} disabled={!!app.busy}>Turn on again</button></div>
     </div>
@@ -77,7 +78,7 @@
     {/if}
 
     <button class="link small" onclick={() => (more = !more)} aria-expanded={more}>
-      {more ? "Hide the details" : "When does it step aside by itself?"}
+      {more ? "Hide the details" : "When does it turn itself off?"}
     </button>
     {#if more}
       <div class="rules">
