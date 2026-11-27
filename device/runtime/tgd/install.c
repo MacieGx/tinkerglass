@@ -210,6 +210,30 @@ static int swap_current(const char *dirname) {
 }
 
 /* Remove version dirs other than `keep1`/`keep2`, and leftovers of aborted commits. */
+/* Does tg-usbd run from this directory? It is an init service that outlives sessions and
+ * installs; deleting its binary would leave an open unlinked inode, and ext4 then refuses the
+ * read-only remount of /vendor. (Only tg-usbd: tgd itself runs from the old version while it
+ * installs the new one, and that version must still go.) */
+static int dir_in_use(const char *dir) {
+    const char *usbd = strrchr("/" TG_FILE_USBD, '/');
+    size_t dl = strlen(dir);
+    DIR *pd = opendir("/proc");
+    if (!pd) return 0;
+    struct dirent *e;
+    int used = 0;
+    while (!used && (e = readdir(pd))) {
+        if (e->d_name[0] < '1' || e->d_name[0] > '9') continue;
+        char p[64], exe[TGC_PATH_MAX];
+        snprintf(p, sizeof p, "/proc/%s/exe", e->d_name);
+        ssize_t k = readlink(p, exe, sizeof exe - 1);
+        if (k <= 0) continue;
+        exe[k] = 0;
+        used = !strncmp(exe, dir, dl) && exe[dl] == '/' && !strcmp(strrchr(exe, '/'), usbd);
+    }
+    closedir(pd);
+    return used;
+}
+
 static void prune_versions(const char *keep1, const char *keep2) {
     char root[TGC_PATH_MAX];
     tgc_path(root, sizeof root, TG_PATH_VENDOR_ROOT);
@@ -223,6 +247,10 @@ static void prune_versions(const char *keep1, const char *keep2) {
         if ((keep1 && !strcmp(e->d_name, keep1)) || (keep2 && !strcmp(e->d_name, keep2))) continue;
         char p[TGC_PATH_MAX];
         snprintf(p, sizeof p, "%s/%s", root, e->d_name);
+        if (version && dir_in_use(p)) {
+            tgc_log('I', "tgd", "kept %s: tg-usbd still runs from it (removed at a later install)", e->d_name);
+            continue;
+        }
         if (tgc_rm_rf(p) == 0) tgc_log('I', "tgd", "removed %s", e->d_name);
     }
     closedir(d);

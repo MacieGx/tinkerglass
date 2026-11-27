@@ -32,18 +32,26 @@ export function adbInterfacePresent(d: USBDevice): boolean {
   return false;
 }
 
-function resolvePipes(d: USBDevice, ports: DumlPort[]): Pipe[] {
+/** The DUML pipes to try. A port's interface number comes first, with the endpoints that interface
+ * actually has: the endpoint numbers depend on the USB mode (stock: 0x04/0x85 on interface 4;
+ * tinkerglass mode: 0x05/0x85). Then the port's endpoint numbers wherever they are. */
+export function resolvePipes(d: USBDevice, ports: DumlPort[]): Pipe[] {
   const pipes: Pipe[] = [];
+  const add = (p: Pipe) => { if (!pipes.some((q) => q.iface === p.iface)) pipes.push(p); };
+  const bulk = (alt: USBAlternateInterface, dir: USBDirection) => alt.endpoints.find((e) => e.direction === dir && e.type === "bulk")?.endpointNumber;
   for (const p of ports) {
-    let iface: number | undefined;
-    outer: for (const intf of d.configuration?.interfaces ?? [])
-      for (const alt of intf.alternates) {
-        const outs = alt.endpoints.filter((e) => e.direction === "out").map((e) => e.endpointNumber);
-        const ins = alt.endpoints.filter((e) => e.direction === "in").map((e) => e.endpointNumber);
-        if (outs.includes(p.epOut) && ins.includes(p.epIn)) { iface = intf.interfaceNumber; break outer; }
+    const intf = d.configuration?.interfaces.find((i) => i.interfaceNumber === p.iface);
+    const alt = intf?.alternates[0];
+    const o = alt && bulk(alt, "out"), i = alt && bulk(alt, "in");
+    if (alt?.interfaceClass === 0xff && o !== undefined && i !== undefined) { add({ iface: p.iface, epOut: o, epIn: i }); continue; }
+    let found: Pipe | undefined;
+    outer: for (const x of d.configuration?.interfaces ?? [])
+      for (const a of x.alternates) {
+        const outs = a.endpoints.filter((e) => e.direction === "out").map((e) => e.endpointNumber);
+        const ins = a.endpoints.filter((e) => e.direction === "in").map((e) => e.endpointNumber);
+        if (outs.includes(p.epOut) && ins.includes(p.epIn)) { found = { iface: x.interfaceNumber, epOut: p.epOut, epIn: p.epIn }; break outer; }
       }
-    const resolved = iface ?? p.iface;
-    if (!pipes.some((q) => q.iface === resolved)) pipes.push({ iface: resolved, epOut: p.epOut, epIn: p.epIn });
+    add(found ?? { iface: p.iface, epOut: p.epOut, epIn: p.epIn });
   }
   return pipes;
 }

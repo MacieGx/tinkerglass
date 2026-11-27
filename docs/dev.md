@@ -5,7 +5,7 @@
 | Tool | Why |
 |---|---|
 | Node ≥ 24 and pnpm | host code, web app, `./tg` (`pnpm install` once) |
-| Android NDK r25+ | device code (`ANDROID_NDK_HOME`, or the newest `~/Android/Sdk/ndk/*`) |
+| Android NDK r25+ | only to compile the code that runs on the goggles (`ANDROID_NDK_HOME`, or the newest `~/Android/Sdk/ndk/*`; Windows: `%LOCALAPPDATA%\Android\Sdk\ndk\<version>`, where the zip from developer.android.com can simply be unpacked). Without it, `./tg web` and `./tg push --pr=<n>` use the bundle CI built |
 | adb (platform-tools) | talking to the goggles from the CLI |
 | gh | `./tg push --pr=<n>`, `./tg web` without an NDK |
 | a C compiler | host tests of `tgd` (Linux or macOS) |
@@ -20,11 +20,24 @@ Linux, USB access for the browser and adb (`/etc/udev/rules.d/51-dji-goggles.rul
 SUBSYSTEM=="usb", ATTR{idVendor}=="2ca3", MODE="0660", TAG+="uaccess"
 ```
 
-Windows: the browser needs the WinUSB driver for the goggles (Zadig, see the app's help). `tg`
-runs as `tg.cmd` (`.\tg build`, …) or `pnpm tg …` anywhere; build, the device commands and
-`tg web` work, `tg connect` needs the same WinUSB driver (through the `usb` package). `pnpm test`
-compiles `tgd` for the host and needs Linux or macOS (WSL works). Not yet tried on a Windows
-machine.
+Windows: `tg` runs as `tg.cmd` (`.\tg build`, …) or `pnpm tg …` anywhere; build, the device
+commands and `tg web` work. `pnpm test` compiles `tgd` for the host and needs Linux or macOS (WSL
+works).
+
+The browser and `tg connect` (through the `usb` package, which is libusb) can only open the DUML
+interface (interface 4) when Windows has bound it to **WinUSB**. DJI Assistant installs
+libusb-win32 (`libusb0`) for interfaces 3–7 instead; libusb cannot open that, and the goggles then
+look absent. `tg doctor` shows the driver (`usb driver`), `tg connect` names it. To switch: open
+[Zadig](https://zadig.akeo.ie), Options → List All Devices, pick **BULK Interface (Interface 4)**
+(USB ID `2CA3 0020 04`; all five DJI bulk interfaces have that name, only the number differs),
+choose WinUSB, Replace Driver, replug. Only that interface changes; to undo, Device Manager → the
+interface → Driver → Roll Back (or uninstall it and replug). DJI Assistant may want its own
+driver back on that interface.
+
+After the ADB enable the goggles come back as `acm,adb`, and Windows 10/11 binds the ADB
+interface (`ff/42/01`) to its own `winusb.inf` by class: no second driver step. WinUSB lets one
+program at a time open an interface: the browser cannot use ADB while an `adb` server holds it
+(`adb kill-server`), and the other way round.
 
 ## Commands
 
@@ -43,6 +56,7 @@ machine.
 | `./tg start [--full] [--permissive]` / `./tg stop` / `./tg safe on\|off` | session control (exactly as at boot), kill switch; `start` reloads a running session's UI (`--full`: stop and start anew) |
 | `./tg open <entry\|mod> [--args="..."] [--snap=ui.png]` | start a mod's app as a tap in the goggles' menu does (core.menu's launch request: the UI's SELinux domain, so e.g. PC Display gets the hub) |
 | `./tg boot on\|off` | boot start: plant/remove the `/cache` trigger; `on` also re-arms after boot start paused itself (see safety.md) |
+| `./tg usb [on\|off]` | the USB mode at boot start (control 0, control 1 and video next to DJI's interfaces; ADB without a DUML enable): on by default, applies at the next boot start; without an argument it shows the state (architecture.md, "USB mode") |
 | `./tg rollback` | swap back to the previous version |
 | `./tg logs [-f] [--mod=<id>] [--since=90s\|5m\|session\|<date>] [--grep=<regex>] [--all] [--bridge] [--report=file.json]` | the goggles' log; `--all`: one timeline in wall time with the PC Display bridge (`B`) and kernel (`K`, periodic chatter left out) logs; `--since=session`: from the running session's start; `--report`: every log, whole, as JSON (what the app's "Download report" saves) |
 | `./tg config <mod> [k=v...]` | show or change settings |

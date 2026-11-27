@@ -184,7 +184,11 @@ export async function install(dev: Device, bundle: Bundle, sel: Selection, opts:
   if (isHealthy(after)) {
     if (previous && !ram) {
       await retrying(dev, () => tgdOk(dev, "finalize"), 4, log);
-      log(`removed the previous version ${previous}`);
+      // tgd keeps a version while a program from it still runs (tg-usbd outlives installs)
+      const left = await status(dev).catch(() => null);
+      log(left?.other_versions.includes(previous)
+        ? `kept the previous version ${previous} until the next install (a program from it still runs)`
+        : `removed the previous version ${previous}`);
     }
     log(`${plan.dir} is running and healthy`);
     // the rc is in place; arming is what plants the trigger for the next boot

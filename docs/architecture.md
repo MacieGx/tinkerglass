@@ -196,6 +196,44 @@ version is kept only until the new one has reported healthy once; the installer 
 (`tgd finalize`). If the new version never gets healthy, the installer swaps back
 (`tgd rollback`). There is no long-term rollback copy.
 
+A version that a running program still comes from is kept until a later install: `tg-usbd`
+(below) runs through installs, and ext4 refuses the read-only remount while a deleted binary is
+in use.
+
+### USB mode
+
+A boot start puts the goggles into the tinkerglass USB mode (`tg usb on|off`, on by default),
+about 3 s after the mods take over the UI:
+
+| Interface | Function | Use |
+|---|---|---|
+| 0 | `ffs.tgc0`, control 0 | the web app or `tg`, by convention |
+| 1 | `ffs.tgc1`, control 1 | the PC app, by convention |
+| 2 | DJI's mass storage | SD card |
+| 3–7 | DJI's five bulk channels, unchanged | 4 is DUML (`/bulk/pc`) |
+| 8 | ADB | maintenance; up without a DUML enable |
+| 9 | `ffs.tgv`, video | whoever streams |
+
+Control 0 and control 1 are identical: same protocol, same data. The two exist so a browser and
+a PC app can be connected at the same time; each USB interface is held by one program. Video is
+the only interface with its own purpose. DJI's RNDIS is left out: the controller has 11 IN and
+11 OUT endpoints, and this layout uses 10. Values: `contract/device.json` `usb.*`.
+
+- **Windows binds WinUSB without a driver step.** Each of our interfaces is its own one-interface
+  FunctionFS function (Windows' composite driver fails with code 10 on a function with several)
+  carrying an MS OS descriptor (`WINUSB` + `DeviceInterfaceGUID`); the mode has its own
+  bcdDevice so Windows asks for it. Our interfaces never sit on 3–7: DJI Assistant's driver
+  claims those numbers. On this kernel the FunctionFS MS OS flag is bit 4 (bit 3 is
+  SuperSpeedPlus).
+- **Who does what.** `tgd boot`, after every boot gate, sets `dji.tinkerglass.usb`; init
+  (`boot.rc`) creates and mounts the functions and starts `tg-usbd`, which only holds their
+  `ep0`. Once the endpoints exist `tgd` sets `sys.usb.config=tinkerglass` the way DJI switches its
+  own modes, checks that it bound and otherwise restores the previous mode. `boot.rc`'s extra
+  `none` action removes our links, so DJI's modes (the DUML enable) come back clean.
+- **`tg-usbd` outlives sessions.** `tgd stop` leaves it alone. If it dies the functions pause
+  (`no_disconnect`); init restarts it, the kernel then unbinds the gadget, and the new `tg-usbd`
+  binds the mode again (about 2 s without USB).
+
 ### Mods are all-or-nothing per install
 
 Every installed mod is loaded. Choosing mods happens at install, update means reinstall with the
@@ -243,7 +281,6 @@ Some hardware has room for one user at a time:
 | Head IMU attitude | one on/off switch on the MCU; the stream goes to one bus address (`test:3`); a second user's "stop" breaks the first, a forgotten stop floods the system log | shared stream: the first subscriber starts it, the last one (or its death, when its socket closes) stops it; 100 Hz fan-out (**implemented**) |
 | Screen (video plane + GUI hidden) | one plane, one GUI-hide lease | exclusive "foreground" grant; ends when the app exits or dies (not yet: `core.display`'s lease) |
 | Buttons | `EVIOCGRAB` is exclusive, and refused to `dji_services` under enforcing | the foreground app reads them; core.display's key filter keeps them from the hidden UI; BACK ends the grant if the app doesn't (not yet) |
-| USB network (RNDIS) | switching the USB mode re-enumerates USB (and ADB) | reference-counted; back to stock when unused (not yet: PC Display's `-U rndis`) |
 
 Decision: this is **core, not extensible**. One process, `hub`, started and restarted by `tgd`
 with each session, outside `dji_glasses` (a crash never takes the UI down). Its providers are
