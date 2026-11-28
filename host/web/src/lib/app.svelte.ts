@@ -101,7 +101,7 @@ class App {
     return !!u && u.enabled && !u.active && !this.link && !this.status?.ram && !!this.status?.installed;
   }
   /** Switch the mode on the next install (Install screen's checkbox) */
-  switchAfterInstall = $state(stored("tg.usbswitch", true));
+  switchAfterInstall = $state(stored("tg.usbswitch", false));
   setSwitchAfterInstall(on: boolean) { this.switchAfterInstall = on; store("tg.usbswitch", on); }
   get bootState(): BootStartState { return bootStartState(this.status, !!this.fw?.bootStart); }
   /** "Try" first: on PR previews (nothing there is reviewed) */
