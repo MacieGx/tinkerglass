@@ -40,7 +40,7 @@
       <Icon name="alert" />
       <strong>Experimental software.</strong>
       <span>
-        tinkerglass is early and not made or supported by DJI. It has been tested on one unit with firmware 01.00.1600
+        tinkerglass is early and not made or supported by DJI. It has been tested with firmware 01.00.1600
         only. Installing it can have unexpected effects on your goggles, and you use it at your own risk. Any failure
         falls back to the stock menu, and stock system files are never changed.
       </span>
@@ -89,11 +89,6 @@
       {/each}
     </ul>
 
-    <label class="check small usbsw">
-      <input type="checkbox" id="usb-switch" checked={app.switchAfterInstall} onchange={(e) => app.setSwitchAfterInstall(e.currentTarget.checked)} />
-      <span>Switch the USB connection for PC apps (eyepiece-pc and the PC Display panel) as part of the install and whenever you start the mods while the goggles are in DJI's mode. The page reconnects by itself after a few seconds; the mode lasts until the goggles restart, or always with start at power-on.</span>
-    </label>
-
     <!-- natartos running: nothing can be installed until the goggles restart (see the note above) -->
     {#if !app.legacy?.running}
     <div class="row actions">
@@ -137,7 +132,6 @@
   .on .tick { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
   .warn { color: var(--warn); }
   .actions { gap: 12px; }
-  .usbsw { display: flex; gap: 10px; align-items: flex-start; }
   @media (max-width: 600px) {
     .main { padding: 18px; }
     .mod { padding: 12px; gap: 12px; }

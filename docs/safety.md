@@ -111,7 +111,7 @@ stay short and verified.
 
 ## Validated vs. not yet validated
 
-Hardware results are from one unit on fw 01.00.1600.
+Hardware results are on fw 01.00.1600.
 
 | Item | Status |
 |---|---|

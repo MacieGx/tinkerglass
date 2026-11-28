@@ -193,9 +193,8 @@ register("logs", {
 });
 
 /** The USB mode for a command that starts or keeps a session (the same code the web app runs):
- * unless --no-usb-switch, a running session on goggles in DJI's USB mode switches them. */
+ * a session on goggles in DJI's USB mode switches them first. */
 async function usbIfWanted(dev: Device, a: Args, out: Out): Promise<Device> {
-  if (a.flags.has("no-usb-switch")) return dev;
   return maybeEnterUsbMode(dev, { firmware: await deviceFirmware(dev), log: progress(a, out), permissive: permissive(a), reconnect: () => connectDevice(serial(a)) });
 }
 
@@ -221,7 +220,7 @@ async function installCmd(a: Args, out: Out, target: "vendor" | "ram"): Promise<
   const res = await install(dev, bundle, { mods, bootStart: a.flags.has("boot-start") || keep }, {
     firmware: fw, target, log: progress(a, out), client: `tg ${bundle.meta.version}${pr ? ` PR #${pr}` : ""}`,
     permissive: permissive(a), replaceNatartos: a.flags.has("replace-natartos"),
-    usbSwitch: target === "vendor" && !a.flags.has("no-usb-switch")
+    usbSwitch: target === "vendor"
       ? { reconnect: () => connectDevice(serial(a)), reconnected: (d) => { live = d; } } : undefined,
   });
   out(res.ok
@@ -234,7 +233,7 @@ async function installCmd(a: Args, out: Out, target: "vendor" | "ram"): Promise<
 
 register("install", {
   summary: "install on /vendor (persistent); --bundle=zip or the working tree; --replace-natartos: the one-time migration, removes natartos and its leftovers",
-  usage: "tg install [--bundle=zip|--pr=<n>] [--mods=a,b] [--boot-start|--no-boot-start] [--no-usb-switch] [--permissive] [--replace-natartos]",
+  usage: "tg install [--bundle=zip|--pr=<n>] [--mods=a,b] [--boot-start|--no-boot-start] [--permissive] [--replace-natartos]",
   run: (a, out) => installCmd(a, out, "vendor"),
 });
 
@@ -326,7 +325,7 @@ register("boot", {
 
 register("start", {
   summary: "start the mods exactly as at boot (stock UI's SELinux domain, enforcing), wait until healthy, list SELinux denials; a running session reloads its UI instead (no stock UI in between, no settle wait); --full: stop it and start anew",
-  usage: "tg start [--full] [--no-usb-switch] [--permissive]",
+  usage: "tg start [--full] [--permissive]",
   run: async (a, out) => {
     const dev = await usbIfWanted(await connectDevice(serial(a)), a, out);
     const o = { firmware: await deviceFirmware(dev), log: progress(a, out), permissive: permissive(a) };

@@ -100,9 +100,6 @@ class App {
     const u = this.status?.usb;
     return !!u && u.enabled && !u.active && !this.link && !this.status?.ram && !!this.status?.installed;
   }
-  /** Switch the mode on the next install (Install screen's checkbox) */
-  switchAfterInstall = $state(stored("tg.usbswitch", true));
-  setSwitchAfterInstall(on: boolean) { this.switchAfterInstall = on; store("tg.usbswitch", on); }
   get bootState(): BootStartState { return bootStartState(this.status, !!this.fw?.bootStart); }
   /** "Try" first: on PR previews (nothing there is reviewed) */
   get tryDefault() { return SOURCE === "preview"; }
@@ -420,7 +417,7 @@ class App {
             p.upload.done = d;
             p.upload.total = t;
           },
-          usbSwitch: !opts.ram && this.switchAfterInstall ? { reconnect: this.usbReconnect(), release: this.usbRelease(), reconnected: (d) => this.adopt(d as WebAdbDevice) } : undefined,
+          usbSwitch: !opts.ram ? { reconnect: this.usbReconnect(), release: this.usbRelease(), reconnected: (d) => this.adopt(d as WebAdbDevice) } : undefined,
           client: `web ${bundle.meta.version}${SOURCE === "preview" ? ` preview${PREVIEW_PR ? ` #${PREVIEW_PR}` : ""}` : ""}`,
           permissive: s.permissive,
           session: s.session,
@@ -552,7 +549,7 @@ class App {
   start = () => this.guard("Starting", () => this.watched("restart", "Starting the mods",
     () => this.withAdb(async (dev) => {
       let d: Device = dev;
-      if (this.switchAfterInstall && this.usbStock) {
+      if (this.usbStock) {
         d = await maybeEnterUsbMode(dev, { ...this.session(), reconnect: this.usbReconnect(), release: this.usbRelease() });
         if (d !== dev) this.adopt(d as WebAdbDevice);
       }

@@ -212,7 +212,7 @@ A boot start puts the goggles into the tinkerglass USB mode (`tg dev usb on|off`
 about 3 s after the mods take over the UI. Without a boot start the host can ask for it:
 `tgd usb switch` (run in the session's domain, like `start`; the web app's Install step, the
 "DJI USB mode" chip on the overview and the PC Display panel use it; `tg install`, `tg start`
-and `tg boot on` do it unless `--no-usb-switch`). A real install does it as one of its own steps,
+and `tg boot on` do it too; `tg dev usb off` turns the mode off for good). A real install does it as one of its own steps,
 after the commit and before the session starts (`install()` in host/core, so `tg` and the web app
 share it: `enterUsbMode`, which also restarts a session that was started from the shell). tgd has
 init parse `boot.rc` first when no boot did (the functions and `tg-usbd` come from it; `boot.rc`
