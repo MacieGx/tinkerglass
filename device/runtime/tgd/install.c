@@ -384,6 +384,32 @@ int cmd_rollback(void) {
     return ro_fail;
 }
 
+/* Remove the vendor tree, except a version directory tg-usbd still runs from: deleting its binary
+ * leaves an open unlinked inode, and ext4 then refuses the read-only remount of /vendor (the
+ * uninstall would end "NOT read-only", and so would the next install). The kept directory is
+ * inert (no boot rc, no `current`); an install of the same version reuses it, any other install
+ * prunes it, and a restart ends tg-usbd. Returns 0 on success. */
+static int rm_vendor_tree(const char *root) {
+    DIR *d = opendir(root);
+    if (!d) return tgc_rm_rf(root);
+    struct dirent *e;
+    int fail = 0, kept = 0;
+    while ((e = readdir(d))) {
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        char p[TGC_PATH_MAX];
+        snprintf(p, sizeof p, "%s/%s", root, e->d_name);
+        if (e->d_name[0] == 'v' && dir_in_use(p)) {
+            tgc_log('I', "tgd", "kept %s: tg-usbd still runs from it (until the goggles restart or the next install)", e->d_name);
+            kept = 1;
+            continue;
+        }
+        if (tgc_rm_rf(p) < 0) fail = 1;
+    }
+    closedir(d);
+    if (!kept && rmdir(root) < 0 && tgc_exists(root)) fail = 1;
+    return fail ? -1 : 0;
+}
+
 int cmd_uninstall(int purge) {
     if (tgd_session_stop(TGD_STOP_WAIT_MS) < 0) return tgd_fail("session did not stop");
     char st[32];
@@ -403,7 +429,7 @@ int cmd_uninstall(int purge) {
     if (tgc_exists(root) || tgc_exists(rc)) {
         if (vendor_rw() < 0) { vendor_ro(); return tgd_fail("cannot remount /vendor read-write"); }
         if (remove_rc() < 0) fail = 1;
-        if (tgc_rm_rf(root) < 0) fail = 1;
+        if (rm_vendor_tree(root) < 0) fail = 1;
         ro_fail = vendor_ro() < 0;
     }
 

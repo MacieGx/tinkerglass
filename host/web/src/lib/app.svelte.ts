@@ -302,7 +302,6 @@ class App {
       }
       this.dev = dev;
       await this.afterConnect();
-      await this.autoSwitchUsb();
     } catch (e) {
       this.screen = "start";
       throw e;
@@ -314,7 +313,7 @@ class App {
     this.dev = await WebAdbDevice.connect(true);
     this.needClick = false;
     this.screen = "connecting";
-    try { await this.afterConnect(); await this.autoSwitchUsb(); } catch (e) { this.screen = "start"; throw e; }
+    try { await this.afterConnect(); } catch (e) { this.screen = "start"; throw e; }
   });
 
   /** The link, if a granted device is in the tinkerglass mode and the mods answer. */
@@ -421,7 +420,7 @@ class App {
             p.upload.done = d;
             p.upload.total = t;
           },
-          usbSwitch: !opts.ram && this.switchAfterInstall ? { reconnect: this.usbReconnect(), reconnected: (d) => this.adopt(d as WebAdbDevice) } : undefined,
+          usbSwitch: !opts.ram && this.switchAfterInstall ? { reconnect: this.usbReconnect(), release: this.usbRelease(), reconnected: (d) => this.adopt(d as WebAdbDevice) } : undefined,
           client: `web ${bundle.meta.version}${SOURCE === "preview" ? ` preview${PREVIEW_PR ? ` #${PREVIEW_PR}` : ""}` : ""}`,
           permissive: s.permissive,
           session: s.session,
@@ -502,15 +501,6 @@ class App {
   /** Enter the tinkerglass USB mode now (no power-on start needed; it lasts until the goggles
    *  restart). ADB ends with the switch; the goggles come back as the same USB device, which the
    *  browser already has access to, and the page reconnects over the control link by itself. */
-  /** Connected over ADB with the mods running but the goggles in DJI's USB mode (a power-cycle
-   *  without start at power-on, or an install from an older page): switch, once per page load, so
-   *  PC apps just work. A failure leaves the chip's button for another try. */
-  private usbAutoTried = false;
-  private async autoSwitchUsb() {
-    if (!this.switchAfterInstall || this.usbAutoTried || !this.usbStock) return;
-    await this.switchUsb();
-  }
-
   /** The ADB connection after the USB switch: a new one in the new mode (same device, so the
    *  browser's access carries over), the old one closed first. */
   private usbReconnect() {
@@ -528,6 +518,12 @@ class App {
     };
   }
 
+  /** Let go of the ADB connection just before the switch drops it (no stray errors from a
+   *  transport that is going away). */
+  private usbRelease() {
+    return async () => { await this.dev?.close().catch(() => {}); };
+  }
+
   private adopt(d: WebAdbDevice) {
     this.dev = d;
     this.usb = d.usb;
@@ -535,9 +531,8 @@ class App {
   }
 
   switchUsb = () => this.guard("Switching USB", async () => {
-    this.usbAutoTried = true;
     await this.withAdb(async (dev) => {
-      const d = await enterUsbMode(dev, { ...this.session(), reconnect: this.usbReconnect() });
+      const d = await enterUsbMode(dev, { ...this.session(), reconnect: this.usbReconnect(), release: this.usbRelease() });
       if (d !== dev) this.adopt(d as WebAdbDevice);
     });
     await this.refresh();
@@ -558,7 +553,7 @@ class App {
     () => this.withAdb(async (dev) => {
       let d: Device = dev;
       if (this.switchAfterInstall && this.usbStock) {
-        d = await maybeEnterUsbMode(dev, { ...this.session(), reconnect: this.usbReconnect() });
+        d = await maybeEnterUsbMode(dev, { ...this.session(), reconnect: this.usbReconnect(), release: this.usbRelease() });
         if (d !== dev) this.adopt(d as WebAdbDevice);
       }
       return startSession(d, this.session());

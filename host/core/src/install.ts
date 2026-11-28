@@ -39,7 +39,7 @@ export interface InstallOpts {
    *  before the session starts: nothing to kill yet, see `enterUsbMode`). The switch ends the
    *  ADB connection; `reconnect` opens a new one in the new mode, `reconnected` hands it to the
    *  caller, who keeps using it. Without this the USB mode comes with a boot start only. */
-  usbSwitch?: { reconnect: () => Promise<Device>; reconnected?: (d: Device) => void };
+  usbSwitch?: { reconnect: () => Promise<Device>; release?: () => Promise<void>; reconnected?: (d: Device) => void };
 }
 
 /** How the host runs sessions, the same in `tg` and the web app: as at boot (the stock UI's
@@ -116,7 +116,7 @@ export async function reportBootDenials(dev: Device, fw: FirmwareInfo, sinceS: n
  * the goggles answer in the new mode. A session started from the shell dies with adbd as well:
  * a running one is started again here. Returns the new connection; when tgd refuses (mode off,
  * rc not loadable) the old one comes back unchanged. */
-export async function enterUsbMode(dev: Device, o: SessionOpts & { reconnect: () => Promise<Device> }): Promise<Device> {
+export async function enterUsbMode(dev: Device, o: SessionOpts & { reconnect: () => Promise<Device>; release?: () => Promise<void> }): Promise<Device> {
   const { log } = o;
   const wasRunning = !!(await status(dev).catch(() => null))?.session.running;
   try {
@@ -126,7 +126,8 @@ export async function enterUsbMode(dev: Device, o: SessionOpts & { reconnect: ()
     log(`USB mode not switched: ${(e as Error).message}`);
     return dev;
   }
-  log("switching USB to the tinkerglass mode; ADB drops for a few seconds…");
+  log("switching USB to the tinkerglass mode; ADB drops for a few secondsâ€¦");
+  await o.release?.();   // the connection ends in about 3 s: let go of it first
   await sleep(5000);
   let d: Device | null = null;
   for (let i = 0; i < 40 && !d; i++) {
@@ -158,7 +159,7 @@ export const usbSwitchWanted = (s: TgdStatus | null) => !!s?.installed && !s.ram
 
 /** `enterUsbMode` when `usbSwitchWanted` (any start of the mods from a host goes through this, in
  * `tg` and the web app, before the session starts: nothing to kill then); else `dev` unchanged. */
-export async function maybeEnterUsbMode(dev: Device, o: SessionOpts & { reconnect: () => Promise<Device> }): Promise<Device> {
+export async function maybeEnterUsbMode(dev: Device, o: SessionOpts & { reconnect: () => Promise<Device>; release?: () => Promise<void> }): Promise<Device> {
   return usbSwitchWanted(await status(dev).catch(() => null)) ? enterUsbMode(dev, o) : dev;
 }
 
@@ -216,7 +217,7 @@ export async function install(dev: Device, bundle: Bundle, sel: Selection, opts:
     if (u && u.enabled && !u.active) {
       dev = await enterUsbMode(dev, {
         firmware: opts.firmware, log, permissive: opts.permissive, healthTimeoutMs: opts.healthTimeoutMs,
-        reconnect: opts.usbSwitch!.reconnect,
+        reconnect: opts.usbSwitch!.reconnect, release: opts.usbSwitch!.release,
       });
       opts.usbSwitch!.reconnected?.(dev);
     }
