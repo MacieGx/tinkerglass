@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { readBundle, type Bundle } from "../../core/src/bundle.ts";
 import { device, devPath, firmware, firmwareFromBuild, firmwareInfo, INTERACTIVE_SHELL, type FirmwareInfo } from "../../core/src/contract.ts";
 import { shq, sleep, type Device } from "../../core/src/device.ts";
-import { tgd, tgdOk, isHealthy, log as tgdLog, status, suspect, type TgdStatus } from "../../core/src/tgd.ts";
+import { tgd, tgdOk, isHealthy, log as tgdLog, status, suspect, switchUsb, type TgdStatus } from "../../core/src/tgd.ts";
 import { bootStartText } from "../../core/src/bootstart.ts";
 import { launchApp } from "../../core/src/apps.ts";
 import { BOOT_MODES, install, privileged, readStatus, reloadSession, getConfig, setBootMode, setConfig, startSession, uninstall, type BootMode } from "../../core/src/install.ts";
@@ -277,12 +277,29 @@ register("rollback", {
 });
 
 register(`${DEV}usb`, {
-  summary: "tinkerglass USB mode at boot start: control 0, control 1 and video next to DJI's interfaces, ADB without a DUML enable (on by default; applies at the next boot start)",
-  usage: "tg dev usb [on|off]",
+  summary: "tinkerglass USB mode: control 0, control 1 and video next to DJI's interfaces, ADB without a DUML enable. on|off: the setting for boot start (on by default); switch: enter the mode now in this session, without a boot start (lasts until the goggles restart; ADB drops for a few seconds)",
+  usage: "tg dev usb [on|off|switch]",
   run: async (a, out) => {
     const arg = a.pos[0];
-    if (arg && !["on", "off"].includes(arg)) throw new Error("usage: tg dev usb [on|off]");
+    if (arg && !["on", "off", "switch"].includes(arg)) throw new Error("usage: tg dev usb [on|off|switch]");
     const dev = await connectDevice(serial(a));
+    if (arg === "switch") {
+      // the mode now, without a boot start (until the goggles restart): ADB drops for a few seconds
+      const log = progress(a, out);
+      const r = await switchUsb(dev, log, permissive(a) ? undefined : await deviceFirmware(dev));
+      if (!r.switching) { out("already in the tinkerglass USB mode", { ok: true, active: true }); return 0; }
+      log("switching; waiting for the goggles to come back…");
+      await sleep(5000);
+      for (let i = 0; i < 40; i++) {
+        try {
+          const d = await connectDevice(serial(a));
+          const u = await tgdOk(d, "usb");
+          if (u.active) { out(`in the tinkerglass USB mode (sys.usb.config ${u.config})`, u); return 0; }
+        } catch { /* ADB is re-enumerating */ }
+        await sleep(1500);
+      }
+      throw new Error("the goggles did not switch (or ADB did not come back): see tg logs --grep=usb");
+    }
     const r = await tgdOk(dev, arg ? `usb ${arg}` : "usb");
     out(`USB mode ${r.enabled ? "on" : "off"} at boot start (${r.active ? "active now" : "not active now"}; sys.usb.config ${r.config})`, r);
     return 0;

@@ -208,7 +208,7 @@ in use.
 
 ### USB mode
 
-A boot start puts the goggles into the tinkerglass USB mode (`tg dev usb on|off`, on by default),
+A boot start puts the goggles into the tinkerglass USB mode (`tg dev usb on|off`, on by default; `tg dev usb switch` enters it now),
 about 3 s after the mods take over the UI. Without a boot start the host can ask for it:
 `tgd usb switch` (run in the session's domain, like `start`; the web app's Install step, the
 "DJI USB mode" chip on the overview and the PC Display panel use it). tgd has init parse
