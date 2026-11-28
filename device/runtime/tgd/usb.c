@@ -29,6 +29,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 #include <fcntl.h>
+#include <signal.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/wait.h>
@@ -134,11 +135,16 @@ static void enter_detached(int delay_ms) {
     if (c > 0) { waitpid(c, NULL, 0); return; }
     /* child: detach once more so the supervisor never has to reap it */
     if (fork() != 0) _exit(0);
+    /* a host session's ADB shell takes its whole process group down when the command ends
+     * (within the delay below): own session, and no hangup */
+    setsid();
+    signal(SIGHUP, SIG_IGN);
     /* it may run for ~15 s: hold none of the session's files, above all not its lock (flock
      * locks are shared across fork), or the next start in that time finds a session running */
     for (int fd = 3; fd < 1024; fd++) close(fd);
     int null = open("/dev/null", O_RDWR | O_CLOEXEC);
     if (null >= 0) { dup2(null, 0); dup2(null, 1); dup2(null, 2); if (null > 2) close(null); }
+    tgc_log('I', "usb", "switching in %d ms", delay_ms);
     if (delay_ms > 0) tgc_sleep_ms(delay_ms);   /* the host first restores SELinux over the ADB link this switch drops */
     enter();
     _exit(0);

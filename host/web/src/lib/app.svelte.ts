@@ -302,6 +302,7 @@ class App {
       }
       this.dev = dev;
       await this.afterConnect();
+      await this.autoSwitchUsb();
     } catch (e) {
       this.screen = "start";
       throw e;
@@ -313,7 +314,7 @@ class App {
     this.dev = await WebAdbDevice.connect(true);
     this.needClick = false;
     this.screen = "connecting";
-    try { await this.afterConnect(); } catch (e) { this.screen = "start"; throw e; }
+    try { await this.afterConnect(); await this.autoSwitchUsb(); } catch (e) { this.screen = "start"; throw e; }
   });
 
   /** The link, if a granted device is in the tinkerglass mode and the mods answer. */
@@ -505,7 +506,17 @@ class App {
   /** Enter the tinkerglass USB mode now (no power-on start needed; it lasts until the goggles
    *  restart). ADB ends with the switch; the goggles come back as the same USB device, which the
    *  browser already has access to, and the page reconnects over the control link by itself. */
+  /** Connected over ADB with the mods running but the goggles in DJI's USB mode (a power-cycle
+   *  without start at power-on, or an install from an older page): switch, once per page load, so
+   *  PC apps just work. A failure leaves the chip's button for another try. */
+  private usbAutoTried = false;
+  private async autoSwitchUsb() {
+    if (!this.switchAfterInstall || this.usbAutoTried || !this.usbStock || !this.status?.session.running) return;
+    await this.switchUsb();
+  }
+
   switchUsb = () => this.guard("Switching USB", async () => {
+    this.usbAutoTried = true;
     const r = await this.withAdb((dev) => switchUsb(dev, this.log, this.session().permissive ? undefined : this.fw ?? firmwareInfo(null)));
     if (r.switching) {
       this.log("USB is switching to the tinkerglass mode; waiting for the goggles to come back…");
