@@ -1,74 +1,64 @@
 # tinkerglass
 
-Mods for the DJI Goggles 3, installed and managed from the browser.
+**Browser-managed mod platform for the DJI Goggles 3** — install, configure, and run mods over USB without modifying stock system partitions.
 
-**[Open the app → tinkerglass-org.github.io/tinkerglass/app/](https://tinkerglass-org.github.io/tinkerglass/app/)**
-(Chrome or Edge, goggles plugged in over USB)
+[**Launch Web App →**](https://tinkerglass-org.github.io/tinkerglass/app/) · Chrome or Edge over USB (desktop or Android)
 
-> **Experimental software.** tinkerglass is early and not made or supported by DJI. Use it at your own risk;
-> see [docs/safety.md](docs/safety.md) for what is validated on hardware.
+> [!WARNING]
+> **Experimental software.** tinkerglass is in early development and is not affiliated with, authorized, or endorsed by DJI. Validated on a single unit running firmware `01.00.1600`; use at your own risk. See [docs/safety.md](docs/safety.md) for hardware validation status.
 
 ![The tinkerglass settings on the goggles, over the stock home screen with the Aurora background](docs/images/settings-on-goggles.png)
 
-*More → tinkerglass on the goggles: the mods' settings as a card over the live stock menu (screenshot with `./tg dev snap`).*
+*More → tinkerglass settings on the goggles: mod settings rendered over the stock menu (captured with `./tg dev snap`).*
 
-- **On the goggles:** a 50 KB launcher/supervisor (`tgd`), a loader and the mods, in their own
-  directories. No stock file is changed and `/system` is never written. Any failure falls back to
-  the stock menu, and the logs name the module that caused it.
-- **In the browser:** a static web app. Connect over USB, click Install, then manage the mods
-  from an overview. Risky tools are behind Developer mode. Installable as an app, and once
-  opened it works offline (Chrome or Edge on a computer, Chrome on Android).
-- **For developers:** one CLI, `./tg`, for build, RAM installs, logs, status and PR testing.
-  Every command supports `--json`.
+## Highlights
 
-> Status: early. Runs on one unit with firmware 01.00.1600; see [docs/safety.md](docs/safety.md)
-> for what is validated on hardware and what is not yet.
+- **Non-destructive on-device runtime:** A 50 KB launcher/supervisor (`tgd`), preload loader, and isolated mod directories. `/system` is never written and stock files remain untouched. On any startup or health-check failure, tinkerglass rolls back to the previous version or falls back cleanly to the stock menu.
+- **Zero-install web app:** Connect via WebUSB, install in one click, and manage mods from an overview. Advanced tools (terminal, remote screen, raw status) live behind Developer mode. Works offline as an installable PWA.
+- **Scriptable CLI (`./tg`):** Build, push RAM-only tries, stream unified logs, inspect status, and test pull requests from the terminal. Every command supports `--json`.
 
-## Mods
+## Included Mods
 
-| Mod | What it does |
+| Mod | Description |
 |---|---|
-| [PC Display](mods/pcdisplay) | the goggles as a PC monitor over USB, with head tracking ([eyepiece-pc](https://github.com/tinkerglass-org/eyepiece-pc) is the PC app) |
-| [Background](mods/background) | calm backgrounds drawn on the goggles (tinkerglass, Dusk, Aurora, Stars, Contours) or your own picture |
-| [Button sounds](mods/sounds) | soft clicks, chimes, bubbles, wood or a quiet tick instead of the stock beep (experimental) |
-| [template](mods/template) | starting point for new mods |
-| core: [display](device/core/display), [menu](device/core/menu) | always installed: More-menu entries, the UI-hide lease, the health signal |
+| [PC Display](mods/pcdisplay) | Stream a PC monitor to the goggles over USB with hardware decoding and head tracking (pairs with [eyepiece-pc](https://github.com/tinkerglass-org/eyepiece-pc)). |
+| [Background](mods/background) | Replace the home screen background with bundled presets (`tinkerglass`, `Aurora`, `Stars`, `Contours`) or a custom image. |
+| [Button sounds](mods/sounds) | Customize navigation buzzer sounds (soft clicks, chimes, bubbles, wood, tick, or off) and volume while keeping stock warnings intact *(experimental)*. |
+| [template](mods/template) | Minimal starter template for authoring new mods. |
+| Core ([display](device/core/display), [menu](device/core/menu)) | Always installed: *More* menu integration, UI-hide lease, and health monitoring. |
 
-## Use it
+## Quick Start
 
-Open the site (`./tg web` locally), plug in the goggles (firmware 01.00.1600), click
-**Connect**, then **Install**. "Try" installs into memory only, and a restart of the goggles
-undoes it.
+1. Power on the goggles (firmware `01.00.1600`) and connect them over USB.
+2. Open the [web app](https://tinkerglass-org.github.io/tinkerglass/app/) (or run `./tg web` locally).
+3. Click **Connect**, then **Install** (or **Try** for a RAM-only session that resets on reboot).
 
-## Develop
+## Development
 
 ```sh
-pnpm install          # Node >= 24
-./tg doctor           # what is missing (adb, Android NDK, gh); Windows: .\tg or pnpm tg
-./tg web              # build the mods and start the app on http://localhost:5173/app/
-./tg dev push         # build and install the working tree to RAM on the goggles
-./tg logs -f          # follow the goggles' log
-./tg dev test         # host tests: tgd safety logic, install flow, planner, DUML (container off Linux)
+pnpm install          # Requires Node.js >= 24
+./tg doctor           # Check local tools (adb, Android NDK, gh); Windows: .\tg or pnpm tg
+./tg web              # Build mods and start the dev app at http://localhost:5173/app/
+./tg dev push         # Build and push the working tree to RAM on the goggles
+./tg logs -f          # Follow unified device, bridge, and kernel logs
+./tg dev test         # Run host test suite (tgd safety, install flow, planner, DUML)
 ```
 
-More: [docs/dev.md](docs/dev.md) (setup, commands, testing PRs, releases),
-[docs/mods.md](docs/mods.md) (writing a mod), [docs/architecture.md](docs/architecture.md),
-[docs/safety.md](docs/safety.md). Agents: [AGENTS.md](AGENTS.md).
+Documentation: [Development & releases](docs/dev.md) · [Writing a mod](docs/mods.md) · [Architecture](docs/architecture.md) · [Safety & hardware status](docs/safety.md) · [Agent instructions](AGENTS.md)
 
-## Layout
+## Repository Layout
 
-```
-contract/        device paths, labels, limits, firmware matrix (single source of truth)
-device/sdk/      tg.h — the mod SDK; tg_hub.h — the hub's client interface
-device/runtime/  tgd (launcher, supervisor, installer), loader, init .rc
-device/core/     core.display, core.menu, core.settings, core.hub (shared hardware: head IMU)
-mods/<id>/       mod.json, C sources, assets, optional web/Panel.svelte
-host/core/       TypeScript shared by the web app and the CLI
-host/cli/        ./tg
-host/web/        SvelteKit static site
+```text
+contract/        Single source of truth for device paths, labels, limits, and firmware matrix
+device/sdk/      Mod SDK (tg.h) and shared hardware hub interface (tg_hub.h)
+device/runtime/  tgd (launcher, supervisor, installer), preload loader, init .rc
+device/core/     core.display, core.menu, core.settings, core.hub
+mods/<id>/       Mod manifest (mod.json), C sources, assets, and optional web/Panel.svelte
+host/core/       Shared TypeScript core used by both the web app and CLI
+host/cli/        ./tg CLI
+host/web/        SvelteKit static web app
 ```
 
 ## License
 
-AGPL-3.0-or-later. Based on toolya — https://toolya.dev and natartos by grom-labs; see
-[NOTICE](NOTICE). Not affiliated with, authorized, or endorsed by DJI.
+AGPL-3.0-or-later. Based on [toolya](https://toolya.dev) and [natartos](https://github.com/grom-labs/natartos) by grom-labs; see [NOTICE](NOTICE). Not affiliated with, authorized, or endorsed by DJI.

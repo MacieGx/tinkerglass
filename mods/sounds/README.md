@@ -1,6 +1,6 @@
 # Button sounds (`sounds`)
 
-Choose how the goggles' buttons sound: More → tinkerglass → Button sounds.
+Choose how the goggles' buttons sound: More → tinkerglass settings → Button sounds.
 
 | Choice | Move | Select | Back |
 |---|---|---|---|
@@ -12,7 +12,7 @@ Choose how the goggles' buttons sound: More → tinkerglass → Button sounds.
 | Tick | very quiet high tick | tick | lower tick |
 | Off | silent | silent | silent |
 
-Each set also has its own "connected" chime. Warnings (low battery, overheating, weak signal,
+Default: Wood at 50 % volume (the slider: 100 % = as designed, Original at 100 % is exactly stock). Each set also has its own "connected" chime. Warnings (low battery, overheating, weak signal,
 …), recording and every other sound stay stock in every choice, including Off. A new choice
 applies at once and plays once as a preview; no restart.
 

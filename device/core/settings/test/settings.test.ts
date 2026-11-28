@@ -32,7 +32,7 @@ const realBackground = validateManifest(JSON.parse(readFileSync(join(REPO, "mods
 const background = validateManifest({
   schema: 2, id: "background", name: "Background", version: "3", summary: "s", build: { preload: { src: ["b.c"] } },
   config: {
-    picture: { type: "enum", label: "Background", default: "tinkerglass", options: ["tinkerglass", "Dusk", "Aurora", "Stars", "Contours", "My picture", "DJI picture"] },
+    picture: { type: "enum", label: "Background", default: "tinkerglass", options: ["tinkerglass", "Aurora", "Stars", "Contours", "My picture", "DJI picture"] },
     screensaver: { type: "enum", label: "Screensaver", default: "DJI pictures", options: ["DJI pictures", "Background", "My picture"], live: true },
   },
 });
@@ -77,11 +77,11 @@ test("schema lines come from mod.json config (strings too, for the readers; the 
   assert.equal(settingsText(bundle(named)), "tinkerglass-settings\t1\nmod\tnamed\tNamed\nstring\tnamed\tname\tgoggles\tYour name\n");
   assert.equal(settingsText([{ manifest: realBackground, files: [] } as BundleMod]),
     "tinkerglass-settings\t1\nmod\tbackground\tBackground\n" +
-    "enum\tbackground\tpicture\ttinkerglass\tBackground\ttinkerglass|Dusk|Aurora|Stars|Contours|My picture|DJI picture\n" +
+    "enum\tbackground\tpicture\ttinkerglass\tBackground\ttinkerglass|Aurora|Stars|Contours|My picture|DJI picture\n" +
     "live\tbackground\tpicture\n");
   assert.equal(settingsText([{ manifest: background, files: [] } as BundleMod]),
     "tinkerglass-settings\t1\nmod\tbackground\tBackground\n" +
-    "enum\tbackground\tpicture\ttinkerglass\tBackground\ttinkerglass|Dusk|Aurora|Stars|Contours|My picture|DJI picture\n" +
+    "enum\tbackground\tpicture\ttinkerglass\tBackground\ttinkerglass|Aurora|Stars|Contours|My picture|DJI picture\n" +
     "enum\tbackground\tscreensaver\tDJI pictures\tScreensaver\tDJI pictures|Background|My picture\n" +
     "live\tbackground\tscreensaver\n");
 });
@@ -91,7 +91,7 @@ test("choices are saved at once, other lines kept, reload requested on leaving",
   const dir = mkdtempSync(join(TMP, "frames-"));
   // open Background, step the picture, go to Screensaver, step right, leave
   run(r, "OK,OK,DOWN,RIGHT,BACK,BACK", join(dir, "f-%02d.ppm"));
-  assert.equal(conf(r), "enabled=1\nlegacy=x\npicture=Dusk\nscreensaver=Background\n");
+  assert.equal(conf(r), "enabled=1\nlegacy=x\npicture=Aurora\nscreensaver=Background\n");
   assert.ok(reload(r));
   assert.ok(readdirSync(dir).length >= 6, "a frame per screen");
 });
@@ -135,7 +135,7 @@ test("a live and a normal change together still reload on leaving", () => {
   const r = root(undefined, bundle(background, tones));
   run(r, "DOWN,OK,RIGHT,BACK,UP,OK,OK,BACK,BACK");
   assert.equal(conf(r, "tones"), "tone=Bright\n");
-  assert.equal(conf(r), "picture=Dusk\n");
+  assert.equal(conf(r), "picture=Aurora\n");
   assert.ok(reload(r));
 });
 

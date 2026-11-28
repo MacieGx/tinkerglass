@@ -56,12 +56,12 @@ const pattern = (set: string, kind: string) => patterns().get(`${set}/${kind}`)!
 /** sounding time: DJI's player adds ~6 ms of switching around each note */
 const length = (p: Note[]) => p.reduce((t, n) => t + n.ms + (n.duty ? 6 : 0), 0);
 
-test("the choices are mod.json's options, in order, Original first and the default", () => {
+test("the choices are mod.json's options, in order, Original first; Wood is the default", () => {
   const [choices] = run(["choices"]);
   const f = manifest.config!.sound;
   assert.deepEqual(choices, f.options);
   assert.deepEqual(choices, ["Original", ...SETS, "Off"]);
-  assert.equal(f.default, "Original");
+  assert.equal(f.default, "Wood");
   assert.equal(f.live, true, "applies without a UI reload");
 });
 
@@ -124,9 +124,9 @@ test("each set sounds different, and select and back differ within a set", () =>
   for (const set of SETS) assert.notDeepEqual(pattern(set, "select"), pattern(set, "back"), set);
 });
 
-test("volume: a live slider from 10 to 200 %, 100 % by default", () => {
+test("volume: a live slider from 10 to 200 %, 50 % by default", () => {
   const f = manifest.config!.volume;
-  assert.deepEqual([f.type, f.min, f.max, f.step, f.default, f.unit, f.live], ["int", 10, 200, 10, 100, "%", true]);
+  assert.deepEqual([f.type, f.min, f.max, f.step, f.default, f.unit, f.live], ["int", 10, 200, 10, 50, "%", true]);
 });
 
 test("volume scales loudness by the fundamental's amplitude, capped at the piezo's loudest (50 %)", () => {

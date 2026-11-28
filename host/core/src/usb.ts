@@ -23,6 +23,15 @@ export interface EnableOpts {
   allowScan?: boolean;
 }
 
+export class UsbClaimError extends Error {
+  readonly reason?: string;
+  constructor(reason?: string) {
+    super(`could not claim the goggles' DUML USB interface${reason ? ` (${reason})` : ""} — on Windows Interface 4 needs WinUSB (Zadig), on Linux check the udev rule for 2ca3, or close other programs using the goggles`);
+    this.name = "UsbClaimError";
+    this.reason = reason;
+  }
+}
+
 type Pipe = { iface: number; epOut: number; epIn: number };
 
 export function adbInterfacePresent(d: USBDevice): boolean {
@@ -123,8 +132,14 @@ export async function enableAdb(usb: USB, opts: EnableOpts): Promise<EnableResul
   const probe = enablePlan(firmware.unknown.adb_cmd_id, []);
   let live: Pipe | undefined;
   let fwVersion: string | undefined;
+  let claimed = 0;
+  let claimErr: string | undefined;
   for (const pipe of resolvePipes(d, probe.ports)) {
-    try { await d.claimInterface(pipe.iface); } catch { continue; }
+    try { await d.claimInterface(pipe.iface); } catch (e) {
+      claimErr ??= e instanceof Error ? e.message : String(e);
+      continue;
+    }
+    claimed++;
     log("handshake…");
     const hs = parseHandshake(await handshake(d, pipe, probe.handshake, probe.initCount));
     fwVersion ??= hs.firmware;
@@ -133,6 +148,7 @@ export async function enableAdb(usb: USB, opts: EnableOpts): Promise<EnableResul
   }
   if (!live) {
     try { await d.close(); } catch { /* ignore */ }
+    if (claimed === 0) throw new UsbClaimError(claimErr);
     throw new Error("the goggles did not answer on any DUML interface — check the cable and that they are switched on");
   }
   const fw = firmwareInfo(fwVersion ?? null);

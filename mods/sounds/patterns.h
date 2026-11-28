@@ -105,7 +105,8 @@ static const snd_set SND_STOCK = { "Original", { SND_P(stock_click), SND_P(stock
 /* Volume in percent of the designed loudness. */
 #define SND_VOL_MIN 10
 #define SND_VOL_MAX 200
-#define SND_VOL_DEFAULT 100
+#define SND_VOL_DEFAULT 50      /* the shipped default (mod.json) */
+#define SND_CHOICE_DEFAULT "Wood"
 
 /* The duty that sounds `volume` % as loud as `duty`. A piezo's sound follows
  * the PWM's fundamental, whose amplitude is sin(pi * duty) (duty 0..1): it

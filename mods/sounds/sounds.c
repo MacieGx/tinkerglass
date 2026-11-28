@@ -93,7 +93,7 @@ static void play(const snd_pattern *p) {
 
 static int read_choice(void) {
     char v[32];
-    return H->cfg_get(NULL, "sound", v, sizeof v) > 0 ? snd_choice(v) : SND_ORIGINAL;
+    return snd_choice(H->cfg_get(NULL, "sound", v, sizeof v) > 0 ? v : SND_CHOICE_DEFAULT);   /* unset: the default; unknown: Original */
 }
 
 static int read_volume(void) {

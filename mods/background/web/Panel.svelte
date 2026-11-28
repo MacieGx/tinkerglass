@@ -156,7 +156,7 @@
       {/if}
     </div>
   {/if}
-  <p class="small muted">Shows on the goggles at once. Also chosen there: More → tinkerglass → Background.</p>
+  <p class="small muted">Shows on the goggles at once. Also chosen there: More → tinkerglass settings → Background.</p>
 </div>
 
 <style>
