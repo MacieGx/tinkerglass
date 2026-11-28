@@ -67,6 +67,7 @@ enum Capability {
   CAPABILITY_FILES = 4;             // Request.read_file, Request.write_file, Request.disk_usage
   CAPABILITY_EVENTS = 5;            // Subscribe and Event
   CAPABILITY_RELOAD = 6;            // Request.reload
+  CAPABILITY_SCHEMA = 7;            // Request.get_schema
 }
 
 message Welcome {
@@ -87,8 +88,9 @@ message Request {
     WriteFile write_file = 7;
     GetDiskUsage disk_usage = 8;
     Reload reload = 9;
+    GetSchema get_schema = 10;
   }
-  reserved 10 to 31;
+  reserved 11 to 31;
 }
 
 enum Code {
@@ -117,6 +119,7 @@ message Response {
     FileData file = 8;
     FileWritten written = 9;
     DiskUsage disk_usage = 10;
+    ModSchema schema = 11;
   }
 }
 
@@ -191,6 +194,30 @@ message ConfigSet {
   repeated Setting values = 1;      // what was stored (after the checks)
   bool reload_needed = 2;           // a changed setting takes effect only after a UI reload
   bool reloading = 3;               // that reload was requested (`apply`)
+}
+
+// What a mod's settings are: enough to show them without its mod.json (eyepiece-pc does).
+message GetSchema {
+  string mod = 1;
+}
+
+message ModSchema {
+  string mod = 1;
+  string name = 2;                  // the mod's name, as its mod.json has it
+  repeated Field fields = 3;
+}
+
+message Field {
+  string key = 1;
+  string type = 2;                  // "bool", "int", "enum" or "string"
+  string label = 3;
+  string default_value = 4;
+  repeated string options = 5;      // enum: the choices
+  int32 min = 6;                    // int: the range, the step and a unit ("%")
+  int32 max = 7;
+  int32 step = 8;
+  string unit = 9;
+  bool live = 10;                   // the mod applies a change itself (no UI reload)
 }
 
 // Reload the goggles' UI with the mods (what a changed setting that is not live needs).

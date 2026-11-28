@@ -28,3 +28,13 @@ tinkerglass.control.v1.DiskUsage.df max_size:4096
 tinkerglass.control.v1.Subscribe.topics max_count:8
 tinkerglass.control.v1.ConfigChanged.mod max_size:64
 tinkerglass.control.v1.Closing.reason max_size:64
+tinkerglass.control.v1.GetSchema.mod max_size:64
+tinkerglass.control.v1.ModSchema.mod max_size:64
+tinkerglass.control.v1.ModSchema.name max_size:64
+tinkerglass.control.v1.ModSchema.fields max_count:16
+tinkerglass.control.v1.Field.key max_size:40
+tinkerglass.control.v1.Field.type max_size:8
+tinkerglass.control.v1.Field.label max_size:64
+tinkerglass.control.v1.Field.default_value max_size:96
+tinkerglass.control.v1.Field.options max_count:12 max_size:64
+tinkerglass.control.v1.Field.unit max_size:12

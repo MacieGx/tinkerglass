@@ -156,7 +156,7 @@ describe("core.link", { timeout: 60_000 }, () => {
     for (const n of [0, 1] as const) {
       const l = await connect(r, n);
       const w = await l.hello(ROLE.PC_APP, "test 1.0", 4000);
-      assert.deepEqual(w, { protocol: 1, version: "test", interface: n, capabilities: [1, 2, 3, 4, 5, 6] });
+      assert.deepEqual(w, { protocol: 1, version: "test", interface: n, capabilities: [1, 2, 3, 4, 5, 6, 7] });
       await l.close();
     }
     assert.match(readFileSync(join(r.dir, "data/vendor/tinkerglass/log/tinkerglass.log"), "utf8"), /control 1: hello from "test 1.0" \(role 2, protocol 1\)/);
@@ -278,6 +278,13 @@ describe("core.link", { timeout: 60_000 }, () => {
     await assert.rejects(l.getConfig("ghost"), (e: LinkError) => e.code === CODE.NOT_FOUND);
     await l.reload();
     assert.ok(existsSync(join(r.run, "reload.req")));
+    const schema = await l.getSchema("demo");
+    assert.equal(schema.name, "Demo");
+    assert.deepEqual(schema.fields.map((f) => [f.key, f.type, f.defaultValue, f.live]),
+      [["colour", "enum", "teal", true], ["volume", "int", "100", true], ["fast", "bool", "0", false], ["name", "string", "goggles", false]]);
+    assert.deepEqual(schema.fields[0].options, ["teal", "amber", "ink"]);
+    assert.deepEqual([schema.fields[1].min, schema.fields[1].max, schema.fields[1].step, schema.fields[1].unit], [10, 200, 10, "%"]);
+    await assert.rejects(l.getSchema("ghost"), (e: LinkError) => e.code === CODE.NOT_FOUND);
     await l.close();
   });
 

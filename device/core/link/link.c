@@ -432,6 +432,51 @@ static void do_get_config(const tinkerglass_control_v1_GetConfig *q, response *r
     }
 }
 
+/* option i of "a|b|c" (or a field of "min|max|step|unit") into out; 0 if there is none */
+static int nth(const char *s, int i, char *out, size_t n) {
+    for (int k = 0; k < i; k++) {
+        s = strchr(s, '|');
+        if (!s) return 0;
+        s++;
+    }
+    size_t l = strcspn(s, "|");
+    if (l >= n) l = n - 1;
+    memcpy(out, s, l);
+    out[l] = 0;
+    return 1;
+}
+
+static void do_get_schema(const tinkerglass_control_v1_GetSchema *q, response *r) {
+    static __thread tgc_cfg_field f[16];
+    int n = tgc_valid_token(q->mod, sizeof q->mod - 1) ? tgc_cfg_fields(q->mod, f, 16) : -1;
+    if (n <= 0) {
+        set_msg(r, tinkerglass_control_v1_Code_CODE_NOT_FOUND, "%s has no settings in the installed version", q->mod);
+        return;
+    }
+    r->which_body = tinkerglass_control_v1_Response_schema_tag;
+    tinkerglass_control_v1_ModSchema *m = &r->body.schema;
+    snprintf(m->mod, sizeof m->mod, "%s", q->mod);
+    if (!tgc_cfg_mod_name(q->mod, m->name, sizeof m->name)) snprintf(m->name, sizeof m->name, "%s", q->mod);
+    for (int i = 0; i < n && m->fields_count < sizeof m->fields / sizeof m->fields[0]; i++) {
+        tinkerglass_control_v1_Field *x = &m->fields[m->fields_count++];
+        snprintf(x->key, sizeof x->key, "%s", f[i].key);
+        snprintf(x->type, sizeof x->type, "%s", f[i].type);
+        snprintf(x->label, sizeof x->label, "%s", f[i].label);
+        snprintf(x->default_value, sizeof x->default_value, "%s", f[i].def);
+        x->live = f[i].live;
+        char v[64];
+        if (!strcmp(f[i].type, "enum")) {
+            for (int k = 0; x->options_count < sizeof x->options / sizeof x->options[0] && nth(f[i].opts, k, v, sizeof v); k++)
+                snprintf(x->options[x->options_count++], sizeof x->options[0], "%s", v);
+        } else if (!strcmp(f[i].type, "int")) {
+            if (nth(f[i].opts, 0, v, sizeof v)) x->min = atoi(v);
+            if (nth(f[i].opts, 1, v, sizeof v)) x->max = atoi(v);
+            if (nth(f[i].opts, 2, v, sizeof v)) x->step = atoi(v);
+            if (nth(f[i].opts, 3, v, sizeof v)) snprintf(x->unit, sizeof x->unit, "%s", v);
+        }
+    }
+}
+
 static int request_reload(void) {
     char p[TGC_PATH_MAX];
     tgc_join(p, sizeof p, TG_PATH_RUN, TG_FILE_RELOAD_REQ);
@@ -623,6 +668,7 @@ static void handle_request(const tinkerglass_control_v1_Request *q, response *r)
     case tinkerglass_control_v1_Request_write_file_tag: do_write_file(&q->body.write_file, r); break;
     case tinkerglass_control_v1_Request_disk_usage_tag: do_disk_usage(r); break;
     case tinkerglass_control_v1_Request_reload_tag: do_reload(r); break;
+    case tinkerglass_control_v1_Request_get_schema_tag: do_get_schema(&q->body.get_schema, r); break;
     default:
         set_msg(r, tinkerglass_control_v1_Code_CODE_UNKNOWN_REQUEST,
                 "this tinkerglass version does not know that request (update the mods)");
@@ -834,6 +880,7 @@ static void serve(iface *f) {
             w->capabilities[w->capabilities_count++] = tinkerglass_control_v1_Capability_CAPABILITY_FILES;
             w->capabilities[w->capabilities_count++] = tinkerglass_control_v1_Capability_CAPABILITY_EVENTS;
             w->capabilities[w->capabilities_count++] = tinkerglass_control_v1_Capability_CAPABILITY_RELOAD;
+            w->capabilities[w->capabilities_count++] = tinkerglass_control_v1_Capability_CAPABILITY_SCHEMA;
             break;
         }
         case tinkerglass_control_v1_ClientMessage_subscribe_tag: {
