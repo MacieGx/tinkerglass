@@ -454,16 +454,18 @@ export class ControlLink {
   }
 
   /** Hello → Welcome; afterwards a reader runs for answers and events. A goggle without a
-   *  session does not answer: then this times out. */
+   *  session does not answer: then this times out. The write is inside the timeout too: with the
+   *  USB mode on but nothing serving the interface (mods stopped or uninstalled) the bulk write
+   *  itself never completes. */
   async hello(role: number, client: string, timeoutMs = 2000): Promise<Welcome> {
-    await this.pipe.send(frame(encode.hello(role, client)));
-    const wait = (async () => {
+    const exchange = (async () => {
+      await this.pipe.send(frame(encode.hello(role, client)));
       for (;;) {                              // skip a reply that was queued for an earlier client
         const m = await this.next();
         if (m.type === "welcome") return m.welcome;
       }
     })();
-    this.welcome = await withTimeout(wait, timeoutMs,
+    this.welcome = await withTimeout(exchange, timeoutMs,
       "the goggles do not answer on the control interface: are the tinkerglass mods running?");
     this.pump();
     return this.welcome;
@@ -640,7 +642,8 @@ export async function connectControl(dev: USBDevice, which: 0 | 1, role: number,
   try {
     await link.hello(role, client);
   } catch (e) {
-    await pipe.close();
+    // a transfer that never completes can hold the close as well: do not wait for it
+    await Promise.race([pipe.close().catch(() => {}), new Promise((r) => setTimeout(r, 1500))]);
     throw e;
   }
   return link;
