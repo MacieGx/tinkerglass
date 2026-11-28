@@ -208,7 +208,7 @@ in use.
 
 ### USB mode
 
-A boot start puts the goggles into the tinkerglass USB mode (`tg usb on|off`, on by default),
+A boot start puts the goggles into the tinkerglass USB mode (`tg dev usb on|off`, on by default),
 about 3 s after the mods take over the UI:
 
 | Interface | Function | Use |

@@ -85,7 +85,7 @@ export async function connectDevice(serial?: string): Promise<AdbDevice> {
     if (!devs.some((d) => d.serial === want)) throw new Error(`device ${want} not connected (adb devices)`);
     return new AdbDevice(want);
   }
-  if (!devs.length) throw new Error("no ADB device: connect the goggles and run ./tg connect to enable ADB");
+  if (!devs.length) throw new Error("no ADB device: connect the goggles and run ./tg adb to enable ADB");
   if (devs.length > 1) throw new Error(`several ADB devices (${devs.map((d) => d.serial).join(", ")}): use --serial`);
   return new AdbDevice(devs[0].serial);
 }

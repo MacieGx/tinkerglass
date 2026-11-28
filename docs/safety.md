@@ -117,7 +117,7 @@ Hardware results are from one unit on fw 01.00.1600.
 |---|---|
 | tgd install transaction, boot decisions, supervisor, fallback, RAM installs, directory tree | host tests (`device/runtime/tgd/test`, `host/core/test`) |
 | TS planner ↔ C index parser | host test |
-| ADB enable over DUML (`tg connect`) | **validated on hardware** |
+| ADB enable over DUML (`tg adb`) | **validated on hardware** |
 | SELinux mode detection and the permissive switch | **validated on hardware** (while enforcing, reading the mode is denied: that denial is what "enforcing" looks like) |
 | RAM install: tgd mounts the tmpfs, labels on tmpfs files, empty mount point created once | **validated on hardware** |
 | Sessions: health, stop, restart, crash fallback | **validated on hardware** |

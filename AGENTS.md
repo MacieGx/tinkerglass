@@ -42,14 +42,14 @@ pnpm typecheck               # host TypeScript
 cd host/web && npx svelte-kit sync && npx svelte-check --tsconfig ./tsconfig.json
 (cd host/web && ../../node_modules/.bin/tsc -p src/service-worker/tsconfig.json)  # the service worker
 # with goggles (these change the goggles' state: install, push, start, stop, key, config)
-./tg connect                 # root ADB over USB (DUML); SELinux unchanged
+./tg adb                     # root ADB over USB (DUML); SELinux unchanged
 ./tg status | ./tg doctor (tools + goggles) | ./tg dev snap [--scale=2]
 ./tg logs --all --since=session --grep=<regex>   # one timeline: tinkerglass, bridge (B), kernel (K)
 ./tg dev key DOWN OK --snap=ui.png   # press buttons, then screenshot (look at it to see the UI)
 ./tg dev open pcdisplay              # start a mod's app as a menu tap does (no key sequences)
 ./tg dev shell [--permissive] <cmd>  # stderr and exit code shown; --permissive: short window
 ./tg dev push [mod...] [--pr=<n>] # RAM install of the working tree or a PR bundle (reboot undoes it)
-./tg start [--full] | ./tg stop | ./tg config <mod> key=value | ./tg boot on|off|never | ./tg usb on|off
+./tg start [--full] | ./tg stop | ./tg config <mod> key=value | ./tg boot on|off|never | ./tg dev usb on|off
 # sessions run exactly as at boot (same core code in tg and the app): dji_services, SELinux
 # enforcing; push/install/start list the boot domain's denials; --permissive keeps it permissive
 ```
