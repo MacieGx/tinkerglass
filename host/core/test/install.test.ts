@@ -175,6 +175,20 @@ test("install with --boot-start arms boot start and plants the trigger", async (
   assert.match(tag, /upgrade_tag:client_saved_cmd_size/);
 });
 
+test("start at power-on turned off during the final check: the install leaves it off", async () => {
+  const dev = goggles();
+  let off = false;
+  const res = await install(dev, await bundle("0.1.0"), { mods: [], bootStart: true }, {
+    firmware: fw, target: "vendor", log: quiet,
+    running: () => { off = true; },          // the early report: the check is still to come
+    bootStartWanted: () => !off,
+  });
+  assert.equal(res.ok, true, res.error);
+  const s = await status(dev);
+  assert.equal(s?.armed, false);
+  assert.equal(s?.boot_trigger, false);
+});
+
 test("tg boot never|off|on: the kill switch and boot start, no step in between opening more", async () => {
   const dev = goggles();
   const res = await install(dev, await bundle("0.1.0"), { mods: [], bootStart: true }, { firmware: fw, target: "vendor", log: quiet });

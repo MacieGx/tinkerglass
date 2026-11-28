@@ -3,7 +3,7 @@
 import type { Bundle } from "./bundle.ts";
 import { device, devPath, STAGE_TGD, type FirmwareInfo } from "./contract.ts";
 import { retrying, shq, shOk, sleep, type Device } from "./device.ts";
-import { tgd, tgdOk, isHealthy, journal, start, status, suspect, type TgdStatus } from "./tgd.ts";
+import { tgd, tgdOk, isHealthy, journal, log as tgdLog, start, status, suspect, switchUsb, type TgdStatus } from "./tgd.ts";
 import { detectLegacy, removeLegacy } from "./legacy.ts";
 import { dirName } from "./manifest.ts";
 import { makePlan, type Plan, type Selection } from "./plan.ts";
@@ -35,6 +35,14 @@ export interface InstallOpts {
   /** the mods run (the loader's early report); tgd's health check, finalize, arming and the
    *  rollback decision still follow */
   running?: (s: TgdStatus) => void;
+  /** asked right before the install arms boot start (after the health check): false when the
+   *  user turned it off meanwhile. Turning it on is not possible before the check is done. */
+  bootStartWanted?: () => boolean;
+  /** Put the goggles into the tinkerglass USB mode as part of a real install (after the commit,
+   *  before the session starts: nothing to kill yet, see `enterUsbMode`). The switch ends the
+   *  ADB connection; `reconnect` opens a new one in the new mode, `reconnected` hands it to the
+   *  caller, who keeps using it. Without this the USB mode comes with a boot start only. */
+  usbSwitch?: { reconnect: () => Promise<Device>; release?: () => Promise<void>; reconnected?: (d: Device) => void };
 }
 
 /** How the host runs sessions, the same in `tg` and the web app: as at boot (the stock UI's
@@ -105,6 +113,59 @@ export async function reportBootDenials(dev: Device, fw: FirmwareInfo, sinceS: n
   return d;
 }
 
+/** How a host switches the goggles into the tinkerglass USB mode, the same in `tg` and the web
+ * app. `tgd usb switch` has init run the switch (a child of the ADB shell would die with adbd,
+ * which `sys.usb.config=none` stops); it ends this ADB connection, so `reconnect` is polled until
+ * the goggles answer in the new mode. A session started from the shell dies with adbd as well:
+ * a running one is started again here. Returns the new connection; when tgd refuses (mode off,
+ * rc not loadable) the old one comes back unchanged. */
+export async function enterUsbMode(dev: Device, o: SessionOpts & { reconnect: () => Promise<Device>; release?: () => Promise<void> }): Promise<Device> {
+  const { log } = o;
+  const wasRunning = !!(await status(dev).catch(() => null))?.session.running;
+  try {
+    const r = await switchUsb(dev, log, o.permissive ? undefined : o.firmware);
+    if (!r.switching) return dev;
+  } catch (e) {
+    log(`USB mode not switched: ${(e as Error).message}`);
+    return dev;
+  }
+  log("switching USB to the tinkerglass mode; ADB drops for a few seconds…");
+  await o.release?.();   // the connection ends in about 3 s: let go of it first
+  await sleep(5000);
+  let d: Device | null = null;
+  for (let i = 0; i < 40 && !d; i++) {
+    try {
+      const c = await o.reconnect();
+      const u = await tgd(c, "usb");
+      if (u.ok && u.active) d = c;
+    } catch (e) { log(`waiting for ADB in the new mode: ${(e as Error).message}`); }
+    if (!d) await sleep(1500);
+  }
+  if (!d) {
+    let why = "";
+    try {
+      const c = await o.reconnect();
+      why = (await tgdLog(c, 80)).split("\n").filter((l) => /\busb\b/i.test(l)).slice(-4).join(" | ");
+    } catch { /* no ADB either */ }
+    throw new Error(`the goggles did not switch to the tinkerglass USB mode${why ? `: ${why}` : ""}`);
+  }
+  log("in the tinkerglass USB mode");
+  if (wasRunning && !(await status(d).catch(() => null))?.session.running) {
+    log("the switch ended the session started from this shell; starting it again");
+    await startSession(d, o);
+  }
+  return d;
+}
+
+/** Real install, goggles reachable, the mode enabled and not active: the USB switch applies. */
+export const usbSwitchWanted = (s: TgdStatus | null) => !!s?.installed && !s.ram && !!s.usb?.enabled && !s.usb.active;
+
+/** `enterUsbMode` when `usbSwitchWanted` (any start of the mods from a host goes through this, in
+ * `tg` and the web app, before the session starts: nothing to kill then); else `dev` unchanged. */
+export async function maybeEnterUsbMode(dev: Device, o: SessionOpts & { reconnect: () => Promise<Device>; release?: () => Promise<void> }): Promise<Device> {
+  return usbSwitchWanted(await status(dev).catch(() => null)) ? enterUsbMode(dev, o) : dev;
+}
+
 export async function install(dev: Device, bundle: Bundle, sel: Selection, opts: InstallOpts): Promise<InstallResult> {
   const { log } = opts;
   const ram = opts.target === "ram";
@@ -130,7 +191,10 @@ export async function install(dev: Device, bundle: Bundle, sel: Selection, opts:
   // between (which tgd would have to let settle for ui_settle_s before starting the mods). Not
   // when the install moves between RAM and /vendor (the commit stops the session then), nor
   // when tgd itself changes: the running tgd stays until the next start.
-  const switching = before?.session.running ? await canSwitch(dev, before, plan, ram, log) : false;
+  // The USB switch (below) ends sessions started from the shell, so with it the session is
+  // stopped here, as for any install that cannot switch in place.
+  const wantUsb = !ram && !!opts.usbSwitch && (before?.usb ? before.usb.enabled && !before.usb.active : true);
+  const switching = before?.session.running && !wantUsb ? await canSwitch(dev, before, plan, ram, log) : false;
   // otherwise stop it now, not after the upload: the stock UI this brings back settles meanwhile
   if (before?.session.running && !switching) {
     log("stopping the running session…");
@@ -148,6 +212,19 @@ export async function install(dev: Device, bundle: Bundle, sel: Selection, opts:
   if (!commit.ok) throw new Error(`install failed: ${commit.error}`);
   const previous = typeof commit.previous === "string" ? commit.previous : null;
   await journal(dev, `${ram ? "RAM install" : "install"} ${plan.dir} (${plan.mods.map((m) => m.manifest.id).join(",")}) by ${opts.client ?? "host"}`);
+
+  // PC apps need the tinkerglass USB mode, which a boot start enters by itself; a host install
+  // enters it here: the new files are in place (boot.rc, tg-usbd) and no session runs yet
+  if (wantUsb) {
+    const u = (await status(dev).catch(() => null))?.usb;
+    if (u && u.enabled && !u.active) {
+      dev = await enterUsbMode(dev, {
+        firmware: opts.firmware, log, permissive: opts.permissive, healthTimeoutMs: opts.healthTimeoutMs,
+        reconnect: opts.usbSwitch!.reconnect, release: opts.usbSwitch!.release,
+      });
+      opts.usbSwitch!.reconnected?.(dev);
+    }
+  }
 
   opts.step?.("start");
   const t0 = await uptime(dev).catch(() => 0);
@@ -185,9 +262,12 @@ export async function install(dev: Device, bundle: Bundle, sel: Selection, opts:
       if (plan.bootStart && before?.armed && before.attempts >= before.attempts_max)
         log(`boot start had paused after ${before.attempts} starts that never became healthy; this install arms it again`);
       await ensurePermissive(dev, opts.firmware);   // /cache writes from the shell, as before the session
-      const r = await tgd(dev, plan.bootStart ? "arm" : "disarm");
+      // start at power-on may have been turned off while the check ran (turning it on waits for it)
+      const arm = plan.bootStart && (opts.bootStartWanted?.() ?? true);
+      if (plan.bootStart && !arm) log("start at power-on was turned off during the check: leaving it off");
+      const r = await tgd(dev, arm ? "arm" : "disarm");
       log(r.ok
-        ? plan.bootStart ? "boot start armed: the next normal boot starts the platform" : "boot start off"
+        ? arm ? "boot start armed: the next normal boot starts the platform" : "boot start off"
         : `boot start unchanged: ${r.error}`);
     }
     await afterSession(dev, opts);

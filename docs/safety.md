@@ -111,7 +111,7 @@ stay short and verified.
 
 ## Validated vs. not yet validated
 
-Hardware results are from one unit on fw 01.00.1600.
+Hardware results are on fw 01.00.1600.
 
 | Item | Status |
 |---|---|
@@ -144,5 +144,6 @@ Hardware results are from one unit on fw 01.00.1600.
 | Hub socket under enforcing | expected from the policy; **not yet validated** on hardware. Clients started from the ADB shell (`su`) can't connect under enforcing |
 | PC Display head tracking through the hub | host-tested (`mods/pcdisplay/test`); **not yet validated** on hardware |
 | Web app on hardware (connect, install, remote, PC Display panel) | **not yet tested** |
+| `tgd usb switch` in a host session (`ctl.loadrc` of `boot.rc` and the switch from the session's domain; the page reconnecting without a new device choice) | **validated on hardware** from an init service (`tinkerglass_usbswitch`): `ctl.loadrc` of `boot.rc` and the function setup work from the session's domain, the mode binds in about 0.2 s, ADB is back in it. A first try from a detached child of the ADB shell hung the goggles (init's `stop adbd` kills adbd's whole cgroup between `none` and `tinkerglass`: USB unbound, screen dark until a power-cycle, the unsynced boot trigger lost). A session started from the shell dies with adbd as well, so the host switches before it starts one or starts it again afterwards |
 | USB mode at boot start (control 0/1, video; ADB without DUML), BACK bypass leaves stock USB, `tg stop`/install keep USB, `tg-usbd` restart | **validated on hardware** under enforcing (fw 01.00.1600, Windows 11 host); Linux and macOS hosts **not yet tested** |
 | The session's permissive switch | covers the kernel's checks only: init's property service keeps enforcing, so the shell can't change the USB mode or other protected properties |

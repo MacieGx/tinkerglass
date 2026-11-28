@@ -11,9 +11,9 @@ import { asset } from "$app/paths";
 import { bootStartState, type BootStartState } from "#core/bootstart.ts";
 import { readBundle, sha256Hex, type Bundle } from "#core/bundle.ts";
 import { firmwareFromBuild, firmwareInfo, type FirmwareInfo } from "#core/contract.ts";
-import { sleep } from "#core/device.ts";
+import { sleep, type Device } from "#core/device.ts";
 import { tgd, isHealthy, suspect, type TgdStatus } from "#core/tgd.ts";
-import { install, readStatus, reloadSession, setBootStart, setSafeMode, startSession, uninstall, type SessionOpts, type SessionResult } from "#core/install.ts";
+import { enterUsbMode, install, maybeEnterUsbMode, readStatus, reloadSession, setBootStart, setSafeMode, startSession, uninstall, type SessionOpts, type SessionResult } from "#core/install.ts";
 import { AdbGoggles, LinkGoggles, dataPath, type Goggles } from "#core/goggles.ts";
 import { CAPABILITY, ROLE, TOPIC, USB_CLASS, USB_PROTOCOL, USB_SUBCLASS, connectControl, type ControlLink, type LinkEvent } from "#core/link.ts";
 import { isCore } from "#core/manifest.ts";
@@ -93,6 +93,12 @@ class App {
   /** what this site's bundle would change on the goggles (a new version, a changed mod), or null */
   get update(): Update | null {
     return this.status?.installed && this.bundle ? updateFor(this.status, this.bundle) : null;
+  }
+  /** Reachable, but in DJI's own USB mode: the control interfaces (PC apps, the PC Display panel)
+   *  need the tinkerglass mode, which only a power-on start enters by itself. */
+  get usbStock(): boolean {
+    const u = this.status?.usb;
+    return !!u && u.enabled && !u.active && !this.link && !this.status?.ram && !!this.status?.installed;
   }
   get bootState(): BootStartState { return bootStartState(this.status, !!this.fw?.bootStart); }
   /** "Try" first: on PR previews (nothing there is reviewed) */
@@ -393,6 +399,7 @@ class App {
         totalHint: this.uploadBytes(bundle, mods), priorRate: storedNumber("tg.rate"),
       });
       this.finalCheck = false;
+      this.bootOffRequested = false;
       this.screen = "working";
       const s = this.session();
       try {
@@ -411,11 +418,13 @@ class App {
             p.upload.done = d;
             p.upload.total = t;
           },
+          usbSwitch: !opts.ram ? { reconnect: this.usbReconnect(), release: this.usbRelease(), reconnected: (d) => this.adopt(d as WebAdbDevice) } : undefined,
+          bootStartWanted: () => !this.bootOffRequested,
           client: `web ${bundle.meta.version}${SOURCE === "preview" ? ` preview${PREVIEW_PR ? ` #${PREVIEW_PR}` : ""}` : ""}`,
           permissive: s.permissive,
           session: s.session,
           // the mods run: show the overview while tgd's check finishes in the background
-          running: (st) => { this.status = st; this.finalCheck = true; this.screen = "overview"; },
+          running: (st) => { this.status = this.bootOffRequested ? { ...st, armed: false } : st; this.finalCheck = true; this.screen = "overview"; },
         });
         this.status = res.status;
         const u = this.progress!.upload;
@@ -488,8 +497,61 @@ class App {
     await this.g!.removeFile(dataPath(mod, file));
   });
 
+  /** Enter the tinkerglass USB mode now (no power-on start needed; it lasts until the goggles
+   *  restart). ADB ends with the switch; the goggles come back as the same USB device, which the
+   *  browser already has access to, and the page reconnects over the control link by itself. */
+  /** The ADB connection after the USB switch: a new one in the new mode (same device, so the
+   *  browser's access carries over), the old one closed first. */
+  private usbReconnect() {
+    let cur: WebAdbDevice | null = this.dev;
+    return async () => {
+      await cur?.close().catch(() => {});
+      cur = null;
+      const c = await Promise.race([
+        WebAdbDevice.connect(false),
+        sleep(10_000).then((): never => { throw new Error("no answer within 10 s"); }),
+      ]);
+      cur = c;
+      this.log("ADB reconnected");
+      return c;
+    };
+  }
+
+  /** Let go of the ADB connection just before the switch drops it (no stray errors from a
+   *  transport that is going away). */
+  private usbRelease() {
+    return async () => { await this.dev?.close().catch(() => {}); };
+  }
+
+  private adopt(d: WebAdbDevice) {
+    this.dev = d;
+    this.usb = d.usb;
+    this.g = new AdbGoggles(d);
+  }
+
+  switchUsb = () => this.guard("Switching USB", async () => {
+    await this.withAdb(async (dev) => {
+      const d = await enterUsbMode(dev, { ...this.session(), reconnect: this.usbReconnect(), release: this.usbRelease() });
+      if (d !== dev) this.adopt(d as WebAdbDevice);
+    });
+    await this.refresh();
+  });
+
   /** Start at power-on: plants or removes the boot trigger. Nothing restarts. */
-  bootStart = (on: boolean) => this.guard(on ? "Turning on start at power-on" : "Turning off start at power-on", async () => {
+  /** Turned off while an install's final check runs: remembered, and the install then ends with
+   *  boot start off (it does not arm). Turning it on waits for the check. */
+  private bootOffRequested = false;
+
+  bootStart = (on: boolean): Promise<void> => {
+    if (!on && this.finalCheck && this.busy) {
+      this.bootOffRequested = true;
+      if (this.status) this.status = { ...this.status, armed: false };
+      return Promise.resolve();
+    }
+    return this.bootStartNow(on);
+  };
+
+  private bootStartNow = (on: boolean) => this.guard(on ? "Turning on start at power-on" : "Turning off start at power-on", async () => {
     // an install from before boot.rc was always installed: reinstall once, then arm
     if (on && !this.status?.boot_start_installed) await this.install(this.selection(), { ram: false });
     await this.withAdb(async (dev) => {
@@ -500,7 +562,14 @@ class App {
 
   /** Start the mods (they are stopped: no link). */
   start = () => this.guard("Starting", () => this.watched("restart", "Starting the mods",
-    () => this.withAdb((dev) => startSession(dev, this.session()))));
+    () => this.withAdb(async (dev) => {
+      let d: Device = dev;
+      if (this.usbStock) {
+        d = await maybeEnterUsbMode(dev, { ...this.session(), reconnect: this.usbReconnect(), release: this.usbRelease() });
+        if (d !== dev) this.adopt(d as WebAdbDevice);
+      }
+      return startSession(d, this.session());
+    })));
 
   safeMode = (on: boolean) => this.guard(on ? "Pausing mods" : "Resuming mods", () => this.withAdb(async (dev) => {
     await setSafeMode(dev, on, this.session());

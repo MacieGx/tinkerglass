@@ -15,11 +15,17 @@
  * the goggles need no DUML enable.
  *
  * On by default; `tgd usb off` turns it off from the next boot (state file
- * usb_mode = "off"). Runs only in a boot session, after every boot gate (kill
+ * usb_mode = "off"). A boot session enters it after every boot gate (kill
  * switch, firmware build, the BACK bypass, the attempt ladder), in a detached
- * child so the UI start never waits. Safety: the mode is only entered once
- * tg-usbd's endpoints exist, and if it does not bind, the previous mode comes
- * back.
+ * child so the UI start never waits. A host session (no boot start) can enter
+ * it on request: `tgd usb switch`, run in the session's domain, loads boot.rc
+ * into init first when a boot has not (the functions and tg-usbd come from it),
+ * has init start the switch as a service (`tgd usb enter`: stopping adbd kills
+ * everything in its cgroup, so no child of an ADB shell can do it) and answers
+ * before the switch, which drops the host's USB connection for a few seconds; the goggles come back as the same USB device, now in the mode,
+ * and stay in it until the next power-cycle. Safety: the mode is only entered
+ * once tg-usbd's endpoints exist, and if it does not bind, the previous mode
+ * comes back.
  *
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
@@ -64,10 +70,40 @@ int usb_mode_active(void) {
     return udc[0] && udc[0] != '\n';
 }
 
+/* Has init parsed boot.rc? A boot start did (ctl.loadrc); a host session may not have. The rc
+ * answers a ping; the FunctionFS directory shows an rc from before the ping existed. */
+static int rc_loaded(void) {
+    char v[PROP_MAX] = "";
+    if (tgc_exists(FFS_DIR TG_USB_FUNCTIONS_CONTROL0)) return 1;
+    plat_prop_set("dji.tinkerglass.pong", "0");
+    plat_prop_set("dji.tinkerglass.ping", "0");
+    plat_prop_set("dji.tinkerglass.ping", "1");
+    for (int i = 0; i < 15; i++) {
+        plat_prop_get("dji.tinkerglass.pong", v, sizeof v);
+        if (v[0] == '1') return 1;
+        tgc_sleep_ms(100);
+    }
+    return 0;
+}
+
+/* 1 when init has boot.rc: asks it to parse the file when a boot start has not. */
+static int ensure_rc(void) {
+    if (rc_loaded()) return 1;
+    tgc_log('I', "usb", "boot.rc is not loaded (no boot start): asking init to parse it");
+    if (plat_prop_set("ctl.loadrc", TG_PATH_BOOT_RC) < 0) {
+        tgc_log('W', "usb", "cannot ask init to load boot.rc");
+        return 0;
+    }
+    tgc_sleep_ms(500);
+    if (!rc_loaded()) { tgc_log('W', "usb", "init did not load boot.rc"); return 0; }
+    return 1;
+}
+
 static void enter(void) {
     char was[PROP_MAX] = "";
     plat_prop_get("sys.usb.config", was, sizeof was);
     if (!strcmp(was, TG_USB_CONFIG_MODE)) return;
+    if (!ensure_rc()) { tgc_log('W', "usb", "USB stays %s", was); return; }
     if (plat_prop_set("dji.tinkerglass.usb", "1") < 0) {
         tgc_log('W', "usb", "cannot request the functions; USB stays %s", was);
         return;
@@ -94,11 +130,8 @@ static void enter(void) {
     plat_prop_set("sys.usb.config", was[0] ? was : TG_USB_CONFIG_STOCK);
 }
 
-void usb_mode_start(void) {
-    if (!usb_mode_enabled()) {
-        tgc_log('I', "usb", "USB mode off (tgd usb on); USB stays as DJI set it");
-        return;
-    }
+/* Enter the mode in a detached child (about 15 s at most), so the caller never waits. */
+static void enter_detached(void) {
     pid_t c = fork();
     if (c < 0) { tgc_log('W', "usb", "fork: cannot switch USB"); return; }
     if (c > 0) { waitpid(c, NULL, 0); return; }
@@ -113,9 +146,54 @@ void usb_mode_start(void) {
     _exit(0);
 }
 
-/* tgd usb [on|off]: the setting takes effect at the next boot start */
+void usb_mode_start(void) {
+    if (!usb_mode_enabled()) {
+        tgc_log('I', "usb", "USB mode off (tgd usb on); USB stays as DJI set it");
+        return;
+    }
+    enter_detached();
+}
+
+#define SWITCH_SERVICE "tinkerglass_usbswitch"
+
+/* tgd usb enter (the init service of boot.rc, started by `usb switch`): the switch itself, after
+ * a short delay so the host can put SELinux back over the ADB link it is about to lose. It has
+ * to run under init: `sys.usb.config=none` makes init stop adbd and kill everything in its
+ * cgroup, setsid children of an ADB shell included, which would leave USB unbound. */
+static int cmd_usb_enter(void) {
+    tgc_log('I', "usb", "switching in 3000 ms (init service)");
+    tgc_sleep_ms(3000);
+    enter();
+    printf("{\"ok\":true,\"active\":%s}\n", usb_mode_active() ? "true" : "false");
+    return 0;
+}
+
+/* tgd usb switch: enter the mode now, in a host session. Has init start the switch as a service
+ * (never in this process or a child: see cmd_usb_enter) and answers first. */
+static int cmd_usb_switch(void) {
+    if (!usb_mode_enabled()) return tgd_fail("the USB mode is off (tgd usb on)");
+    if (usb_mode_active()) {
+        printf("{\"ok\":true,\"switching\":false,\"active\":true}\n");
+        return 0;
+    }
+    tgc_log('I', "usb", "USB mode requested by the host");
+    if (!ensure_rc()) return tgd_fail("init cannot load boot.rc (see tgd log, usb)");
+    plat_service(SWITCH_SERVICE, 1);
+    char st[32] = "";
+    for (int i = 0; i < 20 && !st[0]; i++) {
+        tgc_sleep_ms(100);
+        plat_service_state(SWITCH_SERVICE, st, sizeof st);
+    }
+    if (!st[0]) return tgd_fail("init has no " SWITCH_SERVICE " service: an older boot.rc is loaded; restart the goggles once");
+    printf("{\"ok\":true,\"switching\":true,\"active\":false}\n");
+    return 0;
+}
+
+/* tgd usb [on|off|switch]: the setting takes effect at the next boot start */
 int cmd_usb(const char *arg) {
     char p[TGC_PATH_MAX];
+    if (arg && !strcmp(arg, "switch")) return cmd_usb_switch();
+    if (arg && !strcmp(arg, "enter")) return cmd_usb_enter();
     setting_path(p, sizeof p);
     if (arg && !strcmp(arg, "off")) {
         if (tgc_write_atomic(p, "off\n", 4, 0644) < 0) return tgd_fail("cannot write %s", p);
@@ -124,7 +202,7 @@ int cmd_usb(const char *arg) {
         if (unlink(p) < 0 && tgc_exists(p)) return tgd_fail("cannot remove %s", p);
         tgc_log('I', "usb", "USB mode on from the next boot");
     } else if (arg) {
-        return tgd_fail("usage: tgd usb [on|off]");
+        return tgd_fail("usage: tgd usb [on|off|switch]");
     }
     char cfg[PROP_MAX] = "";
     plat_prop_get("sys.usb.config", cfg, sizeof cfg);

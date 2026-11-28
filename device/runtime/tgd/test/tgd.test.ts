@@ -209,6 +209,20 @@ describe("commit", () => {
     assert.deepEqual(readdirSync(join(r.dir, "vendor/etc/init")), []);
   });
 
+  test("usb switch: refused while the mode is off, a no-op when it is active", () => {
+    const r = makeRoot();
+    mkdirSync(join(r.dir, "data/vendor/tinkerglass/state"), { recursive: true });
+    assert.equal(tgd(r, "usb", "off").enabled, false);
+    const off = tgd(r, "usb", "switch");
+    assert.equal(off.ok, false);
+    assert.match(String(off.error), /USB mode is off/);
+    assert.equal(tgd(r, "usb", "on").enabled, true);
+    mkdirSync(join(r.dir, "props"), { recursive: true });
+    writeFileSync(join(r.dir, "props/sys.usb.state"), "tinkerglass");
+    const on = tgd(r, "usb", "switch");
+    assert.deepEqual([on.ok, on.switching, on.active], [true, false, true]);
+  });
+
   test("arm needs the boot rc installed", () => {
     const r = makeRoot();
     tgd(r, "commit", stage(r, { rc: false }));

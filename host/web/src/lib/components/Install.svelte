@@ -40,7 +40,7 @@
       <Icon name="alert" />
       <strong>Experimental software.</strong>
       <span>
-        tinkerglass is early and not made or supported by DJI. It has been tested on one unit with firmware 01.00.1600
+        tinkerglass is early and not made or supported by DJI. It has been tested with firmware 01.00.1600
         only. Installing it can have unexpected effects on your goggles, and you use it at your own risk. Any failure
         falls back to the stock menu, and stock system files are never changed.
       </span>

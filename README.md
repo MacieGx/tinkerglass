@@ -5,7 +5,7 @@
 [**Launch Web App →**](https://tinkerglass-org.github.io/tinkerglass/app/) · Chrome or Edge over USB (desktop or Android)
 
 > [!WARNING]
-> **Experimental software.** tinkerglass is in early development and is not affiliated with, authorized, or endorsed by DJI. Validated on a single unit running firmware `01.00.1600`; use at your own risk. See [docs/safety.md](docs/safety.md) for hardware validation status.
+> **Experimental software.** tinkerglass is in early development and is not affiliated with, authorized, or endorsed by DJI. Validated on firmware `01.00.1600`; use at your own risk. See [docs/safety.md](docs/safety.md) for hardware validation status.
 
 ![The tinkerglass settings on the goggles, over the stock home screen with the Aurora background](docs/images/settings-on-goggles.png)
 

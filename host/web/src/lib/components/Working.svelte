@@ -30,7 +30,7 @@
   <div class="slim" role="status">
     <span class="spin"></span>
     <span class="txt"><strong>Making sure the mods stay up</strong> <span class="muted">· {left ? `about ${left} left` : "estimating…"}</span></span>
-    <span class="muted small why">If they crash in this time, the previous version comes back by itself.</span>
+    <span class="muted small why">{app.op?.kind === "update" ? "If they crash in this time, the previous version comes back by itself." : "If they crash in this time, the goggles go back to their normal menu."}</span>
     <span class="bar-s"><span style="width: {Math.round(fraction * 100)}%"></span></span>
   </div>
 {:else if tl && est}

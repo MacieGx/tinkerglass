@@ -66,7 +66,7 @@
         <div class="stack tight">
           <h2>{titles[phase]}</h2>
           <p class="muted">
-            {#if phase === "running" && app.finalCheck}Find them in the goggles' menu. For about half a minute they are being watched; if they crash, the previous version comes back by itself.
+            {#if phase === "running" && app.finalCheck}Find them in the goggles' menu. For about half a minute they are being watched; if they crash, {app.op?.kind === "update" ? "the previous version comes back by itself" : "the goggles go back to their normal menu"}.
             {:else if phase === "running"}Find them in the goggles' menu{s?.ram ? " until the goggles restart (this is a try)" : app.bootState === "on" ? ", now and after every power-on" : " until you switch the goggles off"}.
             {:else if phase === "starting"}The goggles' menu is restarting with the mods.
             {:else if phase === "paused"}Start at power-on is set to never (<code>tg boot never</code>): no mods start, here or at power-on.
@@ -98,6 +98,10 @@
       <span class="chip conn" title={app.link ? "Over the control link: no ADB in use" : "Over ADB"}><Icon name="plug" size={15} /> USB{app.dev ? " · ADB" : ""}
         <button class="link" onclick={app.disconnect} disabled={!!app.busy}
           title="Lets go of USB/ADB so other programs can use the goggles. Nothing on them changes.">Disconnect</button></span>
+      {#if app.usbStock}
+        <span class="chip warn" title="PC apps (eyepiece-pc, the PC Display panel) need the tinkerglass USB mode. A power-on start enters it by itself; this does it now, until the goggles restart."><Icon name="alert" size={15} /> DJI USB mode
+          <button class="link" onclick={app.switchUsb} disabled={!!app.busy}>Switch for PC apps</button></span>
+      {/if}
     </div>
     <BootStart />
   </div>

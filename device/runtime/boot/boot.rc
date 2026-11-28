@@ -15,6 +15,10 @@
 on property:dji.tinkerglass.boot=1
     start tinkerglass_boot
 
+# tgd asks whether this rc is loaded (a host session that wants the USB mode, tgd usb switch)
+on property:dji.tinkerglass.ping=1
+    setprop dji.tinkerglass.pong 1
+
 service tinkerglass_boot /vendor/tinkerglass/current/bin/tgd boot
     user root
     group root system input
@@ -24,6 +28,14 @@ service tinkerglass_boot /vendor/tinkerglass/current/bin/tgd boot
 service tinkerglass /vendor/tinkerglass/current/bin/tgd start
     user root
     group root system input
+    disabled
+    oneshot
+
+# the USB switch of a host session (tgd usb switch): under init, because stopping adbd kills
+# everything in its cgroup, an ADB shell's children included
+service tinkerglass_usbswitch /vendor/tinkerglass/current/bin/tgd usb enter
+    user root
+    group root
     disabled
     oneshot
 

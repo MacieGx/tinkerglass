@@ -105,3 +105,20 @@ export async function start(dev: Device, log?: (s: string) => void, enforce?: Fi
     if (enforce) await ensureEnforcing(dev, enforce, log);
   }
 }
+
+/** Put the goggles into the tinkerglass USB mode now, without a power-on start (the mode a boot
+ * start enters by itself). `tgd usb switch` runs in the session's domain like `start` (init's
+ * property service only lets that domain change the USB config), answers first and switches
+ * about three seconds later, which ends this ADB connection: the goggles come back as the same
+ * USB device with the control interfaces, and stay in the mode until the next power-cycle.
+ * With `enforce`, SELinux is permissive for the switch into the domain only, as in `start`. */
+export async function switchUsb(dev: Device, log?: (s: string) => void, enforce?: FirmwareInfo): Promise<{ switching: boolean }> {
+  if (enforce) await ensurePermissive(dev, enforce);
+  try {
+    const r = await tgd(dev, "usb switch", `runcon ${device.init.session_domain} ${TGD}`);
+    if (!r.ok) throw new Error(r.error);
+    return { switching: r.switching === true };
+  } finally {
+    if (enforce) await ensureEnforcing(dev, enforce, log);
+  }
+}
