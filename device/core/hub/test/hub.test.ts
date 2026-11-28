@@ -178,7 +178,7 @@ describe("hub: IMU provider", () => {
     assert.equal(l[0].split(" ")[0], "start");
     assert.equal(l[1].split(" ")[0], "stop", "stop before the new start");
     assert.notEqual(l[1].split(" ")[1], l[0].split(" ")[1], "sent by the stopper, not the dead helper");
-    assert.equal(mcu(r), "on");
+    await until(() => mcu(r) === "on", 3000, "MCU on after the restart");   // the state file follows the start line
     await until(() => /event -6/.test(a.out()), 3000, "TG_HUB_E_FAILED event");
     const n = held(a);
     await until(() => held(a) >= n + 50, 4000, "streaming again");
