@@ -12,7 +12,7 @@ import { bootStartState, type BootStartState } from "#core/bootstart.ts";
 import { readBundle, sha256Hex, type Bundle } from "#core/bundle.ts";
 import { firmwareFromBuild, firmwareInfo, type FirmwareInfo } from "#core/contract.ts";
 import { sleep } from "#core/device.ts";
-import { tgd, isHealthy, suspect, switchUsb, type TgdStatus } from "#core/tgd.ts";
+import { tgd, isHealthy, log, suspect, switchUsb, type TgdStatus } from "#core/tgd.ts";
 import { install, readStatus, reloadSession, setBootStart, setSafeMode, startSession, uninstall, type SessionOpts, type SessionResult } from "#core/install.ts";
 import { AdbGoggles, LinkGoggles, dataPath, type Goggles } from "#core/goggles.ts";
 import { CAPABILITY, ROLE, TOPIC, USB_CLASS, USB_PROTOCOL, USB_SUBCLASS, connectControl, type ControlLink, type LinkEvent } from "#core/link.ts";
@@ -523,9 +523,16 @@ class App {
         }
         await sleep(1000);
       }
-      this.status = null;
-      this.screen = "start";
-      throw new Error("The goggles did not come back in the tinkerglass USB mode. Click Connect to choose them again.");
+      // still in DJI's mode: ADB works again, so ask tgd why (its log says what the switch did)
+      let why = "";
+      try {
+        this.dev = await WebAdbDevice.connect(false);
+        this.g = new AdbGoggles(this.dev);
+        await this.refresh();
+        why = (await log(this.dev, 80)).split("\n").filter((l) => /\busb\b/i.test(l)).slice(-4).join(" | ");
+      } catch { /* no ADB either: the Connect button starts over */ }
+      if (!this.dev) { this.status = null; this.screen = "start"; }
+      throw new Error(`The goggles did not switch to the tinkerglass USB mode${why ? `: ${why}` : ""}. ${this.dev ? "They are still in DJI's mode; the switch can be tried again." : "Click Connect."}`);
     }
     await this.refresh();
   });
