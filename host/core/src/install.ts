@@ -35,6 +35,9 @@ export interface InstallOpts {
   /** the mods run (the loader's early report); tgd's health check, finalize, arming and the
    *  rollback decision still follow */
   running?: (s: TgdStatus) => void;
+  /** asked right before the install arms boot start (after the health check): false when the
+   *  user turned it off meanwhile. Turning it on is not possible before the check is done. */
+  bootStartWanted?: () => boolean;
   /** Put the goggles into the tinkerglass USB mode as part of a real install (after the commit,
    *  before the session starts: nothing to kill yet, see `enterUsbMode`). The switch ends the
    *  ADB connection; `reconnect` opens a new one in the new mode, `reconnected` hands it to the
@@ -259,9 +262,12 @@ export async function install(dev: Device, bundle: Bundle, sel: Selection, opts:
       if (plan.bootStart && before?.armed && before.attempts >= before.attempts_max)
         log(`boot start had paused after ${before.attempts} starts that never became healthy; this install arms it again`);
       await ensurePermissive(dev, opts.firmware);   // /cache writes from the shell, as before the session
-      const r = await tgd(dev, plan.bootStart ? "arm" : "disarm");
+      // start at power-on may have been turned off while the check ran (turning it on waits for it)
+      const arm = plan.bootStart && (opts.bootStartWanted?.() ?? true);
+      if (plan.bootStart && !arm) log("start at power-on was turned off during the check: leaving it off");
+      const r = await tgd(dev, arm ? "arm" : "disarm");
       log(r.ok
-        ? plan.bootStart ? "boot start armed: the next normal boot starts the platform" : "boot start off"
+        ? arm ? "boot start armed: the next normal boot starts the platform" : "boot start off"
         : `boot start unchanged: ${r.error}`);
     }
     await afterSession(dev, opts);

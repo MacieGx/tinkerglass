@@ -399,6 +399,7 @@ class App {
         totalHint: this.uploadBytes(bundle, mods), priorRate: storedNumber("tg.rate"),
       });
       this.finalCheck = false;
+      this.bootOffRequested = false;
       this.screen = "working";
       const s = this.session();
       try {
@@ -418,11 +419,12 @@ class App {
             p.upload.total = t;
           },
           usbSwitch: !opts.ram ? { reconnect: this.usbReconnect(), release: this.usbRelease(), reconnected: (d) => this.adopt(d as WebAdbDevice) } : undefined,
+          bootStartWanted: () => !this.bootOffRequested,
           client: `web ${bundle.meta.version}${SOURCE === "preview" ? ` preview${PREVIEW_PR ? ` #${PREVIEW_PR}` : ""}` : ""}`,
           permissive: s.permissive,
           session: s.session,
           // the mods run: show the overview while tgd's check finishes in the background
-          running: (st) => { this.status = st; this.finalCheck = true; this.screen = "overview"; },
+          running: (st) => { this.status = this.bootOffRequested ? { ...st, armed: false } : st; this.finalCheck = true; this.screen = "overview"; },
         });
         this.status = res.status;
         const u = this.progress!.upload;
@@ -536,7 +538,20 @@ class App {
   });
 
   /** Start at power-on: plants or removes the boot trigger. Nothing restarts. */
-  bootStart = (on: boolean) => this.guard(on ? "Turning on start at power-on" : "Turning off start at power-on", async () => {
+  /** Turned off while an install's final check runs: remembered, and the install then ends with
+   *  boot start off (it does not arm). Turning it on waits for the check. */
+  private bootOffRequested = false;
+
+  bootStart = (on: boolean): Promise<void> => {
+    if (!on && this.finalCheck && this.busy) {
+      this.bootOffRequested = true;
+      if (this.status) this.status = { ...this.status, armed: false };
+      return Promise.resolve();
+    }
+    return this.bootStartNow(on);
+  };
+
+  private bootStartNow = (on: boolean) => this.guard(on ? "Turning on start at power-on" : "Turning off start at power-on", async () => {
     // an install from before boot.rc was always installed: reinstall once, then arm
     if (on && !this.status?.boot_start_installed) await this.install(this.selection(), { ram: false });
     await this.withAdb(async (dev) => {
