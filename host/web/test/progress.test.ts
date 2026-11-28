@@ -2,7 +2,7 @@
 // (lib/firmware.ts): measured where possible, unknown when not.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { device, firmwareInfo } from "../../core/src/contract.ts";
+import { device, firmwareFromBuild, firmwareInfo } from "../../core/src/contract.ts";
 import type { SessionProgress } from "../../core/src/session.ts";
 import { firmwareWarning } from "../src/lib/firmware.ts";
 import { TYPICAL, bytes, estimate, formatRemaining, timeline, uploadRate } from "../src/lib/progress.ts";
@@ -98,4 +98,10 @@ test("a restart (no steps from the core) moves on with the session's phase", () 
   const e = estimate(t, 17_000);
   assert.equal(e.current, "health");
   assert.equal(e.states.start, "done");
+});
+
+test("firmware from the build: the control link's 'version|display id' resolves like the bare property", () => {
+  assert.equal(firmwareFromBuild("10.00.67.17"), "01.00.1600");
+  assert.equal(firmwareFromBuild("10.00.67.17|anything"), "01.00.1600");
+  assert.equal(firmwareFromBuild("10.00.67.99|anything"), null);
 });
