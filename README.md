@@ -2,6 +2,12 @@
 
 Mods for the DJI Goggles 3, installed and managed from the browser.
 
+**[Open the app → tinkerglass-org.github.io/tinkerglass/app/](https://tinkerglass-org.github.io/tinkerglass/app/)**
+(Chrome or Edge, goggles plugged in over USB)
+
+> **Experimental software.** tinkerglass is early and not made or supported by DJI. Use it at your own risk;
+> see [docs/safety.md](docs/safety.md) for what is validated on hardware.
+
 ![The tinkerglass settings on the goggles, over the stock home screen with the Aurora background](docs/images/settings-on-goggles.png)
 
 *More → tinkerglass on the goggles: the mods' settings as a card over the live stock menu (screenshot with `./tg dev snap`).*
@@ -22,7 +28,7 @@ Mods for the DJI Goggles 3, installed and managed from the browser.
 
 | Mod | What it does |
 |---|---|
-| [PC Display](mods/pcdisplay) | the goggles as a PC monitor over USB, with head tracking ([eyepiece-pc](https://github.com/zuim/eyepiece-pc) is the PC app) |
+| [PC Display](mods/pcdisplay) | the goggles as a PC monitor over USB, with head tracking ([eyepiece-pc](https://github.com/tinkerglass-org/eyepiece-pc) is the PC app) |
 | [Background](mods/background) | calm backgrounds drawn on the goggles (tinkerglass, Dusk, Aurora, Stars, Contours) or your own picture |
 | [Button sounds](mods/sounds) | soft clicks, chimes, bubbles, wood or a quiet tick instead of the stock beep (experimental) |
 | [template](mods/template) | starting point for new mods |

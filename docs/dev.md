@@ -89,7 +89,8 @@ old top-level names (`tg build`, `tg push`, …) still work but are no longer li
 - Release: bump `version` in `package.json`, tag `v<version>`, push the tag →
   [release.yml](../.github/workflows/release.yml). Every release file gets a build-provenance attestation: `gh attestation verify tinkerglass-<v>.zip -R
   tinkerglass-org/tinkerglass` shows the commit and workflow run that built it (no signing keys involved).
-- Production site: [pages.yml](../.github/workflows/pages.yml), enabled with the repository
+- Production site: [pages.yml](../.github/workflows/pages.yml) deploys on every release tag (the only
+  entries in the Deployments list), enabled with the repository
   variable `PAGES_ENABLED=true`; `PAGES_BASE` is `/tinkerglass` for a project page or empty for a
   custom domain.
 - PR previews: `./tg web --pr=<n>` always works (local, CI's `site` artifact). Optional hosted

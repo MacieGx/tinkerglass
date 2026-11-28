@@ -35,6 +35,18 @@
     </div>
   {/if}
 
+  {#if !reinstall}
+    <div class="note warn" data-testid="experimental-warning">
+      <Icon name="alert" />
+      <strong>Experimental software.</strong>
+      <span>
+        tinkerglass is early and not made or supported by DJI. It has been tested on one unit with firmware 01.00.1600
+        only. Installing it can have unexpected effects on your goggles, and you use it at your own risk. Any failure
+        falls back to the stock menu, and stock system files are never changed.
+      </span>
+    </div>
+  {/if}
+
   <div class="card main">
     <div class="row between head">
       <div class="stack tight">

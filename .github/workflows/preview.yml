@@ -3,7 +3,7 @@
 # Each PR gets its own origin, https://pr-<n>.tinkerglass-prs.pages.dev/app/, so a
 # preview never shares the browser's USB permission or stored ADB key with
 # production or with another PR. Every push updates the same address, the same
-# PR comment and a GitHub deployment on the PR. Without it, `./tg web --pr=<n>` serves a PR's site locally.
+# PR comment. Without it, `./tg web --pr=<n>` serves a PR's site locally.
 #
 # Setup (done once):
 #   1. Pages project for direct uploads, never the production site's project:
@@ -29,7 +29,6 @@ on:
     types: [completed]
 permissions:
   actions: read
-  deployments: write
   pull-requests: write
 jobs:
   deploy:
@@ -78,35 +77,17 @@ jobs:
             pages deploy site --project-name=${{ vars.CF_PAGES_PROJECT }}
             --branch=pr-${{ steps.pr.outputs.n }}
             --commit-hash=${{ github.event.workflow_run.head_sha }} --commit-dirty=true
-      # A GitHub deployment on the PR's head commit: the PR shows "deployed to preview-pr-<n>" with a
-      # View deployment button, updated on every push. (Created by hand rather than with `environment:`
-      # on the job: a workflow_run job runs on main's commit, so that deployment would not show on the PR.)
-      # A fork's commit is not in this repository and cannot be deployed to; the run summary has the link.
-      - name: Record a GitHub deployment and the address in the run summary
+      # The address goes in the run summary. No GitHub deployment is created: the Deployments list
+      # is for releases only (pages.yml); a PR preview is announced by its comment below.
+      - name: Record the address in the run summary
         if: steps.ready.outputs.ok == 'true'
-        uses: actions/github-script@v9
         env:
-          PR: ${{ steps.pr.outputs.n }}
           URL: https://pr-${{ steps.pr.outputs.n }}.${{ vars.CF_PAGES_PROJECT }}.pages.dev/app/
           SHA: ${{ github.event.workflow_run.head_sha }}
-        with:
-          script: |
-            const { PR, URL, SHA } = process.env;
-            try {
-              const { data: d } = await github.rest.repos.createDeployment({
-                ...context.repo, ref: SHA, environment: `preview-pr-${PR}`, description: `Preview of pull request #${PR}`,
-                auto_merge: false, required_contexts: [], transient_environment: true, production_environment: false,
-              });
-              await github.rest.repos.createDeploymentStatus({
-                ...context.repo, deployment_id: d.id, state: "success", environment_url: URL, auto_inactive: false,
-                description: `Built from ${SHA.slice(0, 8)}. Untested code, potentially unsafe.`,
-              });
-            } catch (e) {
-              core.warning(`No GitHub deployment recorded: ${e.message}`);
-            }
-            await core.summary.addRaw(`**Preview:** ${URL}\n\nBuilt from ${SHA.slice(0, 8)}. This code is untested and potentially unsafe.`, true).write();
+        run: |
+          printf '**Preview:** %s\n\nBuilt from %s. This code is untested and potentially unsafe.\n' "$URL" "${SHA:0:8}" >> "$GITHUB_STEP_SUMMARY"
       # The same address as a PR comment (one comment, edited on every push), so it also reaches
-      # people who follow the PR by mail. If writing it fails, the deployment and summary stay.
+      # people who follow the PR by mail. If writing it fails, the summary stays.
       - name: Comment the address on the PR
         if: steps.ready.outputs.ok == 'true'
         uses: actions/github-script@v9
