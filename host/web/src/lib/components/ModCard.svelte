@@ -26,8 +26,6 @@
   let values = $state<Record<string, Value>>({});
   let savedValues = $state<Record<string, Value>>({});
   let changed = $state<string[]>([]);   // keys edited since the last load or save
-  let justSaved = $state(false);
-  let saveTimer: ReturnType<typeof setTimeout> | undefined;
   const dirty = $derived(changed.length > 0);
   $effect(() => {
     const d = dirty;
@@ -42,12 +40,6 @@
   );
   const iconName = $derived<IconName>(id === "pcdisplay" ? "monitor" : id === "background" ? "image" : id === "sounds" ? "bolt" : "puzzle");
 
-  function flashSaved() {
-    justSaved = true;
-    clearTimeout(saveTimer);
-    saveTimer = setTimeout(() => { justSaved = false; }, 2500);
-  }
-
   // as the goggles store them (they check each value against the installed schema)
   const stored = (v: Value) => (typeof v === "boolean" ? (v ? "1" : "0") : String(v));
   const only = (keys: string[]) => Object.fromEntries(keys.map((k) => [k, stored(values[k])]));
@@ -58,13 +50,13 @@
     if (manifest?.config?.[key]?.live) {
       if (!commit) return;
       changed = changed.filter((k) => k !== key);
-      void app.setConfig(id, only([key])).then(() => { if (!app.error) flashSaved(); });
+      void app.setConfig(id, only([key]));
     } else if (!changed.includes(key)) changed = [...changed, key];
   };
   const save = () => {
     const keys = changed;
     changed = [];
-    void app.setConfig(id, only(keys)).then(() => { if (!app.error) { savedValues = { ...values }; flashSaved(); } });
+    void app.setConfig(id, only(keys)).then(() => { if (!app.error) savedValues = { ...values }; });
   };
   const discard = () => {
     values = { ...savedValues };
@@ -90,7 +82,6 @@
     if (!f) return;
     if (f.size > slot.max_kb * 1024) { app.error = `${f.name} is larger than ${slot.max_kb} KB`; return; }
     await app.setData(id, slot.file, new Uint8Array(await f.arrayBuffer()));
-    if (!app.error) flashSaved();
     input.value = "";
   }
 </script>
@@ -110,8 +101,6 @@
     <div class="save-pill">
       {#if saveMode === "dirty"}
         <span class="pill warn">Unsaved changes</span>
-      {:else if justSaved}
-        <span class="pill ok"><Icon name="check" size={14} /> Saved</span>
       {:else if saveMode === "auto"}
         <span class="pill ok">Auto-saves</span>
       {:else if saveMode === "manual"}
@@ -178,9 +167,7 @@
 
   {#if saveMode === "auto" || (saveMode === "manual" && !dirty)}
     <p class="small muted save-hint">
-      {#if justSaved}
-        <Icon name="check" size={14} /> Saved to the goggles.
-      {:else if saveMode === "auto"}
+      {#if saveMode === "auto"}
         Changes apply and save to the goggles immediately.
       {:else}
         Changes are saved only when you click Save.
