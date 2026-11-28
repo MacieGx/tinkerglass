@@ -90,7 +90,7 @@ old top-level names (`tg build`, `tg push`, …) still work but are no longer li
   [release.yml](../.github/workflows/release.yml). Every release file gets a build-provenance attestation: `gh attestation verify tinkerglass-<v>.zip -R
   tinkerglass-org/tinkerglass` shows the commit and workflow run that built it (no signing keys involved).
   The one zip is the device bundle (`tg install --bundle=<zip>`) plus the built web app, a dependency-free local
-  server and a README (`node serve.mjs`, then open `http://localhost:5199/app/`): [host/dist](../host/dist).
+  server and a README (`node serve.mjs`, then open `http://localhost:5199/app/`): [host/release](../host/release).
 - Production site: [pages.yml](../.github/workflows/pages.yml) deploys on every release tag (the only
   entries in the Deployments list), enabled with the repository
   variable `PAGES_ENABLED=true`; `PAGES_BASE` is `/tinkerglass` for a project page or empty for a

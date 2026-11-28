@@ -1,4 +1,4 @@
-# Tag v* → GitHub release: one zip with the device bundle and the web app to run locally (host/dist).
+# Tag v* → GitHub release: one zip with the device bundle and the web app to run locally (host/release).
 name: Release
 run-name: Release · ${{ github.ref_name }}
 on:
@@ -24,7 +24,7 @@ jobs:
         run: test "v$(node -p 'require("./package.json").version')" = "${GITHUB_REF_NAME}"
       - run: ./tg dev build
       # the site embeds the plain device bundle; the release zip then adds the site, a local server and a README to it
-      - run: ./tg web --build && node host/dist/pack-release.mjs out/tinkerglass-*.zip
+      - run: ./tg web --build && node host/release/pack-release.mjs out/tinkerglass-*.zip
       # Build provenance: links each release file to this commit and workflow run; anyone can check
       # a download with `gh attestation verify <file> -R <owner>/<repo>`. No signing keys to keep.
       # GitHub offers it for public repositories (private ones need Enterprise Cloud).
