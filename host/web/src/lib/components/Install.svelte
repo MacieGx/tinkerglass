@@ -89,6 +89,11 @@
       {/each}
     </ul>
 
+    <label class="check small usbsw">
+      <input type="checkbox" id="usb-switch" checked={app.switchAfterInstall} onchange={(e) => app.setSwitchAfterInstall(e.currentTarget.checked)} />
+      <span>Then switch the USB connection for PC apps (eyepiece-pc and the PC Display panel). The page reconnects by itself after a few seconds; it lasts until the goggles restart, or always with start at power-on.</span>
+    </label>
+
     <!-- natartos running: nothing can be installed until the goggles restart (see the note above) -->
     {#if !app.legacy?.running}
     <div class="row actions">
@@ -132,6 +137,7 @@
   .on .tick { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
   .warn { color: var(--warn); }
   .actions { gap: 12px; }
+  .usbsw { display: flex; gap: 10px; align-items: flex-start; }
   @media (max-width: 600px) {
     .main { padding: 18px; }
     .mod { padding: 12px; gap: 12px; }

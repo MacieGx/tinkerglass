@@ -12,7 +12,7 @@ import { bootStartState, type BootStartState } from "#core/bootstart.ts";
 import { readBundle, sha256Hex, type Bundle } from "#core/bundle.ts";
 import { firmwareFromBuild, firmwareInfo, type FirmwareInfo } from "#core/contract.ts";
 import { sleep } from "#core/device.ts";
-import { tgd, isHealthy, suspect, type TgdStatus } from "#core/tgd.ts";
+import { tgd, isHealthy, suspect, switchUsb, type TgdStatus } from "#core/tgd.ts";
 import { install, readStatus, reloadSession, setBootStart, setSafeMode, startSession, uninstall, type SessionOpts, type SessionResult } from "#core/install.ts";
 import { AdbGoggles, LinkGoggles, dataPath, type Goggles } from "#core/goggles.ts";
 import { CAPABILITY, ROLE, TOPIC, USB_CLASS, USB_PROTOCOL, USB_SUBCLASS, connectControl, type ControlLink, type LinkEvent } from "#core/link.ts";
@@ -94,6 +94,15 @@ class App {
   get update(): Update | null {
     return this.status?.installed && this.bundle ? updateFor(this.status, this.bundle) : null;
   }
+  /** Reachable, but in DJI's own USB mode: the control interfaces (PC apps, the PC Display panel)
+   *  need the tinkerglass mode, which only a power-on start enters by itself. */
+  get usbStock(): boolean {
+    const u = this.status?.usb;
+    return !!u && u.enabled && !u.active && !this.link && !this.status?.ram && !!this.status?.installed;
+  }
+  /** Switch the mode on the next install (Install screen's checkbox) */
+  switchAfterInstall = $state(stored("tg.usbswitch", true));
+  setSwitchAfterInstall(on: boolean) { this.switchAfterInstall = on; store("tg.usbswitch", on); }
   get bootState(): BootStartState { return bootStartState(this.status, !!this.fw?.bootStart); }
   /** "Try" first: on PR previews (nothing there is reviewed) */
   get tryDefault() { return SOURCE === "preview"; }
@@ -436,6 +445,11 @@ class App {
         if (!this.status) await this.refresh().catch(() => {});
         this.screen = this.status?.installed ? "overview" : "install";
       }
+      // the PC apps need the tinkerglass USB mode: enter it now, as the last step (it ends ADB
+      // and the page reconnects over the link). A power-on start does the same at every boot.
+      const u = this.status?.usb;
+      if (!opts.ram && !this.error && this.switchAfterInstall && this.status?.session.running && u?.enabled && !u.active)
+        await this.switchUsb();
     }));
   };
 
@@ -486,6 +500,34 @@ class App {
 
   removeData = (mod: string, file: string) => this.guard("Deleting", async () => {
     await this.g!.removeFile(dataPath(mod, file));
+  });
+
+  /** Enter the tinkerglass USB mode now (no power-on start needed; it lasts until the goggles
+   *  restart). ADB ends with the switch; the goggles come back as the same USB device, which the
+   *  browser already has access to, and the page reconnects over the control link by itself. */
+  switchUsb = () => this.guard("Switching USB", async () => {
+    const r = await this.withAdb((dev) => switchUsb(dev, this.log, this.session().permissive ? undefined : this.fw ?? firmwareInfo(null)));
+    if (r.switching) {
+      this.log("USB is switching to the tinkerglass mode; waiting for the goggles to come back…");
+      await this.dev?.close().catch(() => {});
+      this.dev = null; this.link = null; this.g = null;
+      const end = Date.now() + 60_000;
+      while (Date.now() < end) {
+        const d = await this.tinkerglassDevice();
+        if (d) {
+          try {
+            await this.openLink(d);
+            this.status = await this.g!.status();
+            return;
+          } catch { /* still settling */ }
+        }
+        await sleep(1000);
+      }
+      this.status = null;
+      this.screen = "start";
+      throw new Error("The goggles did not come back in the tinkerglass USB mode. Click Connect to choose them again.");
+    }
+    await this.refresh();
   });
 
   /** Start at power-on: plants or removes the boot trigger. Nothing restarts. */

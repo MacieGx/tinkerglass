@@ -209,7 +209,15 @@ in use.
 ### USB mode
 
 A boot start puts the goggles into the tinkerglass USB mode (`tg dev usb on|off`, on by default),
-about 3 s after the mods take over the UI:
+about 3 s after the mods take over the UI. Without a boot start the host can ask for it:
+`tgd usb switch` (run in the session's domain, like `start`; the web app's Install step, the
+"DJI USB mode" chip on the overview and the PC Display panel use it). tgd has init parse
+`boot.rc` first when no boot did (the functions and `tg-usbd` come from it; `boot.rc` answers a
+ping to show it is loaded), answers, and about 3 s later switches, which ends the host's ADB
+connection. The goggles come back as the same USB device (same VID/PID; only bcdDevice and the
+interfaces differ), so the browser's access carries over and the page reconnects over the
+control link by itself. The mode then lasts until the goggles restart. A RAM try has no
+`boot.rc`, so it cannot switch. The interfaces:
 
 | Interface | Function | Use |
 |---|---|---|

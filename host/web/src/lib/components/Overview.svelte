@@ -98,6 +98,10 @@
       <span class="chip conn" title={app.link ? "Over the control link: no ADB in use" : "Over ADB"}><Icon name="plug" size={15} /> USB{app.dev ? " · ADB" : ""}
         <button class="link" onclick={app.disconnect} disabled={!!app.busy}
           title="Lets go of USB/ADB so other programs can use the goggles. Nothing on them changes.">Disconnect</button></span>
+      {#if app.usbStock}
+        <span class="chip warn" title="PC apps (eyepiece-pc, the PC Display panel) need the tinkerglass USB mode. A power-on start enters it by itself; this does it now, until the goggles restart."><Icon name="alert" size={15} /> DJI USB mode
+          <button class="link" onclick={app.switchUsb} disabled={!!app.busy}>Switch for PC apps</button></span>
+      {/if}
     </div>
     <BootStart />
   </div>
