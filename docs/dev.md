@@ -121,8 +121,10 @@ deploy. Every build is a new version (also a rebuild of the same commit: the bun
 when it was built).
 
 Updates: after a deploy, the next visit still runs the cached version and fetches the new one
-in the background (open pages check every 30 minutes too). When it is complete, a notice says
-"A new version of tinkerglass is ready" with **Reload**. Nothing switches by itself: Reload is
+in the background (open pages check every 30 minutes too). If it is complete within 10 seconds of
+the page opening and nothing is connected or running, the page switches and reloads by itself.
+Otherwise a notice says "A new version of tinkerglass is ready" with **Reload**. Then nothing
+switches by itself: Reload is
 disabled while an operation runs (install, start, upload, …) and waits while another tab of
 the site is busy; "Later" hides the notice. Closing every tab of the site also switches, at the
 next visit. Reloading drops the USB connection; Connect again afterwards (the permission is
