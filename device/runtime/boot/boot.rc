@@ -31,6 +31,14 @@ service tinkerglass /vendor/tinkerglass/current/bin/tgd start
     disabled
     oneshot
 
+# the USB switch of a host session (tgd usb switch): under init, because stopping adbd kills
+# everything in its cgroup, an ADB shell's children included
+service tinkerglass_usbswitch /vendor/tinkerglass/current/bin/tgd usb enter
+    user root
+    group root
+    disabled
+    oneshot
+
 # tinkerglass USB mode (tgd usb.c, tg-usbd; `tgd usb off` turns it off). Interfaces: control 0
 # at 0 (usually the web app), control 1 at 1 (usually the PC app), DJI's mass storage 2, bulk 3-7
 # and ADB 8 unchanged, video at 9. RNDIS is left out (the controller has 11 IN / 11 OUT

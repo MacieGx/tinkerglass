@@ -9,7 +9,7 @@ import { shq, sleep, type Device } from "../../core/src/device.ts";
 import { tgd, tgdOk, isHealthy, log as tgdLog, status, suspect, switchUsb, type TgdStatus } from "../../core/src/tgd.ts";
 import { bootStartText } from "../../core/src/bootstart.ts";
 import { launchApp } from "../../core/src/apps.ts";
-import { BOOT_MODES, install, privileged, readStatus, reloadSession, getConfig, setBootMode, setConfig, startSession, uninstall, type BootMode } from "../../core/src/install.ts";
+import { BOOT_MODES, enterUsbMode, install, privileged, readStatus, reloadSession, getConfig, setBootMode, setConfig, startSession, uninstall, type BootMode } from "../../core/src/install.ts";
 import { isKey, KEYS, pressKeys, type KeyName } from "../../core/src/input.ts";
 import { detectLegacy } from "../../core/src/legacy.ts";
 import { defaultSelection } from "../../core/src/plan.ts";
@@ -192,6 +192,15 @@ register("logs", {
   },
 });
 
+/** The USB mode for a command that starts or keeps a session (the same code the web app runs):
+ * unless --no-usb-switch, a running session on goggles in DJI's USB mode switches them. */
+async function usbIfWanted(dev: Device, a: Args, out: Out): Promise<Device> {
+  if (a.flags.has("no-usb-switch")) return dev;
+  const s = await status(dev).catch(() => null);
+  if (!s?.installed || s.ram || !s.usb?.enabled || s.usb.active) return dev;
+  return enterUsbMode(dev, { firmware: await deviceFirmware(dev), log: progress(a, out), permissive: permissive(a), reconnect: () => connectDevice(serial(a)) });
+}
+
 async function installCmd(a: Args, out: Out, target: "vendor" | "ram"): Promise<number> {
   const pr = flagStr(a, "pr");
   if (pr !== undefined) return withPrBundle(a, out, pr, () => installCmd(a, out, target));
@@ -210,21 +219,24 @@ async function installCmd(a: Args, out: Out, target: "vendor" | "ram"): Promise<
   // reinstalling keeps a boot start the user armed; it is never turned on implicitly
   const keep = !!cur?.armed && target === "vendor" && !a.flags.has("no-boot-start");
   if (a.flags.has("no-boot-start") && cur?.armed) out("boot start will be off after this install");
+  let live: Device = dev;   // the USB switch replaces the ADB connection
   const res = await install(dev, bundle, { mods, bootStart: a.flags.has("boot-start") || keep }, {
     firmware: fw, target, log: progress(a, out), client: `tg ${bundle.meta.version}${pr ? ` PR #${pr}` : ""}`,
     permissive: permissive(a), replaceNatartos: a.flags.has("replace-natartos"),
+    usbSwitch: target === "vendor" && !a.flags.has("no-usb-switch")
+      ? { reconnect: () => connectDevice(serial(a)), reconnected: (d) => { live = d; } } : undefined,
   });
   out(res.ok
     ? `${res.plan.dir} ${target === "ram" ? "running from RAM (a reboot restores the previous state)" : "installed"} and healthy`
     : `failed: ${res.error}${res.rolledBack ? " (rolled back)" : ""}`,
   { ok: res.ok, dir: res.plan.dir, mods: res.plan.mods.map((m) => m.manifest.id), rolledBack: res.rolledBack, error: res.error, suspect: res.suspect, warnings: res.plan.warnings });
-  if (res.ok && !a.json) await framesNote(dev, out);
+  if (res.ok && !a.json) await framesNote(live, out);
   return res.ok ? 0 : 1;
 }
 
 register("install", {
   summary: "install on /vendor (persistent); --bundle=zip or the working tree; --replace-natartos: the one-time migration, removes natartos and its leftovers",
-  usage: "tg install [--bundle=zip|--pr=<n>] [--mods=a,b] [--boot-start|--no-boot-start] [--permissive] [--replace-natartos]",
+  usage: "tg install [--bundle=zip|--pr=<n>] [--mods=a,b] [--boot-start|--no-boot-start] [--no-usb-switch] [--permissive] [--replace-natartos]",
   run: (a, out) => installCmd(a, out, "vendor"),
 });
 
@@ -285,20 +297,10 @@ register(`${DEV}usb`, {
     const dev = await connectDevice(serial(a));
     if (arg === "switch") {
       // the mode now, without a boot start (until the goggles restart): ADB drops for a few seconds
-      const log = progress(a, out);
-      const r = await switchUsb(dev, log, permissive(a) ? undefined : await deviceFirmware(dev));
-      if (!r.switching) { out("already in the tinkerglass USB mode", { ok: true, active: true }); return 0; }
-      log("switching; waiting for the goggles to come back…");
-      await sleep(5000);
-      for (let i = 0; i < 40; i++) {
-        try {
-          const d = await connectDevice(serial(a));
-          const u = await tgdOk(d, "usb");
-          if (u.active) { out(`in the tinkerglass USB mode (sys.usb.config ${u.config})`, u); return 0; }
-        } catch { /* ADB is re-enumerating */ }
-        await sleep(1500);
-      }
-      throw new Error("the goggles did not switch (or ADB did not come back): see tg logs --grep=usb");
+      const d = await enterUsbMode(dev, { firmware: await deviceFirmware(dev), log: progress(a, out), permissive: permissive(a), reconnect: () => connectDevice(serial(a)) });
+      const u = await tgdOk(d, "usb");
+      out(u.active ? `in the tinkerglass USB mode (sys.usb.config ${u.config})` : "not switched (see above)", u);
+      return u.active ? 0 : 1;
     }
     const r = await tgdOk(dev, arg ? `usb ${arg}` : "usb");
     out(`USB mode ${r.enabled ? "on" : "off"} at boot start (${r.active ? "active now" : "not active now"}; sys.usb.config ${r.config})`, r);
@@ -316,6 +318,7 @@ register("boot", {
     const s = await status(dev).catch(() => null);
     if (mode === "on" && s?.ram) throw new Error("a RAM try is running: ./tg dev push --undo (or restart the goggles) first, then ./tg boot on");
     const r = await setBootMode(dev, mode, { firmware: await deviceFirmware(dev), log: progress(a, out), permissive: permissive(a) });
+    if (mode === "on") await usbIfWanted(dev, a, out);
     out(mode === "on" ? ARMED_NOTE
       : mode === "never" ? "never: no session starts, at power-on or by hand (the kill switch), until ./tg boot on or off"
       : `boot start off (the trigger is removed)${s?.ram ? "; to turn it on again: ./tg dev push --undo (or a restart), then ./tg boot on" : ""}`, r);
@@ -325,9 +328,9 @@ register("boot", {
 
 register("start", {
   summary: "start the mods exactly as at boot (stock UI's SELinux domain, enforcing), wait until healthy, list SELinux denials; a running session reloads its UI instead (no stock UI in between, no settle wait); --full: stop it and start anew",
-  usage: "tg start [--full] [--permissive]",
+  usage: "tg start [--full] [--no-usb-switch] [--permissive]",
   run: async (a, out) => {
-    const dev = await connectDevice(serial(a));
+    const dev = await usbIfWanted(await connectDevice(serial(a)), a, out);
     const o = { firmware: await deviceFirmware(dev), log: progress(a, out), permissive: permissive(a) };
     const r = a.flags.has("full") ? await startSession(dev, o) : await reloadSession(dev, o);
     out(r.ok ? "running and healthy"

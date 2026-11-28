@@ -12,8 +12,8 @@ import { bootStartState, type BootStartState } from "#core/bootstart.ts";
 import { readBundle, sha256Hex, type Bundle } from "#core/bundle.ts";
 import { firmwareFromBuild, firmwareInfo, type FirmwareInfo } from "#core/contract.ts";
 import { sleep } from "#core/device.ts";
-import { tgd, isHealthy, log, suspect, switchUsb, type TgdStatus } from "#core/tgd.ts";
-import { install, readStatus, reloadSession, setBootStart, setSafeMode, startSession, uninstall, type SessionOpts, type SessionResult } from "#core/install.ts";
+import { tgd, isHealthy, suspect, type TgdStatus } from "#core/tgd.ts";
+import { enterUsbMode, install, readStatus, reloadSession, setBootStart, setSafeMode, startSession, uninstall, type SessionOpts, type SessionResult } from "#core/install.ts";
 import { AdbGoggles, LinkGoggles, dataPath, type Goggles } from "#core/goggles.ts";
 import { CAPABILITY, ROLE, TOPIC, USB_CLASS, USB_PROTOCOL, USB_SUBCLASS, connectControl, type ControlLink, type LinkEvent } from "#core/link.ts";
 import { isCore } from "#core/manifest.ts";
@@ -101,7 +101,7 @@ class App {
     return !!u && u.enabled && !u.active && !this.link && !this.status?.ram && !!this.status?.installed;
   }
   /** Switch the mode on the next install (Install screen's checkbox) */
-  switchAfterInstall = $state(stored("tg.usbswitch", false));
+  switchAfterInstall = $state(stored("tg.usbswitch", true));
   setSwitchAfterInstall(on: boolean) { this.switchAfterInstall = on; store("tg.usbswitch", on); }
   get bootState(): BootStartState { return bootStartState(this.status, !!this.fw?.bootStart); }
   /** "Try" first: on PR previews (nothing there is reviewed) */
@@ -421,6 +421,7 @@ class App {
             p.upload.done = d;
             p.upload.total = t;
           },
+          usbSwitch: !opts.ram && this.switchAfterInstall ? { reconnect: this.usbReconnect(), reconnected: (d) => this.adopt(d as WebAdbDevice) } : undefined,
           client: `web ${bundle.meta.version}${SOURCE === "preview" ? ` preview${PREVIEW_PR ? ` #${PREVIEW_PR}` : ""}` : ""}`,
           permissive: s.permissive,
           session: s.session,
@@ -446,11 +447,6 @@ class App {
         if (!this.status) await this.refresh().catch(() => {});
         this.screen = this.status?.installed ? "overview" : "install";
       }
-      // the PC apps need the tinkerglass USB mode: enter it now, as the last step (it ends ADB
-      // and the page reconnects over the link). A power-on start does the same at every boot.
-      const u = this.status?.usb;
-      if (!opts.ram && !this.error && this.switchAfterInstall && this.status?.session.running && u?.enabled && !u.active)
-        await this.switchUsb();
     }));
   };
 
@@ -515,36 +511,29 @@ class App {
     await this.switchUsb();
   }
 
+  /** The ADB connection after the USB switch: a new one in the new mode (same device, so the
+   *  browser's access carries over), the old one closed first. */
+  private usbReconnect() {
+    let cur: WebAdbDevice | null = this.dev;
+    return async () => {
+      await cur?.close().catch(() => {});
+      cur = await WebAdbDevice.connect(false);
+      return cur;
+    };
+  }
+
+  private adopt(d: WebAdbDevice) {
+    this.dev = d;
+    this.usb = d.usb;
+    this.g = new AdbGoggles(d);
+  }
+
   switchUsb = () => this.guard("Switching USB", async () => {
     this.usbAutoTried = true;
-    const r = await this.withAdb((dev) => switchUsb(dev, this.log, this.session().permissive ? undefined : this.fw ?? firmwareInfo(null)));
-    if (r.switching) {
-      this.log("USB is switching to the tinkerglass mode; waiting for the goggles to come back…");
-      await this.dev?.close().catch(() => {});
-      this.dev = null; this.link = null; this.g = null;
-      const end = Date.now() + 60_000;
-      while (Date.now() < end) {
-        const d = await this.tinkerglassDevice();
-        if (d) {
-          try {
-            await this.openLink(d);
-            this.status = await this.g!.status();
-            return;
-          } catch { /* still settling */ }
-        }
-        await sleep(1000);
-      }
-      // still in DJI's mode: ADB works again, so ask tgd why (its log says what the switch did)
-      let why = "";
-      try {
-        this.dev = await WebAdbDevice.connect(false);
-        this.g = new AdbGoggles(this.dev);
-        await this.refresh();
-        why = (await log(this.dev, 80)).split("\n").filter((l) => /\busb\b/i.test(l)).slice(-4).join(" | ");
-      } catch { /* no ADB either: the Connect button starts over */ }
-      if (!this.dev) { this.status = null; this.screen = "start"; }
-      throw new Error(`The goggles did not switch to the tinkerglass USB mode${why ? `: ${why}` : ""}. ${this.dev ? "They are still in DJI's mode; the switch can be tried again." : "Click Connect."}`);
-    }
+    await this.withAdb(async (dev) => {
+      const d = await enterUsbMode(dev, { ...this.session(), reconnect: this.usbReconnect() });
+      if (d !== dev) this.adopt(d as WebAdbDevice);
+    });
     await this.refresh();
   });
 

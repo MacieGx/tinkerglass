@@ -91,7 +91,7 @@
 
     <label class="check small usbsw">
       <input type="checkbox" id="usb-switch" checked={app.switchAfterInstall} onchange={(e) => app.setSwitchAfterInstall(e.currentTarget.checked)} />
-      <span><strong>Experimental:</strong> switch the USB connection for PC apps (eyepiece-pc and the PC Display panel) now and whenever you connect while the goggles are in DJI's mode. The page reconnects by itself after a few seconds; the mode lasts until the goggles restart, or always with start at power-on.</span>
+      <span>Switch the USB connection for PC apps (eyepiece-pc and the PC Display panel) as part of the install, and whenever you connect while the goggles are in DJI's mode. The page reconnects by itself after a few seconds; the mode lasts until the goggles restart, or always with start at power-on.</span>
     </label>
 
     <!-- natartos running: nothing can be installed until the goggles restart (see the note above) -->
