@@ -458,15 +458,26 @@ export class ControlLink {
    *  USB mode on but nothing serving the interface (mods stopped or uninstalled) the bulk write
    *  itself never completes. */
   async hello(role: number, client: string, timeoutMs = 2000): Promise<Welcome> {
+    let step = "write";
     const exchange = (async () => {
       await this.pipe.send(frame(encode.hello(role, client)));
+      step = "reply";
       for (;;) {                              // skip a reply that was queued for an earlier client
         const m = await this.next();
         if (m.type === "welcome") return m.welcome;
       }
     })();
-    this.welcome = await withTimeout(exchange, timeoutMs,
-      "the goggles do not answer on the control interface: are the tinkerglass mods running?");
+    // say which step stalled: a write that never completes (the PC side: the driver, another
+    // program touching the device) is not the same as a goggles side that does not reply
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const cut = new Promise<never>((_, no) => { timer = setTimeout(() => no(new LinkError(step === "write"
+      ? "the USB write to the control interface never completed: the mods are not running, or the USB connection is stuck (replug the goggles)"
+      : "the goggles took the hello but did not answer on the control interface: are the tinkerglass mods running?")), timeoutMs); });
+    try {
+      this.welcome = await Promise.race([exchange, cut]);
+    } finally {
+      clearTimeout(timer);
+    }
     this.pump();
     return this.welcome;
   }
