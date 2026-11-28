@@ -1,11 +1,11 @@
-# Production site from main. Off until the repository variable PAGES_ENABLED
+# Production site from a release: every tag v* (see release.yml). Off until the repository variable PAGES_ENABLED
 # is "true" (GitHub Pages needs a public repo or a paid plan). PAGES_BASE is
 # the base path: "/tinkerglass" for a project page, "" for a custom domain.
 name: Pages
 run-name: Pages · deploy site from ${{ github.ref_name }}
 on:
   push:
-    branches: [main]
+    tags: ["v*"]
   workflow_dispatch:
 permissions:
   contents: read

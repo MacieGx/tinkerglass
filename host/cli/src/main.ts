@@ -54,6 +54,20 @@ register(`${DEV}proto`, {
 // moved under `tg dev`; the old names keep working (scripts, notes, habits) but are not listed
 for (const c of ["build", "proto", "push", "shell", "open", "snap", "key"]) alias(c, `${DEV}${c}`);
 
+const WIDTH = Math.min(Math.max(process.stdout.columns || 100, 60), 100);
+
+/** Break text at spaces into lines of at most `width` characters. */
+function wrap(text: string, width: number): string[] {
+  const lines: string[] = [];
+  let line = "";
+  for (const word of text.split(" ")) {
+    if (line && line.length + 1 + word.length > width) { lines.push(line); line = word; }
+    else line = line ? `${line} ${word}` : word;
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+
 function help(out: Out) {
   const lines = [
     "tg — tinkerglass CLI (Node >= 24). Add --json to any command for machine output.",
@@ -62,7 +76,8 @@ function help(out: Out) {
   ];
   const listed = Object.entries(commands).filter(([, c]) => !c.hidden);
   const list = (dev: boolean) => {
-    for (const [n, c] of listed) if (n.startsWith(DEV) === dev) lines.push(`  ${c.usage.padEnd(52)} ${c.summary}`);
+    // the usage on a line of its own, its description below it, wrapped (never at the terminal's edge)
+    for (const [n, c] of listed) if (n.startsWith(DEV) === dev) lines.push(`  ${c.usage}`, ...wrap(c.summary, WIDTH - 6).map((l) => `      ${l}`));
   };
   list(false);
   lines.push("", "Developing tinkerglass (build this tree, try it in RAM, drive the goggles, test):");

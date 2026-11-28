@@ -223,8 +223,8 @@ async function installCmd(a: Args, out: Out, target: "vendor" | "ram"): Promise<
 }
 
 register("install", {
-  summary: "install on /vendor (persistent); --bundle=zip or the working tree",
-  usage: "tg install [--bundle=zip|--pr=<n>] [--mods=a,b] [--boot-start|--no-boot-start] [--permissive] [--replace-natartos]   (--replace-natartos: the one-time migration, removes natartos and its leftovers)",
+  summary: "install on /vendor (persistent); --bundle=zip or the working tree; --replace-natartos: the one-time migration, removes natartos and its leftovers",
+  usage: "tg install [--bundle=zip|--pr=<n>] [--mods=a,b] [--boot-start|--no-boot-start] [--permissive] [--replace-natartos]",
   run: (a, out) => installCmd(a, out, "vendor"),
 });
 
@@ -276,12 +276,12 @@ register("rollback", {
   },
 });
 
-register("usb", {
+register(`${DEV}usb`, {
   summary: "tinkerglass USB mode at boot start: control 0, control 1 and video next to DJI's interfaces, ADB without a DUML enable (on by default; applies at the next boot start)",
-  usage: "tg usb [on|off]",
+  usage: "tg dev usb [on|off]",
   run: async (a, out) => {
     const arg = a.pos[0];
-    if (arg && !["on", "off"].includes(arg)) throw new Error("usage: tg usb [on|off]");
+    if (arg && !["on", "off"].includes(arg)) throw new Error("usage: tg dev usb [on|off]");
     const dev = await connectDevice(serial(a));
     const r = await tgdOk(dev, arg ? `usb ${arg}` : "usb");
     out(`USB mode ${r.enabled ? "on" : "off"} at boot start (${r.active ? "active now" : "not active now"}; sys.usb.config ${r.config})`, r);
@@ -433,7 +433,7 @@ register("doctor", {
       const duml = windowsDrivers(device.usb.vid, device.usb.pid).find((d) => d.iface === iface);
       if (duml) add("usb driver", /^winusb$/i.test(duml.service), /^winusb$/i.test(duml.service)
         ? `DUML interface ${iface}: WinUSB`
-        : `DUML interface ${iface}: ${duml.service || "none"}; tg connect and the browser need WinUSB (Zadig, see docs/dev.md)`);
+        : `DUML interface ${iface}: ${duml.service || "none"}; tg adb and the browser need WinUSB (Zadig, see docs/dev.md)`);
     }
     if (adbAvailable() && (await adbDevices()).some((d) => d.state === "device")) {
       const dev = await connectDevice(serial(a));
@@ -458,15 +458,15 @@ register("doctor", {
       // pidof can't see other domains' processes under enforcing; init's view works in both modes
       const ui = (await dev.sh("getprop init.svc.dji_glasses")).out.trim();
       add("stock UI service", ui === "running" || !!s?.session.running, `init.svc.dji_glasses=${ui || "?"}${s?.session.running ? " (session running)" : ""}`);
-    } else add("goggles", false, "no ADB device (./tg connect)");
+    } else add("goggles", false, "no ADB device (./tg adb)");
     out(checks.map((c) => `${c.ok ? "ok  " : "WARN"} ${c.name.padEnd(18)} ${c.detail}`).join("\n"), { ok: checks.every((c) => c.ok), checks });
     return 0;
   },
 });
 
-register("connect", {
+register("adb", {
   summary: "enable root ADB over USB (DUML); --scan: also try unknown cmd_ids (risky)",
-  usage: "tg connect [--scan] [--yes]",
+  usage: "tg adb [--scan] [--yes]",
   run: async (a, out) => {
     let usbMod: UsbModule;
     try {

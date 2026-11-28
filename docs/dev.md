@@ -25,10 +25,10 @@ commands and `tg web` work. `pnpm test` runs here too, but skips (and says so) e
 compiles C for the host: those need a C compiler, most of them also Linux. `./tg dev test` runs
 them in the container (Docker Desktop or Podman); nothing else (no WSL setup, no local gcc) is needed.
 
-The browser and `tg connect` (through the `usb` package, which is libusb) can only open the DUML
+The browser and `tg adb` (through the `usb` package, which is libusb) can only open the DUML
 interface (interface 4) when Windows has bound it to **WinUSB**. DJI Assistant installs
 libusb-win32 (`libusb0`) for interfaces 3–7 instead; libusb cannot open that, and the goggles then
-look absent. `tg doctor` shows the driver (`usb driver`), `tg connect` names it. To switch: open
+look absent. `tg doctor` shows the driver (`usb driver`), `tg adb` names it. To switch: open
 [Zadig](https://zadig.akeo.ie), Options → List All Devices, pick **BULK Interface (Interface 4)**
 (USB ID `2CA3 0020 04`; all five DJI bulk interfaces have that name, only the number differs),
 choose WinUSB, Replace Driver, replug. Only that interface changes; to undo, Device Manager → the
@@ -51,7 +51,7 @@ old top-level names (`tg build`, `tg push`, …) still work but are no longer li
 | `./tg dev build [--only=a,b] [--experimental]` | compile everything, write `out/tinkerglass-<version>.zip` (regenerates `device/sdk/tg_contract.h` from `contract/` first) |
 | `./tg web [--bundle=zip] [--build] [--base=/x]` | start the app with the working tree's bundle (or build the static site) |
 | `./tg web --pr=<n>` | serve the site CI built for pull request n on `localhost:2xxxx` (its own origin) |
-| `./tg connect [--scan]` | enable ADB over USB (only the firmware's known command; `--scan` also tries unknown ones); SELinux stays as it is |
+| `./tg adb [--scan]` | enable ADB over USB (only the firmware's known command; `--scan` also tries unknown ones); SELinux stays as it is |
 | `./tg status` / `./tg doctor` | what is installed and running / read-only checks of this machine's tools and the goggles |
 | `./tg dev push [mod...] [--pr=<n>] [--permissive] [--verbose]` | install the working tree (or a PR's CI bundle) to RAM (a reboot undoes it), wait for health, list SELinux denials, then enforcing as after a boot. A running session switches to the new version in place (no stock UI, no settle wait) unless tgd itself changed. Progress lines carry the seconds since the command started; `--verbose` lists every built file |
 | `./tg dev push --undo` | end the RAM try now, as a restart would: stock UI back, the version on `/vendor` current again |
@@ -59,7 +59,7 @@ old top-level names (`tg build`, `tg push`, …) still work but are no longer li
 | `./tg start [--full] [--permissive]` / `./tg stop` | session control (exactly as at boot); `start` reloads a running session's UI (`--full`: stop and start anew) |
 | `./tg dev open <entry\|mod> [--args="..."] [--snap=ui.png]` | start a mod's app as a tap in the goggles' menu does (core.menu's launch request: the UI's SELinux domain, so e.g. PC Display gets the hub) |
 | `./tg boot on\|off\|never` | start at power-on: `on` plants the `/cache` trigger (also re-arms after boot start paused itself, see safety.md), `off` removes it (sessions only when started), `never` is the kill switch: no session at all, at power-on or by hand (a running one stops), until `on` or `off` |
-| `./tg usb [on\|off]` | the USB mode at boot start (control 0, control 1 and video next to DJI's interfaces; ADB without a DUML enable): on by default, applies at the next boot start; without an argument it shows the state (architecture.md, "USB mode") |
+| `./tg dev usb [on\|off]` |
 | `./tg rollback` | swap back to the previous version |
 | `./tg logs [-f] [--mod=<id>] [--since=90s\|5m\|session\|<date>] [--grep=<regex>] [--all] [--bridge] [--report=file.json]` | the goggles' log; `--all`: one timeline in wall time with the PC Display bridge (`B`) and kernel (`K`, periodic chatter left out) logs; `--since=session`: from the running session's start; `--report`: every log, whole, as JSON (what the app's "Download report" saves) |
 | `./tg config <mod> [k=v...]` | show or change settings |
@@ -89,7 +89,8 @@ old top-level names (`tg build`, `tg push`, …) still work but are no longer li
 - Release: bump `version` in `package.json`, tag `v<version>`, push the tag →
   [release.yml](../.github/workflows/release.yml). Every release file gets a build-provenance attestation: `gh attestation verify tinkerglass-<v>.zip -R
   tinkerglass-org/tinkerglass` shows the commit and workflow run that built it (no signing keys involved).
-- Production site: [pages.yml](../.github/workflows/pages.yml), enabled with the repository
+- Production site: [pages.yml](../.github/workflows/pages.yml) deploys on every release tag (the only
+  entries in the Deployments list), enabled with the repository
   variable `PAGES_ENABLED=true`; `PAGES_BASE` is `/tinkerglass` for a project page or empty for a
   custom domain.
 - PR previews: `./tg web --pr=<n>` always works (local, CI's `site` artifact). Optional hosted
