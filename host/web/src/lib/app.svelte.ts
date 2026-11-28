@@ -21,7 +21,7 @@ import { detectLegacy, type LegacyInstall } from "#core/legacy.ts";
 import { defaultSelection, updateFor, type Update } from "#core/plan.ts";
 import { selinuxMode, type SelinuxMode } from "#core/selinux.ts";
 import { isRunning } from "#core/session.ts";
-import { enableAdb } from "#core/usb.ts";
+import { enableAdb, UsbClaimError } from "#core/usb.ts";
 import { connection } from "./connection.svelte.ts";
 import { timeline, type Timeline } from "./progress.ts";
 import { BUNDLE_PATH, BUNDLE_SHA256, PREVIEW_PR, SOURCE } from "./site.ts";
@@ -65,6 +65,8 @@ class App {
   bundle = $state<Bundle | null>(null);
   lines = $state<string[]>([]);
   error = $state<string | null>(null);
+  /** set when WebUSB cannot claim the DUML interface (Connect shows the combined driver/udev help box) */
+  claimError = $state<string | null>(null);
   busy = $state<string | null>(null);
   /** progress of the operation that is running (install, try, update, restart, save) */
   progress = $state<Timeline | null>(null);
@@ -155,11 +157,13 @@ class App {
    *  end up in `error`. Nested calls keep the outer label. */
   private async guard(label: string, fn: () => Promise<void>) {
     const outer = this.busy;
-    if (!outer) this.error = null;
+    if (!outer) { this.error = null; this.claimError = null; }
     this.busy = label;
     try { await (outer ? fn() : holdBusyLock(fn)); } catch (e) {
-      this.error = e instanceof Error ? e.message : String(e);
-      this.log(`error: ${this.error}`);
+      const msg = e instanceof Error ? e.message : String(e);
+      if (e instanceof UsbClaimError) this.claimError = e.reason ?? "";
+      else this.error = msg;
+      this.log(`error: ${msg}`);
     } finally { this.busy = outer; }
   }
 

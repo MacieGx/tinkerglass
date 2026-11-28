@@ -5,11 +5,12 @@
   import { app } from "#web/app.svelte.ts";
   import BootStart from "./BootStart.svelte";
   import Developer from "./Developer.svelte";
-  import Icon from "./Icon.svelte";
+  import Icon, { type IconName } from "./Icon.svelte";
   import Logs from "./Logs.svelte";
   import SystemStats from "./SystemStats.svelte";
   import ModCard from "./ModCard.svelte";
   import Working from "./Working.svelte";
+  import type { Manifest } from "#core/manifest.ts";
   import { formatKb, sdCard, type SystemInfo } from "#core/sysinfo.ts";
 
   const s = $derived(app.status);
@@ -21,6 +22,14 @@
       ...m, manifest: app.bundle?.meta.mods.find((b) => b.manifest.id === m.id)?.manifest,
     })),
   );
+  let selectedId = $state<string | null>(null);
+  let dirtyMods = $state<Record<string, boolean>>({});
+  $effect(() => {
+    if (!installedMods.length) { selectedId = null; return; }
+    if (!selectedId || !installedMods.some((m) => m.id === selectedId)) selectedId = installedMods[0].id;
+  });
+  const modIcon = (id: string, m?: Manifest): IconName =>
+    (m?.id ?? id) === "pcdisplay" ? "monitor" : (m?.id ?? id) === "background" ? "image" : (m?.id ?? id) === "sounds" ? "bolt" : "puzzle";
   // #logs / #more open that tab (links, screenshots)
   const hash = typeof location !== "undefined" ? location.hash.slice(1) : "";
   let tab = $state<"mods" | "logs" | "more">(hash === "logs" || hash === "more" ? hash : "mods");
@@ -133,18 +142,46 @@
   </div>
 
   {#if tab === "mods"}
-    <div class="grid">
-      {#each installedMods as m (m.id)}
-        <ModCard id={m.id} version={m.version} manifest={m.manifest} />
-      {:else}
-        <div class="card empty">
-          <span class="ico"><Icon name="puzzle" size={24} /></span>
-          <h3>No mods yet</h3>
-          <p class="muted">Only the core services are installed. Add a mod to see it here.</p>
+    {#if installedMods.length}
+      <div class="mods-layout">
+        <aside class="mods-rail">
+          <div class="mods-list" role="listbox" aria-label="Installed mods">
+            {#each installedMods as m (m.id)}
+              {@const active = m.id === selectedId}
+              <button type="button" class="mod-item" class:active role="option" aria-selected={active}
+                onclick={() => (selectedId = m.id)}>
+                <span class="mod-ico"><Icon name={modIcon(m.id, m.manifest)} size={18} /></span>
+                <span class="mod-meta">
+                  <span class="mod-name">{m.manifest?.name ?? m.id}</span>
+                  <span class="mod-ver muted">{m.version}</span>
+                </span>
+                {#if dirtyMods[m.id]}
+                  <span class="unsaved-dot" title="Unsaved changes" aria-label="Unsaved changes"></span>
+                {/if}
+              </button>
+            {/each}
+          </div>
+          <button class="add-mods" onclick={() => (app.screen = "install")} disabled={!!app.busy}>
+            <Icon name="puzzle" size={17} /> Add or remove mods
+          </button>
+        </aside>
+        <div class="mods-detail">
+          {#each installedMods as m (m.id)}
+            <div class="mods-pane" class:hidden={m.id !== selectedId}>
+              <ModCard id={m.id} version={m.version} manifest={m.manifest}
+                ondirty={(d) => { if (!!dirtyMods[m.id] !== d) dirtyMods[m.id] = d; }} />
+            </div>
+          {/each}
         </div>
-      {/each}
-    </div>
-    <div><button onclick={() => (app.screen = "install")} disabled={!!app.busy}><Icon name="puzzle" size={18} /> Add or remove mods</button></div>
+      </div>
+    {:else}
+      <div class="card empty">
+        <span class="ico"><Icon name="puzzle" size={24} /></span>
+        <h3>No mods yet</h3>
+        <p class="muted">Only the core services are installed. Add a mod to see it here.</p>
+      </div>
+      <div><button onclick={() => (app.screen = "install")} disabled={!!app.busy}><Icon name="puzzle" size={18} /> Add or remove mods</button></div>
+    {/if}
   {:else if tab === "logs"}
     <Logs />
   {:else}
@@ -200,9 +237,29 @@
   .conn .link { font-size: inherit; margin-left: 2px; }
   .chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border-radius: 999px; font-size: 13px; font-weight: 600; background: var(--surface-2); color: var(--muted); }
   .chip.warn { background: var(--warn-soft); color: var(--warn); }
-  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: 16px; }
-  /* a long word (a command-line flag) must not widen a card past its column */
-  .grid > :global(*) { min-width: 0; }
+  .mods-layout { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 18px; align-items: start; }
+  .mods-rail { display: grid; gap: 10px; position: sticky; top: 16px; }
+  .mods-list { display: grid; gap: 4px; max-height: 62vh; overflow-y: auto; padding: 6px; border-radius: var(--r);
+    background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow); }
+  .mod-item { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; padding: 10px 12px;
+    border-radius: 9px; border: 1px solid transparent; background: transparent; color: var(--ink); min-height: 44px; justify-content: flex-start; }
+  .mod-item:hover:not(:disabled) { background: var(--surface-2); border-color: transparent; color: var(--ink); }
+  .mod-item.active { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 30%, transparent); color: var(--accent); }
+  .mod-ico { display: inline-grid; place-items: center; width: 32px; height: 32px; border-radius: 8px; flex: none;
+    background: var(--surface-2); color: var(--muted); }
+  .mod-item.active .mod-ico { background: var(--surface); color: var(--accent); }
+  .mod-meta { display: grid; min-width: 0; flex: 1; gap: 1px; }
+  .mod-name { font-weight: 640; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mod-ver { font-size: 12px; font-weight: 500; }
+  .unsaved-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--warn); flex: none; }
+  .add-mods { width: 100%; }
+  .mods-detail { min-width: 0; }
+  .mods-pane.hidden { display: none; }
+  @media (max-width: 760px) {
+    .mods-layout { grid-template-columns: 1fr; }
+    .mods-rail { position: static; }
+    .mods-list { max-height: 220px; }
+  }
   /* scrolls sideways if it must, never up and down: the line is a shadow, the indicator and the
      focus ring stay inside the bar (overflow-x: auto makes the y axis scroll on any overhang) */
   .tabs { display: flex; gap: 4px; box-shadow: inset 0 -1px var(--line); margin-top: 8px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
