@@ -9,7 +9,7 @@ import { shq, sleep, type Device } from "../../core/src/device.ts";
 import { tgd, tgdOk, isHealthy, log as tgdLog, status, suspect, switchUsb, type TgdStatus } from "../../core/src/tgd.ts";
 import { bootStartText } from "../../core/src/bootstart.ts";
 import { launchApp } from "../../core/src/apps.ts";
-import { BOOT_MODES, enterUsbMode, install, privileged, readStatus, reloadSession, getConfig, setBootMode, setConfig, startSession, uninstall, type BootMode } from "../../core/src/install.ts";
+import { BOOT_MODES, enterUsbMode, install, maybeEnterUsbMode, privileged, readStatus, reloadSession, getConfig, setBootMode, setConfig, startSession, uninstall, type BootMode } from "../../core/src/install.ts";
 import { isKey, KEYS, pressKeys, type KeyName } from "../../core/src/input.ts";
 import { detectLegacy } from "../../core/src/legacy.ts";
 import { defaultSelection } from "../../core/src/plan.ts";
@@ -196,9 +196,7 @@ register("logs", {
  * unless --no-usb-switch, a running session on goggles in DJI's USB mode switches them. */
 async function usbIfWanted(dev: Device, a: Args, out: Out): Promise<Device> {
   if (a.flags.has("no-usb-switch")) return dev;
-  const s = await status(dev).catch(() => null);
-  if (!s?.installed || s.ram || !s.usb?.enabled || s.usb.active) return dev;
-  return enterUsbMode(dev, { firmware: await deviceFirmware(dev), log: progress(a, out), permissive: permissive(a), reconnect: () => connectDevice(serial(a)) });
+  return maybeEnterUsbMode(dev, { firmware: await deviceFirmware(dev), log: progress(a, out), permissive: permissive(a), reconnect: () => connectDevice(serial(a)) });
 }
 
 async function installCmd(a: Args, out: Out, target: "vendor" | "ram"): Promise<number> {

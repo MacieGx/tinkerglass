@@ -11,9 +11,9 @@ import { asset } from "$app/paths";
 import { bootStartState, type BootStartState } from "#core/bootstart.ts";
 import { readBundle, sha256Hex, type Bundle } from "#core/bundle.ts";
 import { firmwareFromBuild, firmwareInfo, type FirmwareInfo } from "#core/contract.ts";
-import { sleep } from "#core/device.ts";
+import { sleep, type Device } from "#core/device.ts";
 import { tgd, isHealthy, suspect, type TgdStatus } from "#core/tgd.ts";
-import { enterUsbMode, install, readStatus, reloadSession, setBootStart, setSafeMode, startSession, uninstall, type SessionOpts, type SessionResult } from "#core/install.ts";
+import { enterUsbMode, install, maybeEnterUsbMode, readStatus, reloadSession, setBootStart, setSafeMode, startSession, uninstall, type SessionOpts, type SessionResult } from "#core/install.ts";
 import { AdbGoggles, LinkGoggles, dataPath, type Goggles } from "#core/goggles.ts";
 import { CAPABILITY, ROLE, TOPIC, USB_CLASS, USB_PROTOCOL, USB_SUBCLASS, connectControl, type ControlLink, type LinkEvent } from "#core/link.ts";
 import { isCore } from "#core/manifest.ts";
@@ -507,7 +507,7 @@ class App {
    *  PC apps just work. A failure leaves the chip's button for another try. */
   private usbAutoTried = false;
   private async autoSwitchUsb() {
-    if (!this.switchAfterInstall || this.usbAutoTried || !this.usbStock || !this.status?.session.running) return;
+    if (!this.switchAfterInstall || this.usbAutoTried || !this.usbStock) return;
     await this.switchUsb();
   }
 
@@ -517,8 +517,14 @@ class App {
     let cur: WebAdbDevice | null = this.dev;
     return async () => {
       await cur?.close().catch(() => {});
-      cur = await WebAdbDevice.connect(false);
-      return cur;
+      cur = null;
+      const c = await Promise.race([
+        WebAdbDevice.connect(false),
+        sleep(10_000).then((): never => { throw new Error("no answer within 10 s"); }),
+      ]);
+      cur = c;
+      this.log("ADB reconnected");
+      return c;
     };
   }
 
@@ -549,7 +555,14 @@ class App {
 
   /** Start the mods (they are stopped: no link). */
   start = () => this.guard("Starting", () => this.watched("restart", "Starting the mods",
-    () => this.withAdb((dev) => startSession(dev, this.session()))));
+    () => this.withAdb(async (dev) => {
+      let d: Device = dev;
+      if (this.switchAfterInstall && this.usbStock) {
+        d = await maybeEnterUsbMode(dev, { ...this.session(), reconnect: this.usbReconnect() });
+        if (d !== dev) this.adopt(d as WebAdbDevice);
+      }
+      return startSession(d, this.session());
+    })));
 
   safeMode = (on: boolean) => this.guard(on ? "Pausing mods" : "Resuming mods", () => this.withAdb(async (dev) => {
     await setSafeMode(dev, on, this.session());

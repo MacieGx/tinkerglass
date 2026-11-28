@@ -134,7 +134,7 @@ export async function enterUsbMode(dev: Device, o: SessionOpts & { reconnect: ()
       const c = await o.reconnect();
       const u = await tgd(c, "usb");
       if (u.ok && u.active) d = c;
-    } catch { /* ADB is re-enumerating */ }
+    } catch (e) { log(`waiting for ADB in the new mode: ${(e as Error).message}`); }
     if (!d) await sleep(1500);
   }
   if (!d) {
@@ -151,6 +151,15 @@ export async function enterUsbMode(dev: Device, o: SessionOpts & { reconnect: ()
     await startSession(d, o);
   }
   return d;
+}
+
+/** Real install, goggles reachable, the mode enabled and not active: the USB switch applies. */
+export const usbSwitchWanted = (s: TgdStatus | null) => !!s?.installed && !s.ram && !!s.usb?.enabled && !s.usb.active;
+
+/** `enterUsbMode` when `usbSwitchWanted` (any start of the mods from a host goes through this, in
+ * `tg` and the web app, before the session starts: nothing to kill then); else `dev` unchanged. */
+export async function maybeEnterUsbMode(dev: Device, o: SessionOpts & { reconnect: () => Promise<Device> }): Promise<Device> {
+  return usbSwitchWanted(await status(dev).catch(() => null)) ? enterUsbMode(dev, o) : dev;
 }
 
 export async function install(dev: Device, bundle: Bundle, sel: Selection, opts: InstallOpts): Promise<InstallResult> {
