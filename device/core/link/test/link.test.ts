@@ -5,13 +5,14 @@
 // Run: pnpm test (or tsx --test device/core/link/test/link.test.ts); Linux and a C compiler (mkfifo, /proc; skipped elsewhere).
 import assert from "node:assert/strict";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { copyFileSync, createReadStream, createWriteStream, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, unlinkSync, writeFileSync, type ReadStream, type WriteStream } from "node:fs";
+import { copyFileSync, createReadStream, createWriteStream, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync, type ReadStream, type WriteStream } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { linuxC } from "../../../../host/testing.ts";
 import { fileURLToPath } from "node:url";
 import { buildHostLink } from "../../../runtime/tgd/test/hostbuild.ts";
-import { CODE, ControlLink, FRAME_HEADER, LinkError, ROLE, frame, type Pipe } from "../../../../host/core/src/link.ts";
+import { CODE, ControlLink, FILE_CHUNK, FRAME_HEADER, LinkError, ROLE, TOPIC, frame, type LinkEvent, type Pipe } from "../../../../host/core/src/link.ts";
+import { LinkGoggles } from "../../../../host/core/src/goggles.ts";
 
 const { after, before, describe, test } = linuxC;
 
@@ -54,6 +55,19 @@ const MENU = [
   "core.settings.app\t80\tSettings\t\t\tcore/bin/settings\t",
 ];
 
+const SETTINGS = [
+  "tinkerglass-settings\t1",
+  "mod\tdemo\tDemo",
+  "enum\tdemo\tcolour\tteal\tColour\tteal|amber|ink",
+  "live\tdemo\tcolour",
+  "int\tdemo\tvolume\t100\tVolume\t10|200|10|%",
+  "live\tdemo\tvolume",
+  "bool\tdemo\tfast\t0\tFast",
+  "string\tdemo\tname\tgoggles\tName",
+  "mod\tquick\tQuick",
+  "bool\tquick\ton\t1\tOn",
+];
+
 function makeRoot(): Root {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "link-")));
   const version = join(dir, "vendor/tinkerglass/v1-test");
@@ -71,6 +85,10 @@ function makeRoot(): Root {
     execFileSync("chmod", ["755", join(version, "mods", m, "bin/app")]);
   }
   writeFileSync(join(version, "menu"), MENU.join("\n") + "\n");
+  writeFileSync(join(version, "settings"), SETTINGS.join("\n") + "\n");
+  symlinkSync(version, join(dir, "vendor/tinkerglass/current"));
+  mkdirSync(join(dir, "data/vendor/tinkerglass/config"), { recursive: true });
+  mkdirSync(join(dir, "data/vendor/tinkerglass/state"), { recursive: true });
   writeFileSync(join(run, "session"), "mode=boot tgd=1 ui=2 started=3 healthy=1\n");
   return { dir, version, run, env: { ...process.env, TG_ROOT: dir } };
 }
@@ -138,7 +156,7 @@ describe("core.link", { timeout: 60_000 }, () => {
     for (const n of [0, 1] as const) {
       const l = await connect(r, n);
       const w = await l.hello(ROLE.PC_APP, "test 1.0", 4000);
-      assert.deepEqual(w, { protocol: 1, version: "test", interface: n, capabilities: [1, 2] });
+      assert.deepEqual(w, { protocol: 1, version: "test", interface: n, capabilities: [1, 2, 3, 4, 5, 6, 7] });
       await l.close();
     }
     assert.match(readFileSync(join(r.dir, "data/vendor/tinkerglass/log/tinkerglass.log"), "utf8"), /control 1: hello from "test 1.0" \(role 2, protocol 1\)/);
@@ -221,7 +239,7 @@ describe("core.link", { timeout: 60_000 }, () => {
     const l = await connect(r);
     l.fifo.raw(Uint8Array.from([0x58, 1, 0, 0, 0, 0, 0, 0]));         // not 'T'
     await sleep(100);
-    l.fifo.raw(frame(Uint8Array.from([0x12, 0x04, 0x08, 0x07, 0x22, 0x00])));   // Request{id 7, field 4: unknown}
+    l.fifo.raw(frame(Uint8Array.from([0x12, 0x05, 0x08, 0x07, 0xf2, 0x01, 0x00])));   // Request{id 7, field 30: unknown}
     // the unknown request is answered; read it raw
     const got = await l.fifo.recv();
     assert.equal(got[0], 0x54);
@@ -234,6 +252,110 @@ describe("core.link", { timeout: 60_000 }, () => {
     const l2 = await connect(r);
     assert.equal((await l2.hello(ROLE.WEB_APP, "again", 4000)).interface, 1);
     await l2.close();
+  });
+
+  test("settings: defaults from the schema, values checked, merged key by key, other lines kept", async () => {
+    const r = makeRoot();
+    startLink(r);
+    const conf = join(r.dir, "data/vendor/tinkerglass/config/demo.conf");
+    writeFileSync(conf, "colour=amber\nlegacy=1\n");
+    const l = await connect(r);
+    await l.hello(ROLE.WEB_APP, "test", 4000);
+    assert.deepEqual(await l.getConfig("demo"), { demo: { colour: "amber", volume: "100", fast: "0", name: "goggles" } });
+    assert.deepEqual(Object.keys(await l.getConfig()), ["demo", "quick"], "every mod with settings");
+    // live keys: no reload; a bad choice and an out-of-range number are corrected
+    let set = await l.setConfig("demo", { colour: "purple", volume: "500" }, true);
+    assert.deepEqual(set, { values: { colour: "teal", volume: "200" }, reloadNeeded: false, reloading: false });
+    assert.equal(readFileSync(conf, "utf8"), "colour=teal\nlegacy=1\nvolume=200\n", "merged, the unknown line kept");
+    // a key that is not live: a reload, requested with apply
+    set = await l.setConfig("demo", { fast: "true" }, true);
+    assert.deepEqual(set, { values: { fast: "1" }, reloadNeeded: true, reloading: true });
+    assert.ok(existsSync(join(r.run, "reload.req")), "tgd's reload request");
+    unlinkSync(join(r.run, "reload.req"));
+    set = await l.setConfig("demo", { fast: "1" }, true);
+    assert.equal(set.reloadNeeded, false, "the same value again changes nothing");
+    await assert.rejects(l.setConfig("demo", { nope: "1" }, false), (e: LinkError) => e.code === CODE.NOT_FOUND && /no setting "nope"/.test(e.message));
+    await assert.rejects(l.getConfig("ghost"), (e: LinkError) => e.code === CODE.NOT_FOUND);
+    await l.reload();
+    assert.ok(existsSync(join(r.run, "reload.req")));
+    const schema = await l.getSchema("demo");
+    assert.equal(schema.name, "Demo");
+    assert.deepEqual(schema.fields.map((f) => [f.key, f.type, f.defaultValue, f.live]),
+      [["colour", "enum", "teal", true], ["volume", "int", "100", true], ["fast", "bool", "0", false], ["name", "string", "goggles", false]]);
+    assert.deepEqual(schema.fields[0].options, ["teal", "amber", "ink"]);
+    assert.deepEqual([schema.fields[1].min, schema.fields[1].max, schema.fields[1].step, schema.fields[1].unit], [10, 200, 10, "%"]);
+    await assert.rejects(l.getSchema("ghost"), (e: LinkError) => e.code === CODE.NOT_FOUND);
+    await l.close();
+  });
+
+  test("files: read pieces (from the end too), write whole files in pieces, delete; /system and /vendor refused", async () => {
+    const r = makeRoot();
+    startLink(r);
+    const l = await connect(r);
+    await l.hello(ROLE.WEB_APP, "test", 4000);
+    const big = Uint8Array.from({ length: FILE_CHUNK * 2 + 100 }, (_, i) => i % 251);
+    const path = "/data/vendor/tinkerglass/data/demo/pic.jpg";
+    await l.writeFile(path, big);
+    const real = join(r.dir, path);
+    assert.deepEqual(new Uint8Array(readFileSync(real)), big);
+    assert.ok(!existsSync(`${real}.part`), "renamed into place");
+    assert.deepEqual(await l.readWhole(path), big);
+    const end = await l.readFile(path, -10);
+    assert.deepEqual([end.size, end.offset, end.data.length], [big.length, big.length - 10, 10]);
+    assert.equal((await l.readFile("/data/nothing/here")).exists, false);
+    await l.writeFile("/data/vendor/tinkerglass/data/demo/empty", new Uint8Array());
+    assert.equal(readFileSync(join(r.dir, "data/vendor/tinkerglass/data/demo/empty")).length, 0);
+    await l.removeFile(path);
+    assert.ok(!existsSync(real));
+    await assert.rejects(l.writeFile("/vendor/tinkerglass/x", new Uint8Array([1])), (e: LinkError) => e.code === CODE.DENIED);
+    await assert.rejects(l.writeFile("/system/etc/x", new Uint8Array([1])), (e: LinkError) => e.code === CODE.DENIED);
+    await assert.rejects(l.readFile("relative/path"), (e: LinkError) => e.code === CODE.INVALID);
+    await assert.rejects(l.writeFile("/data/../vendor/x", new Uint8Array([1])), (e: LinkError) => e.code === CODE.INVALID);
+    assert.match(await l.diskUsage(), /^Filesystem 1K-blocks Used Available Use% Mounted on\n/);
+    await l.close();
+  });
+
+  test("the web app's view: tgd's status, the log's last lines across its rotation, memory", async () => {
+    const r = makeRoot();
+    const tgd = join(r.dir, "fake-tgd");
+    writeFileSync(tgd, "#!/bin/sh\necho 'tgd: noise'\necho '{\"ok\":true,\"installed\":true,\"version\":\"9.9\"}'\n");
+    execFileSync("chmod", ["755", tgd]);
+    const p = spawn(LINK, [r.version], { env: { ...r.env, TG_LINK_TGD: tgd }, stdio: "ignore" });
+    procs.push(p);
+    const log = join(r.dir, "data/vendor/tinkerglass/log/tinkerglass.log");
+    await until(() => existsSync(log), 3000, "the link's first log line");
+    const l = await connect(r);
+    await l.hello(ROLE.WEB_APP, "test", 4000);
+    const g = new LinkGoggles(l);
+    assert.equal((await g.status())?.version, "9.9", "tgd's JSON line, the noise before it skipped");
+    const lines = (n: number, from: number) => Array.from({ length: n }, (_, i) => `line ${from + i} ${"x".repeat(80)}`).join("\n") + "\n";
+    writeFileSync(`${log}.1`, lines(300, 0));
+    writeFileSync(log, lines(200, 300));
+    const tail = (await g.log(250)).split("\n");
+    assert.equal(tail.length, 250);
+    assert.match(tail[0], /^line 250 /);
+    assert.match(tail.at(-1)!, /^line 499 /);
+    assert.equal(await g.tail("/data/none.log", 5), "");
+    assert.ok((await g.systemInfo()).memory, "/proc/meminfo over the link");
+    await l.close();
+  });
+
+  test("events: a subscriber hears of settings and status changes, between its answers", async () => {
+    const r = makeRoot();
+    startLink(r);
+    const l = await connect(r);
+    await l.hello(ROLE.WEB_APP, "test", 4000);
+    const seen: LinkEvent[] = [];
+    l.onEvent((e) => seen.push(e));
+    await l.subscribe([TOPIC.STATUS, TOPIC.CONFIG]);
+    await sleep(700);
+    writeFileSync(join(r.dir, "data/vendor/tinkerglass/config/quick.conf"), "on=0\n");
+    await until(() => seen.some((e) => e.type === "config" && e.mod === "quick"), 3000, "the config event");
+    writeFileSync(join(r.run, "session"), "mode=boot tgd=1 ui=5 started=4 healthy=0\n");
+    await until(() => seen.some((e) => e.type === "status"), 3000, "the status event");
+    // answers still find their requests between events
+    assert.equal((await l.getConfig("quick")).quick.on, "0");
+    await l.close();
   });
 
   test("SIGTERM stops it while it waits in its endpoints", async () => {

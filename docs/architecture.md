@@ -240,6 +240,37 @@ the only interface with its own purpose. DJI's RNDIS is left out: the controller
   (`no_disconnect`); init restarts it, the kernel then unbinds the gadget, and the new `tg-usbd`
   binds the mode again (about 2 s without USB).
 
+### Control link
+
+`core.link` (`tinkerglass_link`, started by `tgd` with every session) serves control 0 and 1 with
+the protocol of [contract/tinkerglass-control.proto](../contract/tinkerglass-control.proto)
+(protobuf in a small frame, one message per bulk transfer; nanopb on the goggles, a hand-written
+client in [link.ts](../host/core/src/link.ts), prost in eyepiece-pc). It is what a client uses
+for everything a user sees or changes; ADB stays for what needs a root shell.
+
+| Request | What it does |
+|---|---|
+| `status` | the session, the apps, and tgd's own status (`tgd status`, as JSON) |
+| `get_config` / `set_config` | a mod's settings, through the one writer (below); with `apply`, a change that is not live reloads the UI |
+| `read_file` / `write_file` | any file the session may read; writes anywhere but `/system` and `/vendor`, whole files only (next to it, renamed at the end) — nothing is restricted beyond what prevents an accident: ADB is root anyway |
+| `get_schema` | one mod's settings as the schema has them (type, label, choices, range, default, live): enough to show them without its `mod.json` (eyepiece-pc does) |
+| `disk_usage` | `df -k` of the mounted block devices |
+| `reload` | a fresh UI with the mods (`run/reload.req`) |
+| `launch` | an app, as a tap in the menu starts it (below) |
+
+A client may `Subscribe` to events: `status` (the session's run files or tgd's state changed) and
+`config` (a mod's settings changed, from any client or the goggles' menu). An event names what
+changed; the client asks for the new state. Each interface has its own event thread, so a client
+that stops reading holds up only its own events. The link exists only while a session runs: a
+client takes silence on control 0 as "the mods are not running".
+
+What stays ADB: install, update, uninstall, start and stop, start at power-on, the kill switch,
+the support report (it includes the kernel's SELinux denials), the root terminal and the remote
+screen. The web app connects ADB for such a step and releases it right after; `tg` always uses
+ADB (on Windows, libusb would open every interface of the goggles, the control interfaces too).
+Head tracking is not part of the control link: PC Display's poses travel with its video, on the
+video interface, where they are produced and used.
+
 ### Mods are all-or-nothing per install
 
 Every installed mod is loaded. Choosing mods happens at install, update means reinstall with the
@@ -272,9 +303,26 @@ Implemented: `device/lib/ui` (`tg_ui.h`; a program opts in with `"use": ["ui"]`)
 settings app `core.settings` (More → tinkerglass; `background` is the sample with two choices, one
 of them live). The host writes the settings schema into the installed version (`settings`), the app
 saves to `config/<id>.conf` and, after a change, asks `tgd` to reload the UI (`run/reload.req`).
-A setting marked `"live"` in `mod.json` skips the reload: its mod notices the change itself (the
-`sounds` mod stats its config file 4 times a second and re-reads it when it changed), so a
+A setting marked `"live"` in `mod.json` skips the reload: its mod notices the change itself, so a
 choice can be heard or seen at once.
+
+### Settings: one schema, one writer
+
+The installed schema is the only place that knows a setting: its type, choices, range and
+default. `config/<id>.conf` holds only what someone set. Every reader and writer goes through the
+same code ([tgc.c](../device/runtime/common/tgc.c), `tgc_cfg_*`):
+
+- **Reading** (`cfg_get` for the mods, the settings app, the link, `tgd config get`): the stored
+  value, checked against the schema, or the default. An unknown choice (a removed picture, say)
+  or a bool or number that is not one reads as the default; numbers stay in their range. A mod
+  needs no defaults or fallbacks of its own, and an install writes no config files.
+- **Writing** (the settings app, the link's `set_config`, `tgd config set` for ADB clients): the
+  given keys only, checked the same way, merged with the file's other lines under a lock and
+  written atomically. Two clients changing different settings at the same time both win.
+- **Noticing a change**: the loader watches each module's config file and data folder (twice a
+  second, one thread for all) and calls the module's optional `tg_mod_changed(what)`. `background`
+  redraws on it, `sounds` plays the new choice once; a mod that only uses a value when something
+  happens just calls `cfg_get` then.
 An app is in front while it holds the screen (below); BACK always gets it out, holding BACK
 closes it from anywhere.
 
@@ -434,9 +482,14 @@ image library), a static manifest (can't name a preview as such).
 One primary action per screen ([routes/app](../host/web/src/routes/app/+page.svelte),
 [app.svelte.ts](../host/web/src/lib/app.svelte.ts)):
 
-1. **Connect.** One button. Enabling ADB over DUML asks about an untested firmware first; the
+1. **Connect.** One button. Goggles in the tinkerglass USB mode with the mods running: the
+   control link on control 0, no ADB (status, settings, uploads, logs, memory and storage, a
+   restart all go over it; settings changed on the goggles or by another client show up through
+   its events). Otherwise ADB: enabling it over DUML asks about an untested firmware first; the
    goggles re-enumerate and the app picks them up (polled twice a second). Only when the browser
-   needs a fresh permission for the ADB device does it ask for a second click.
+   needs a fresh permission for the ADB device does it ask for a second click. With the link in
+   use, a step that needs ADB (install, stop, start, power-on start, the report, developer mode)
+   connects it, and the app releases it afterwards and opens the link again.
 2. **Install.** The mods as cards, the bundle's defaults ticked; Install (on `/vendor`, starts the
    mods now) or "Just try it" (RAM until the goggles restart; first on PR previews). Boot start
    is never switched on here: off on a first install, an armed one stays armed on an update.

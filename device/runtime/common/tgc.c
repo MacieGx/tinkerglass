@@ -7,6 +7,7 @@
 #include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -408,4 +409,260 @@ int tgc_valid_relpath(const char *p) {
             return 0;
     }
     return 1;
+}
+
+/* ---- mod settings ------------------------------------------------------------------------- */
+
+static int cfg_schema(char *buf, size_t n) {
+    char p[TGC_PATH_MAX], abs[TGC_PATH_MAX];
+    snprintf(abs, sizeof abs, "%s/%s", TG_PATH_CURRENT, TG_FILE_SETTINGS);
+    tgc_path(p, sizeof p, abs);
+    return tgc_read(p, buf, n) < 0 ? -1 : 0;
+}
+
+static void cfg_copy(char *dst, size_t n, const char *src, size_t len) {
+    if (len >= n) len = n - 1;
+    memcpy(dst, src, len);
+    dst[len] = 0;
+}
+
+/* Calls fn for each field of mod (of every mod when mod is NULL), with its live mark; stops when
+ * fn returns nonzero and returns that. -1: no schema. */
+static int cfg_each(const char *mod, int (*fn)(const tgc_cfg_field *, const char *mod, void *), void *ctx) {
+    char *buf = malloc(65536);
+    if (!buf) return -1;
+    if (cfg_schema(buf, 65536) < 0) { free(buf); return -1; }
+    int r = 0;
+    char *line = buf;
+    while (line && *line && !r) {
+        char *nl = strchr(line, '\n');
+        if (nl) *nl = 0;
+        char *next = nl ? nl + 1 : NULL;
+        char *t[6] = { 0 };
+        int nf = 0;
+        for (char *s = line; s && nf < 6;) {
+            t[nf++] = s;
+            char *tab = strchr(s, '\t');
+            if (tab) *tab = 0;
+            s = tab ? tab + 1 : NULL;
+        }
+        int field = nf >= 5 && (!strcmp(t[0], "bool") || !strcmp(t[0], "int") || !strcmp(t[0], "enum") ||
+                                !strcmp(t[0], "string"));
+        if (field && (!mod || !strcmp(t[1], mod))) {
+            tgc_cfg_field f;
+            memset(&f, 0, sizeof f);
+            cfg_copy(f.type, sizeof f.type, t[0], strlen(t[0]));
+            cfg_copy(f.key, sizeof f.key, t[2], strlen(t[2]));
+            cfg_copy(f.def, sizeof f.def, t[3], strlen(t[3]));
+            cfg_copy(f.label, sizeof f.label, t[4], strlen(t[4]));
+            if (nf >= 6) cfg_copy(f.opts, sizeof f.opts, t[5], strlen(t[5]));
+            /* its live mark, if any, is the next line: "live\t<mod>\t<key>" */
+            char want[160];
+            snprintf(want, sizeof want, "live\t%s\t%s", t[1], f.key);
+            size_t wl = strlen(want);
+            if (next && !strncmp(next, want, wl) && (next[wl] == '\n' || next[wl] == 0)) f.live = 1;
+            r = fn(&f, t[1], ctx);
+        }
+        line = next;
+    }
+    free(buf);
+    return r;
+}
+
+struct cfg_list { tgc_cfg_field *out; int max, n; };
+static int cfg_list_fn(const tgc_cfg_field *f, const char *mod, void *ctx) {
+    (void)mod;
+    struct cfg_list *l = ctx;
+    if (l->n < l->max) l->out[l->n++] = *f;
+    return 0;
+}
+
+int tgc_cfg_fields(const char *mod, tgc_cfg_field *out, int max) {
+    struct cfg_list l = { out, max, 0 };
+    if (cfg_each(mod, cfg_list_fn, &l) < 0) return -1;
+    return l.n;
+}
+
+struct cfg_find { const char *key; tgc_cfg_field *f; };
+static int cfg_find_fn(const tgc_cfg_field *f, const char *mod, void *ctx) {
+    (void)mod;
+    struct cfg_find *q = ctx;
+    if (strcmp(f->key, q->key)) return 0;
+    *q->f = *f;
+    return 1;
+}
+
+int tgc_cfg_field_get(const char *mod, const char *key, tgc_cfg_field *f) {
+    struct cfg_find q = { key, f };
+    return cfg_each(mod, cfg_find_fn, &q) == 1;
+}
+
+struct cfg_mods { char *out; size_t n, len; int count; char last[64]; };
+static int cfg_mods_fn(const tgc_cfg_field *f, const char *mod, void *ctx) {
+    (void)f;
+    struct cfg_mods *m = ctx;
+    if (!strcmp(m->last, mod)) return 0;
+    snprintf(m->last, sizeof m->last, "%s", mod);
+    int w = snprintf(m->out + m->len, m->n - m->len, "%s%s", m->count ? "\n" : "", mod);
+    if (w > 0 && (size_t)w < m->n - m->len) { m->len += (size_t)w; m->count++; }
+    return 0;
+}
+
+int tgc_cfg_mods(char *out, size_t n) {
+    struct cfg_mods m = { out, n, 0, 0, "" };
+    if (n) out[0] = 0;
+    cfg_each(NULL, cfg_mods_fn, &m);
+    return m.count;
+}
+
+/* option i of "a|b|c" into out; 0 if there is none */
+static int cfg_opt(const char *opts, int i, char *out, size_t n) {
+    const char *s = opts;
+    for (int k = 0; k < i; k++) {
+        s = strchr(s, '|');
+        if (!s) return 0;
+        s++;
+    }
+    cfg_copy(out, n, s, strcspn(s, "|"));
+    return 1;
+}
+
+int tgc_cfg_normalize(const tgc_cfg_field *f, const char *v, char *out, size_t n) {
+    char tmp[TGC_CFG_VALUE];
+    if (!strcmp(f->type, "bool")) {
+        if (!strcmp(v, "1") || !strcmp(v, "true") || !strcmp(v, "on")) { snprintf(out, n, "1"); return 0; }
+        if (!strcmp(v, "0") || !strcmp(v, "false") || !strcmp(v, "off")) { snprintf(out, n, "0"); return 0; }
+    } else if (!strcmp(f->type, "int")) {
+        char *end;
+        errno = 0;
+        long x = strtol(v, &end, 10);
+        if (*v && !*end && !errno) {
+            char a[24], b[24];
+            if (cfg_opt(f->opts, 0, a, sizeof a) && cfg_opt(f->opts, 1, b, sizeof b)) {
+                long lo = strtol(a, NULL, 10), hi = strtol(b, NULL, 10);
+                if (x < lo) x = lo;
+                if (x > hi) x = hi;
+            }
+            snprintf(out, n, "%ld", x);
+            return 0;
+        }
+    } else if (!strcmp(f->type, "enum")) {
+        for (int i = 0; cfg_opt(f->opts, i, tmp, sizeof tmp); i++)
+            if (!strcmp(tmp, v)) { snprintf(out, n, "%s", v); return 0; }
+    } else {
+        size_t k = 0;
+        for (const char *s = v; *s && k + 1 < n; s++) out[k++] = *s == '\n' || *s == '\r' ? ' ' : *s;
+        if (n) out[k] = 0;
+        return 0;
+    }
+    snprintf(out, n, "%s", f->def);
+    return 1;
+}
+
+static void cfg_path(const char *mod, char *out, size_t n) {
+    char name[96];
+    snprintf(name, sizeof name, "%s.conf", mod);
+    tgc_join(out, n, TG_PATH_CONFIG, name);
+}
+
+/* the stored value of key in conf text; 1 found */
+static int cfg_stored(const char *text, const char *key, char *out, size_t n) {
+    size_t kl = strlen(key);
+    for (const char *l = text; l && *l;) {
+        if (!strncmp(l, key, kl) && l[kl] == '=') {
+            cfg_copy(out, n, l + kl + 1, strcspn(l + kl + 1, "\n"));
+            return 1;
+        }
+        l = strchr(l, '\n');
+        if (l) l++;
+    }
+    return 0;
+}
+
+int tgc_cfg_get(const char *mod, const char *key, char *out, size_t n) {
+    char p[TGC_PATH_MAX], text[8192], v[TGC_CFG_VALUE];
+    cfg_path(mod, p, sizeof p);
+    int have = tgc_read(p, text, sizeof text) >= 0 && cfg_stored(text, key, v, sizeof v);
+    tgc_cfg_field f;
+    if (tgc_cfg_field_get(mod, key, &f)) {
+        tgc_cfg_normalize(&f, have ? v : f.def, out, n);
+        return (int)strlen(out);
+    }
+    if (!have) return -1;
+    snprintf(out, n, "%s", v);
+    return (int)strlen(out);
+}
+
+int tgc_cfg_set(const char *mod, int count, const char *const *keys, const char *const *values,
+                int *reload, char *bad, size_t badn) {
+    enum { MAXK = 32 };
+    if (reload) *reload = 0;
+    if (bad && badn) bad[0] = 0;
+    if (count < 0 || count > MAXK || !tgc_valid_token(mod, 63)) { errno = EINVAL; return -1; }
+    tgc_cfg_field f[MAXK];
+    char val[MAXK][TGC_CFG_VALUE];
+    for (int i = 0; i < count; i++) {
+        if (!tgc_cfg_field_get(mod, keys[i], &f[i])) {
+            if (bad) snprintf(bad, badn, "%s", keys[i]);
+            errno = ENOENT;
+            return -1;
+        }
+        tgc_cfg_normalize(&f[i], values[i], val[i], sizeof val[i]);
+    }
+    char dir[TGC_PATH_MAX], lock[TGC_PATH_MAX], p[TGC_PATH_MAX];
+    tgc_path(dir, sizeof dir, TG_PATH_CONFIG);
+    tgc_mkdirs(dir, 0755);
+    tgc_join(lock, sizeof lock, TG_PATH_CONFIG, ".lock");
+    int lfd = open(lock, O_RDONLY | O_CREAT | O_CLOEXEC, 0644);
+    if (lfd >= 0) flock(lfd, LOCK_EX);
+    cfg_path(mod, p, sizeof p);
+    char old[8192] = "", out[8192], cur[TGC_CFG_VALUE];
+    tgc_read(p, old, sizeof old);
+    for (int i = 0; i < count && reload; i++) {
+        if (f[i].live) continue;
+        int had = cfg_stored(old, keys[i], cur, sizeof cur);
+        if (strcmp(had ? cur : f[i].def, val[i])) *reload = 1;
+    }
+    size_t len = 0;
+    int done[MAXK] = { 0 }, rc;
+    char *line = old;
+    while (line && *line && len < sizeof out) {
+        char *nl = strchr(line, '\n');
+        if (nl) *nl = 0;
+        int mine = -1;
+        for (int i = 0; i < count; i++) {
+            size_t kl = strlen(keys[i]);
+            if (!strncmp(line, keys[i], kl) && line[kl] == '=') mine = i;
+        }
+        if (mine < 0) { if (*line) len += (size_t)snprintf(out + len, sizeof out - len, "%s\n", line); }
+        else if (!done[mine]++) len += (size_t)snprintf(out + len, sizeof out - len, "%s=%s\n", keys[mine], val[mine]);
+        line = nl ? nl + 1 : NULL;
+    }
+    for (int i = 0; i < count && len < sizeof out; i++)
+        if (!done[i]) len += (size_t)snprintf(out + len, sizeof out - len, "%s=%s\n", keys[i], val[i]);
+    if (len >= sizeof out) { errno = EFBIG; rc = -1; }
+    else rc = tgc_write_atomic(p, out, len, 0644);
+    if (lfd >= 0) close(lfd);
+    return rc;
+}
+
+int tgc_cfg_mod_name(const char *mod, char *out, size_t n) {
+    char *buf = malloc(65536);
+    if (n) out[0] = 0;
+    if (!buf) return 0;
+    int found = 0;
+    if (cfg_schema(buf, 65536) == 0) {
+        size_t ml = strlen(mod);
+        for (char *l = buf; l && *l && !found;) {
+            if (!strncmp(l, "mod\t", 4) && !strncmp(l + 4, mod, ml) && l[4 + ml] == '\t') {
+                const char *name = l + 5 + ml;
+                cfg_copy(out, n, name, strcspn(name, "\n"));
+                found = 1;
+            }
+            l = strchr(l, '\n');
+            if (l) l++;
+        }
+    }
+    free(buf);
+    return found;
 }

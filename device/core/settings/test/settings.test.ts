@@ -69,7 +69,12 @@ function run(r: string, keys: string, dump?: string) {
 const conf = (r: string, id = "background") => readFileSync(join(r, `data/vendor/tinkerglass/config/${id}.conf`), "utf8");
 const reload = (r: string) => existsSync(join(r, "data/vendor/tinkerglass/run/reload.req"));
 
-test("schema lines come from mod.json config (strings left out)", () => {
+test("schema lines come from mod.json config (strings too, for the readers; the screen skips them)", () => {
+  const named = validateManifest({
+    schema: 2, id: "named", name: "Named", version: "1", summary: "s", build: { preload: { src: ["n.c"] } },
+    config: { name: { type: "string", label: "Your name", default: "goggles" } },
+  });
+  assert.equal(settingsText(bundle(named)), "tinkerglass-settings\t1\nmod\tnamed\tNamed\nstring\tnamed\tname\tgoggles\tYour name\n");
   assert.equal(settingsText([{ manifest: realBackground, files: [] } as BundleMod]),
     "tinkerglass-settings\t1\nmod\tbackground\tBackground\n" +
     "enum\tbackground\tpicture\ttinkerglass\tBackground\ttinkerglass|Dusk|Aurora|Stars|Contours|My picture|DJI picture\n" +
@@ -102,7 +107,7 @@ test("choices wrap around; the popup goes to core.display, which also answers sc
   const r = root("screensaver=My picture\n");
   writeFileSync(join(r, "data/vendor/tinkerglass/run/display/screencap.req"), "4\n");
   run(r, "OK,DOWN,RIGHT,EXIT");
-  assert.equal(conf(r), "screensaver=DJI pictures\npicture=tinkerglass\n");
+  assert.equal(conf(r), "screensaver=DJI pictures\n", "only the changed key is written");
   assert.ok(existsSync(join(r, "data/vendor/tinkerglass/run/display/screencap.req")), "left for core.display");
   // the frame file (device/sdk/tg_popup.h) is the app's while it runs
   const pop = join(r, "data/vendor/tinkerglass/run/display/popup");
@@ -122,7 +127,7 @@ test("a live setting is marked in the schema and saved without a reload", () => 
 test("changing only a live setting needs no reload", () => {
   const r = root();
   run(r, "OK,DOWN,RIGHT,BACK,BACK");
-  assert.equal(conf(r), "picture=tinkerglass\nscreensaver=Background\n");
+  assert.equal(conf(r), "screensaver=Background\n");
   assert.ok(!reload(r));
 });
 
@@ -130,7 +135,7 @@ test("a live and a normal change together still reload on leaving", () => {
   const r = root(undefined, bundle(background, tones));
   run(r, "DOWN,OK,RIGHT,BACK,UP,OK,OK,BACK,BACK");
   assert.equal(conf(r, "tones"), "tone=Bright\n");
-  assert.equal(conf(r), "picture=Dusk\nscreensaver=DJI pictures\n");
+  assert.equal(conf(r), "picture=Dusk\n");
   assert.ok(reload(r));
 });
 

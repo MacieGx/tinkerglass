@@ -2,7 +2,8 @@
  * loader.so — first entry of dji_glasses' LD_PRELOAD (set by tgd).
  *
  * Initialises every other preloaded module in order (tg_mod_init), provides
- * the tg_host table (log, config, paths, service registry), leaves a
+ * the tg_host table (log, config, paths, service registry), tells modules
+ * that export tg_mod_changed about new settings and data files, leaves a
  * breadcrumb before each init and a crash record on fatal signals (so tgd can
  * name the most likely culprit), and reports health at 10/20/30 s (and every
  * second before that until the mods run, for the hosts' early "running").
@@ -21,6 +22,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <ucontext.h>
+#include <sys/resource.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "tg.h"
@@ -67,18 +70,7 @@ static int host_path_for(const char *mod_id, int kind, const char *mod, char *ou
 }
 
 static int host_cfg_for(const char *mod_id, const char *mod, const char *key, char *out, int outlen) {
-    char p[TGC_PATH_MAX], buf[4096];
-    host_path_for(mod_id, TG_PATH_KIND_CONFIG, mod, p, sizeof p);
-    if (tgc_read(p, buf, sizeof buf) < 0) return -1;
-    size_t kl = strlen(key);
-    char *save = NULL;
-    for (char *line = strtok_r(buf, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
-        if (!strncmp(line, key, kl) && line[kl] == '=') {
-            snprintf(out, (size_t)outlen, "%s", line + kl + 1);
-            return (int)strlen(out);
-        }
-    }
-    return -1;
+    return outlen > 0 ? tgc_cfg_get(mod ? mod : mod_id, key, out, (size_t)outlen) : -1;
 }
 
 /* Per-module trampolines: tg_host has no context pointer, so each module's
@@ -189,6 +181,50 @@ static void *health_thread(void *arg) {
     return NULL;
 }
 
+/* ---- change notices (tg_mod_changed) -------------------------------------------------------- */
+
+typedef void (*changed_fn)(int what);
+static changed_fn g_changed[MAX_MODS];
+
+/* what identifies a file's or directory's state: a rename, a write or a removal changes it */
+static long long stamp_of(const char *path) {
+    struct stat st;
+    if (stat(path, &st) < 0) return 0;
+    return (long long)st.st_ino * 1000003LL + (long long)st.st_size * 7919LL +
+           (long long)st.st_mtim.tv_sec * 1000000000LL + st.st_mtim.tv_nsec;
+}
+
+/* One thread for every module that exports tg_mod_changed: its config file and data folder,
+ * twice a second. The writers replace files whole (rename), so a change is seen complete. */
+static void *watch_thread(void *arg) {
+    (void)arg;
+    setpriority(PRIO_PROCESS, (id_t)gettid(), 10);
+    long long conf[MAX_MODS], data[MAX_MODS];
+    char p[TGC_PATH_MAX];
+    for (int i = 0; i < MAX_MODS; i++) {
+        if (!g_changed[i]) continue;
+        host_path_for(g_ids[i], TG_PATH_KIND_CONFIG, NULL, p, sizeof p);
+        conf[i] = stamp_of(p);
+        host_path_for(g_ids[i], TG_PATH_KIND_DATA, NULL, p, sizeof p);
+        data[i] = stamp_of(p);
+    }
+    for (;;) {
+        tgc_sleep_ms(500);
+        for (int i = 0; i < MAX_MODS; i++) {
+            if (!g_changed[i]) continue;
+            host_path_for(g_ids[i], TG_PATH_KIND_CONFIG, NULL, p, sizeof p);
+            long long c = stamp_of(p);
+            host_path_for(g_ids[i], TG_PATH_KIND_DATA, NULL, p, sizeof p);
+            long long d = stamp_of(p);
+            int what = (c != conf[i] ? TG_CHANGED_CONFIG : 0) | (d != data[i] ? TG_CHANGED_DATA : 0);
+            conf[i] = c;
+            data[i] = d;
+            if (what) g_changed[i](what);
+        }
+    }
+    return NULL;
+}
+
 /* ---- init ----------------------------------------------------------------- */
 
 static int is_ui_process(void) {
@@ -219,11 +255,12 @@ static void init_module(const char *path, int idx) {
     hh->mod_id = g_ids[idx];
     hh->log = host_log;
     hh->cfg_get = g_tramp[idx].cfg;
+    g_changed[idx] = (changed_fn)dlsym(h, "tg_mod_changed");
     hh->path = g_tramp[idx].path;
     hh->service_register = svc_register;
     hh->service_get = svc_get;
     int rc = init(hh);
-    if (rc < 0) { tgc_log('E', "loader", "%s: init failed (%d)", id, rc); return; }
+    if (rc < 0) { tgc_log('E', "loader", "%s: init failed (%d)", id, rc); g_changed[idx] = NULL; return; }
     g_loaded++;
     tgc_log('I', "loader", "%s initialised", id);
 }
@@ -255,5 +292,8 @@ __attribute__((constructor)) static void tg_loader_init(void) {
     pthread_attr_init(&a);
     pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
     if (pthread_create(&t, &a, health_thread, NULL) != 0) tgc_log('E', "loader", "no health thread");
+    int watched = 0;
+    for (int i = 0; i < MAX_MODS; i++) watched |= !!g_changed[i];
+    if (watched && pthread_create(&t, &a, watch_thread, NULL) != 0) tgc_log('E', "loader", "no watcher thread");
     pthread_attr_destroy(&a);
 }

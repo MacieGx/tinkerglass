@@ -5,7 +5,7 @@ import { device, devPath, STAGE_TGD, type FirmwareInfo } from "./contract.ts";
 import { retrying, shq, shOk, sleep, type Device } from "./device.ts";
 import { tgd, tgdOk, isHealthy, journal, start, status, suspect, type TgdStatus } from "./tgd.ts";
 import { detectLegacy, removeLegacy } from "./legacy.ts";
-import { configText, dirName } from "./manifest.ts";
+import { dirName } from "./manifest.ts";
 import { makePlan, type Plan, type Selection } from "./plan.ts";
 import { bootDenials, ensureEnforcing, ensurePermissive, uptime } from "./selinux.ts";
 import { kv, sessionView, waitHealthy, type SessionProgress } from "./session.ts";
@@ -90,17 +90,6 @@ async function upload(dev: Device, plan: Plan, opts: InstallOpts): Promise<void>
   await shOk(dev, `chmod 755 ${shq(STAGE_TGD)}`);
 }
 
-/** Write default config files for mods that have none yet (never overwrites). */
-async function defaultConfigs(dev: Device, plan: Plan): Promise<void> {
-  for (const m of plan.mods) {
-    if (!m.manifest.config) continue;
-    const p = devPath("config", `${m.manifest.id}.conf`);
-    const has = await dev.sh(`[ -f ${shq(p)} ]`);
-    if (has.code === 0) continue;
-    await dev.push(p, new TextEncoder().encode(configText(m.manifest, {})), 0o644);
-  }
-}
-
 /** Log the boot domain's SELinux denials since uptime `sinceS`: refused calls under enforcing,
  * calls a boot would refuse under permissive. */
 export async function reportBootDenials(dev: Device, fw: FirmwareInfo, sinceS: number, log: (s: string) => void): Promise<string[] | null> {
@@ -158,7 +147,6 @@ export async function install(dev: Device, bundle: Bundle, sel: Selection, opts:
   const commit = await tgd(dev, `commit ${shq(device.paths.stage)}${ram ? " --ram" : ""}`, STAGE_TGD);
   if (!commit.ok) throw new Error(`install failed: ${commit.error}`);
   const previous = typeof commit.previous === "string" ? commit.previous : null;
-  await defaultConfigs(dev, plan);
   await journal(dev, `${ram ? "RAM install" : "install"} ${plan.dir} (${plan.mods.map((m) => m.manifest.id).join(",")}) by ${opts.client ?? "host"}`);
 
   opts.step?.("start");
@@ -268,11 +256,24 @@ export async function uninstall(dev: Device, purge: boolean, fw: FirmwareInfo, l
   await afterSession(dev, { firmware: fw, log, permissive });
 }
 
-/** Change mod settings; with `restart`, restart the session so the UI picks them up. */
-export async function writeConfig(dev: Device, mod: string, text: string, restart: SessionOpts | null): Promise<SessionResult | null> {
-  await dev.push(devPath("config", `${mod}.conf`), new TextEncoder().encode(text), 0o644);
-  await journal(dev, `config ${mod} changed`);
-  return restart ? startSession(dev, restart) : null;
+export interface ConfigResult {
+  /** every setting of the mod, as stored (checked against the schema, defaults filled in) */
+  config: Record<string, string>;
+  /** a changed setting is not live: the UI shows it after a reload */
+  reload: boolean;
+}
+
+/** A mod's settings over ADB (`tgd config get`; the control link has GetConfig). */
+export async function getConfig(dev: Device, mod: string): Promise<Record<string, string>> {
+  return (await tgdOk(dev, `config get ${shq(mod)}`)).config as Record<string, string>;
+}
+
+/** Change some settings of a mod over ADB, through the goggles' one writer (`tgd config set`:
+ *  checked against the installed schema, merged with the others, written atomically). */
+export async function setConfig(dev: Device, mod: string, values: Record<string, string>): Promise<ConfigResult> {
+  const args = Object.entries(values).map(([k, v]) => shq(`${k}=${v}`)).join(" ");
+  const r = await tgdOk(dev, `config set ${shq(mod)} ${args}`);
+  return { config: r.config as Record<string, string>, reload: !!r.reload };
 }
 
 /** Upload a user-data file (e.g. a background picture) for a mod: written next to it and renamed,

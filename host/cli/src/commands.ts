@@ -9,10 +9,9 @@ import { shq, sleep, type Device } from "../../core/src/device.ts";
 import { tgd, tgdOk, isHealthy, log as tgdLog, status, suspect, type TgdStatus } from "../../core/src/tgd.ts";
 import { bootStartText } from "../../core/src/bootstart.ts";
 import { launchApp } from "../../core/src/apps.ts";
-import { BOOT_MODES, install, privileged, readStatus, reloadSession, setBootMode, startSession, uninstall, writeConfig, type BootMode } from "../../core/src/install.ts";
+import { BOOT_MODES, install, privileged, readStatus, reloadSession, getConfig, setBootMode, setConfig, startSession, uninstall, type BootMode } from "../../core/src/install.ts";
 import { isKey, KEYS, pressKeys, type KeyName } from "../../core/src/input.ts";
 import { detectLegacy } from "../../core/src/legacy.ts";
-import { configText, needsReload, parseConfig } from "../../core/src/manifest.ts";
 import { defaultSelection } from "../../core/src/plan.ts";
 import { encodePng } from "../../core/src/png.ts";
 import { collectReport } from "../../core/src/report.ts";
@@ -20,7 +19,7 @@ import { screenshot } from "../../core/src/screen.ts";
 import { sessionView } from "../../core/src/session.ts";
 import { ensureEnforcing, ensurePermissive, kernelLog, parseUptime, selinuxMode, UPTIME_SH } from "../../core/src/selinux.ts";
 import { adbAvailable, adbDevices, connectDevice } from "./adb.ts";
-import { build, buildVersion, findNdk, ndkMissing } from "./build.ts";
+import { build, findNdk, ndkMissing } from "./build.ts";
 import { DEV, ROOT, register, type Args, type Out } from "./registry.ts";
 import { containerRuntime, nativeComplete, noRuntimeReason } from "./devtest.ts";
 import { ciBundle } from "./web.ts";
@@ -323,28 +322,24 @@ register("start", {
 });
 
 register("config", {
-  summary: "show or change a mod's settings (restarts the mods as tg start does, unless all changed settings are live)",
+  summary: "show or change a mod's settings (checked by the goggles against the installed version; a change that is not live reloads the UI with the mods)",
   usage: "tg config <mod> [key=value ...] [--permissive]",
   run: async (a, out) => {
     const [mod, ...sets] = a.pos;
     if (!mod) throw new Error("usage: tg config <mod> [key=value ...]");
     const dev = await connectDevice(serial(a));
-    const bundle = await readBundle(new Uint8Array(readFileSync(join(ROOT, `out/tinkerglass-${buildVersion(ROOT)}.zip`))), "local").catch(() => null);
-    const m = bundle?.meta.mods.find((x) => x.manifest.id === mod)?.manifest;
-    if (!m) throw new Error(`no manifest for ${mod} in out/ (run ./tg dev build)`);
-    const cur = (await dev.sh(`cat ${shq(devPath("config", `${mod}.conf`))} 2>/dev/null`)).out;
-    const values: Record<string, unknown> = parseConfig(m, cur);
+    const values: Record<string, string> = {};
     for (const s of sets) {
       const i = s.indexOf("=");
-      if (i < 1 || !m.config?.[s.slice(0, i)]) throw new Error(`unknown setting ${s.slice(0, i)} (has: ${Object.keys(m.config ?? {}).join(", ")})`);
-      const k = s.slice(0, i), v = s.slice(i + 1);
-      values[k] = m.config[k].type === "bool" ? v === "1" || v === "true" : v;
+      if (i < 1) throw new Error(`expected key=value, got ${s}`);
+      values[s.slice(0, i)] = s.slice(i + 1);
     }
-    const keys = sets.map((s) => s.slice(0, s.indexOf("=")));
-    if (sets.length)
-      await writeConfig(dev, mod, configText(m, values),
-        needsReload(m, keys) ? { firmware: await deviceFirmware(dev), log: progress(a, out), permissive: permissive(a) } : null);
-    out(Object.entries(values).map(([k, v]) => `${k}=${v}`).join("\n"), { ok: true, config: values });
+    const r = sets.length ? await setConfig(dev, mod, values) : { config: await getConfig(dev, mod), reload: false };
+    if (r.reload) {
+      const s = await reloadSession(dev, { firmware: await deviceFirmware(dev), log: progress(a, out), permissive: permissive(a) });
+      if (!s.ok) throw new Error("the mods did not come back after the reload (./tg logs)");
+    }
+    out(Object.entries(r.config).map(([k, v]) => `${k}=${v}`).join("\n"), { ok: true, config: r.config, reload: r.reload });
     return 0;
   },
 });
