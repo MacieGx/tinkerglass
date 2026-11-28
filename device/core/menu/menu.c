@@ -16,6 +16,8 @@
  * entry's own. Hosts use it (`tg dev open`, eyepiece-pc) instead of starting apps
  * from the ADB shell, whose domain may not use the hub under enforcing.
  *
+ * Order: our entries first (by priority), then DJI's own: the stock Reload runs on data that
+ * reports no items, then we add ours and the stock items in that order.
  * Injection: PLT interposition of
  * MxBindableAbstractMenu_Reload; for the More menu, items are cloned from the
  * last stock item and added with AddItemFromData. Postreload is resolved by
@@ -336,7 +338,13 @@ static void *make_icon(int w, int h, const unsigned char *src) {
 
 /* ---- injection ------------------------------------------------------------ */
 
-static void inject(void *self, void *menudata) {
+/* A copy of the menu data's vtable whose item count is 0, used while the stock Reload runs
+ * (see MxBindableAbstractMenu_Reload): it clears the list and adds nothing. */
+static void *g_fake_vmt[64];
+static int zero_count(void *o) { (void)o; return 0; }
+
+/* add_stock: DJI's own entries go in after ours (the stock Reload was run without them). */
+static void inject(void *self, void *menudata, int add_stock) {
     if (!g_nslots || !g_add_item || !g_new_str) return;
     void **md_vmt = *(void ***)menudata;
     int (*get_count)(void *) = (int (*)(void *))md_vmt[11];
@@ -373,6 +381,11 @@ static void inject(void *self, void *menudata) {
         d[5] = (unsigned long)(icon ? icon : stock_bmp);
         g_add_item(self, s->item_data);
     }
+    if (add_stock)
+        for (int i = 0; i < cnt; i++) {
+            void *it = get_item(menudata, i);
+            if (it) g_add_item(self, it);       /* what the stock Reload does for each item */
+        }
     if (g_set_noi) g_set_noi(self, 0);
     if (g_postreload) g_postreload(self);
 }
@@ -381,10 +394,24 @@ __attribute__((visibility("default")))
 void MxBindableAbstractMenu_Reload(void *self) {
     if (!g_orig_reload) g_orig_reload = (reload_fn)dlsym(RTLD_NEXT, "MxBindableAbstractMenu_Reload");
     if (!g_orig_reload) return;
-    g_orig_reload(self);
-    if (!g_more_menu_vmt || *(void **)self != g_more_menu_vmt) return;
+    if (!g_more_menu_vmt || *(void **)self != g_more_menu_vmt) { g_orig_reload(self); return; }
     void *menudata = (void *)((unsigned long *)self)[73];
-    if (menudata) inject(self, menudata);
+    if (menudata && g_nslots && g_add_item && g_new_str) {
+        /* Our entries go above DJI's (Wireless Streaming comes last). The stock Reload clears
+         * the list and then adds the data's items in order, so run it on data that reports no
+         * items and add ours first, then the stock items. */
+        void **real = *(void ***)menudata;
+        memcpy(g_fake_vmt, real, sizeof g_fake_vmt);
+        g_fake_vmt[11] = (void *)zero_count;
+        *(void ***)menudata = g_fake_vmt;
+        g_orig_reload(self);
+        *(void ***)menudata = real;
+        void *now = (void *)((unsigned long *)self)[73];
+        if (now) inject(self, now, now == menudata);
+        return;
+    }
+    g_orig_reload(self);
+    if (menudata) inject(self, menudata, 0);
 }
 
 __attribute__((visibility("default")))

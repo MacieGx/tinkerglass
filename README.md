@@ -9,7 +9,7 @@
 
 ![The tinkerglass settings on the goggles, over the stock home screen with the Aurora background](docs/images/settings-on-goggles.png)
 
-*More → tinkerglass on the goggles: mod settings rendered over the stock menu (captured with `./tg dev snap`).*
+*More → tinkerglass settings on the goggles: mod settings rendered over the stock menu (captured with `./tg dev snap`).*
 
 ## Highlights
 
@@ -22,7 +22,7 @@
 | Mod | Description |
 |---|---|
 | [PC Display](mods/pcdisplay) | Stream a PC monitor to the goggles over USB with hardware decoding and head tracking (pairs with [eyepiece-pc](https://github.com/tinkerglass-org/eyepiece-pc)). |
-| [Background](mods/background) | Replace the home screen background with bundled presets (`tinkerglass`, `Dusk`, `Aurora`, `Stars`, `Contours`) or a custom image. |
+| [Background](mods/background) | Replace the home screen background with bundled presets (`tinkerglass`, `Aurora`, `Stars`, `Contours`) or a custom image. |
 | [Button sounds](mods/sounds) | Customize navigation buzzer sounds (soft clicks, chimes, bubbles, wood, tick, or off) and volume while keeping stock warnings intact *(experimental)*. |
 | [template](mods/template) | Minimal starter template for authoring new mods. |
 | Core ([display](device/core/display), [menu](device/core/menu)) | Always installed: *More* menu integration, UI-hide lease, and health monitoring. |

@@ -300,7 +300,7 @@ tinkerglass settings app, the web app's form for a mod's `config` stays as the f
 | Changes to DJI's own screens | only entries in DJI's menus (`core.menu`) and narrow hooks (`background`) | patching DJI's widget objects per mod breaks with every firmware and takes the stock UI down with it |
 
 Implemented: `device/lib/ui` (`tg_ui.h`; a program opts in with `"use": ["ui"]`) and the
-settings app `core.settings` (More → tinkerglass; `background` is the sample with two choices, one
+settings app `core.settings` (More → tinkerglass settings; `background` is the sample with two choices, one
 of them live). The host writes the settings schema into the installed version (`settings`), the app
 saves to `config/<id>.conf` and, after a change, asks `tgd` to reload the UI (`run/reload.req`).
 A setting marked `"live"` in `mod.json` skips the reload: its mod notices the change itself, so a
@@ -390,10 +390,10 @@ Mod `background` interposes `open`/`openat` and serves another file for it. The 
 pictures stay DJI's: the screensaver changes pictures while the goggles are worn but idle,
 which a fixed picture would defeat.
 
-Five calm, dark presets (tinkerglass, the branded default: the mark in the app's accent colour;
-Dusk, Aurora, Stars, Contours), the user's uploaded picture and DJI's, chosen on the goggles or
+Four calm, dark presets (tinkerglass, the branded default: the mark over the contour map;
+Aurora, Stars, Contours), the user's uploaded picture and DJI's, chosen on the goggles or
 from the pictures in the web app (setting `picture`). The presets are JPEG files shipped as
-assets of the mod (60–166 KB each at 1920×1080, about 0.44 MB together, counted in the
+assets of the mod (60–170 KB each at 1920×1080, about 0.4 MB together, counted in the
 bundle's size budget), served from the installed files. Options considered:
 
 | Option | Good | Bad |

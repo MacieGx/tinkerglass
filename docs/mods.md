@@ -75,6 +75,7 @@ A mod needs code inside the stock UI or a program (or both). Modules whose id st
   screens on the PC: build it with `-DTG_HOST` (see `device/core/settings/test`), run it with
   `TG_UI_KEYS=OK,DOWN,…` and `TG_UI_DUMP=/tmp/f-%02d.ppm`.
 - `data` slots appear as uploads in the app and land in `/data/vendor/tinkerglass/data/<id>/<file>`.
+- In the More menu the mods' entries come first, by `priority` (lower = higher up), and DJI's own entries (Wireless Streaming) after them.
 - Menu entries start `mods/<id>/bin/<run>` with fork/exec (no shell), in their own session,
   without `LD_PRELOAD`, with `TG_MOD_ID`, `TG_RUN_DIR`, `TG_DATA_DIR`, `TG_CONFIG_FILE` and
   `TG_RUN_ROOT` set.

@@ -145,7 +145,7 @@ test("an update that never gets healthy is rolled back", async () => {
 test("uninstall keeps settings, removes /vendor files", async () => {
   const dev = goggles();
   await install(dev, await bundle("0.1.0"), { mods: ["background"], bootStart: false }, { firmware: fw, target: "vendor", log: quiet });
-  writeFileSync(join(dev.root, "data/vendor/tinkerglass/config/background.conf"), "picture=Dusk\n");
+  writeFileSync(join(dev.root, "data/vendor/tinkerglass/config/background.conf"), "picture=Aurora\n");
   await uninstall(dev, false, fw, quiet);
   assert.ok(!existsSync(join(dev.root, "vendor/tinkerglass")));
   assert.ok(existsSync(join(dev.root, "data/vendor/tinkerglass/config/background.conf")));
