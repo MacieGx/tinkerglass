@@ -13,6 +13,20 @@
 `./tg doctor` says what is missing (and checks the goggles when connected). Without the NDK you can still work on the web app: `./tg web`
 downloads the bundle CI built for the current commit.
 
+### Nix
+
+`nix develop` provides Node, pnpm, adb, gh, Git, the protobuf generators, and (on
+x86_64 Linux and macOS) Android NDK r27. The flake accepts Google's Android SDK license
+and enables unfree packages for the NDK. Run `pnpm install` in the shell before using
+`./tg`. On aarch64 Linux the shell does not supply an NDK: install one separately if
+available, or use the CI bundle. The complete native C tests still require Linux;
+on macOS, `./tg dev test` needs a separately installed Docker or Podman runtime.
+
+On x86_64 Linux and macOS, `nix build` (or `nix build .#bundle`) builds the release
+device ZIP; `nix build .#site` builds the static site with that ZIP embedded. The site
+uses the default root base path, like `./tg web --build`. The CLI runs from the
+checkout in the dev shell, since its development commands write into the working tree.
+
 Linux, USB access for the browser and adb (`/etc/udev/rules.d/51-dji-goggles.rules`, then
 `sudo udevadm control --reload` and replug):
 
