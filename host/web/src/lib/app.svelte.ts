@@ -86,6 +86,11 @@ class App {
 
   log = (s: string) => { this.lines = [...this.lines.slice(-400), s]; };
 
+  /** What the browser did (USB, ADB, check steps) for the report. The report must stay free of
+   *  serial numbers, so the device label of the "connected" line is masked; the Logs tab shows
+   *  `lines` (the label included). */
+  get hostLog(): string[] { return this.lines.map((l) => l.replace(/^connected \(USB .*\)$/, "connected (goggles)")); }
+
   get healthy() { return isHealthy(this.status); }
   /** running for display: healthy, or the early report says so */
   get running() { return isRunning(this.status); }
@@ -168,9 +173,13 @@ class App {
     try { await (outer ? fn() : holdBusyLock(fn)); } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       if (e instanceof UsbClaimError) this.claimError = e.reason ?? "";
-      else this.error = msg;
+      else this.error = msg;   // also a nested step (a setting saved while a final check runs)
       this.log(`error: ${msg}`);
-    } finally { this.busy = outer; }
+    } finally {
+      this.busy = outer;
+      // a link that could not be opened while an operation ran is tried again now
+      if (!outer && !this.g && this.usb) void this.findLink();
+    }
   }
 
   private setFw(fw: FirmwareInfo | null) {
@@ -217,6 +226,7 @@ class App {
   }
 
   private finding = false;
+  private linkTries = 0;
   private async findLink() {
     if (this.finding) return;
     this.finding = true;
@@ -226,12 +236,19 @@ class App {
           try {
             await this.openLink(this.usb);
             await this.refresh();
+            this.linkTries = 0;
             break;
-          } catch { /* not yet */ }
+          } catch (e) {
+            // once: the log must say why the app is left without a way to the goggles
+            if (this.linkTries++ === 0) this.log(`control link: ${e instanceof Error ? e.message : String(e)}; retrying while nothing else uses USB`);
+          }
         }
         await sleep(2000);
       }
-    } finally { this.finding = false; }
+    } finally {
+      this.finding = false;
+      if (!this.link) this.linkTries = 0;    // the next episode logs its first failure again
+    }
   }
 
   /** ADB for one operation. With the link in use, ADB is connected for it and released right
@@ -248,7 +265,11 @@ class App {
     } finally {
       // also when ADB was the only way in (the mods were stopped): in the tinkerglass mode the
       // link takes over once the mods answer
-      if (this.usb && !this.devMode && (own || !this.link) && await this.tinkerglassDevice()) await this.releaseAdb();
+      if (this.usb && !this.devMode && (own || !this.link)) {
+        if (await this.tinkerglassDevice()) await this.releaseAdb();
+        else if (!this.link && this.status?.usb?.active)
+          this.log("control link: the tinkerglass USB mode is active but no control interface is granted; staying on ADB");
+      }
     }
   }
 
@@ -262,7 +283,8 @@ class App {
     try {
       await this.openLink(this.usb);
       this.status = await this.g!.status();
-    } catch {
+    } catch (e) {
+      this.log(`control link: ${e instanceof Error ? e.message : String(e)}; retrying while the page is open`);
       if (this.status) this.status = { ...this.status, session: { running: false, info: null, health: null } };
       void this.findLink();
     }

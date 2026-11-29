@@ -514,13 +514,16 @@ One primary action per screen ([routes/app](../host/web/src/routes/app/+page.sve
    the health check from the modded UI's age on the goggles' clock, a few seconds for the
    round trips; "estimating" while a part is unknown. At the early report the app switches to
    the overview with a "final health check" bar; a failure after that is reported with the
-   rollback.
+   rollback. Live settings stay editable in that window (the mods run, and a config write
+   touches no `/vendor` file); everything that would change `/vendor` or restart the mods is
+   locked until the check, finalize and arming are done — and looks locked.
 4. **Overview.** Status and chips (connection, firmware, version, power-on start), Restart/Stop,
    then **Start automatically at power-on**: the switch arms or disarms boot start
    (`setBootStart`: the `/cache` trigger and state, no restart), with the rules when it steps
    aside by itself ([bootstart.ts](../host/core/src/bootstart.ts), the same text `tg boot on`
    prints), the last boot and the failed-start counter. Tabs: Mods (settings, uploads), Logs
-   (report), More (pause, developer mode, uninstall, disconnect).
+   (the goggles' log, the PC Display bridge's, this computer's USB/ADB log, the report), More
+   (pause, developer mode, uninstall, disconnect).
 
 While the connected goggles run an untested or unknown firmware, every page shows a sticky
 warning ([firmware.ts](../host/web/src/lib/firmware.ts)). Saving a setting that needs a reload
