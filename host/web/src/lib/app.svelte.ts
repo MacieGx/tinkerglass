@@ -15,7 +15,7 @@ import { sleep, type Device } from "#core/device.ts";
 import { tgd, isHealthy, reboot as rebootGoggles, suspect, type TgdStatus } from "#core/tgd.ts";
 import { enterUsbMode, install, maybeEnterUsbMode, readStatus, reloadSession, setBootStart, setSafeMode, startSession, uninstall, type SessionOpts, type SessionResult } from "#core/install.ts";
 import { AdbGoggles, LinkGoggles, dataPath, type Goggles } from "#core/goggles.ts";
-import { CAPABILITY, ROLE, TOPIC, USB_CLASS, USB_PROTOCOL, USB_SUBCLASS, connectControl, type ControlLink, type LinkEvent } from "#core/link.ts";
+import { Capability, Role, Topic, USB_CLASS, USB_PROTOCOL, USB_SUBCLASS, connectControl, type ControlLink, type LinkEvent } from "#core/link.ts";
 import { isCore } from "#core/manifest.ts";
 import { detectLegacy, type LegacyInstall } from "#core/legacy.ts";
 import { defaultSelection, updateFor, type Update } from "#core/plan.ts";
@@ -224,19 +224,19 @@ class App {
   /** Hello on control 0, then the status and settings events. Throws when nothing answers
    *  (the mods are not running). */
   private async openLink(d: USBDevice) {
-    const link = await connectControl(d, 0, ROLE.WEB_APP, `tinkerglass web app ${SOURCE}`);
+    const link = await connectControl(d, 0, Role.WEB_APP, `tinkerglass web app ${SOURCE}`);
     this.usb = d;
     this.link = link;
     this.g = new LinkGoggles(link);
     link.onEvent((e) => this.onLinkEvent(link, e));
-    if (link.can(CAPABILITY.EVENTS)) await link.subscribe([TOPIC.STATUS, TOPIC.CONFIG]);
+    if (link.can(Capability.EVENTS)) await link.subscribe([Topic.STATUS, Topic.CONFIG]);
     this.log(`control link: tinkerglass ${link.welcome?.version ?? "?"} on control 0`);
   }
 
   private onLinkEvent(link: ControlLink, e: LinkEvent) {
     if (link !== this.link) return;
-    if (e.type === "status") void this.refresh().catch(() => {});
-    else if (e.type === "config") this.configTick++;
+    if (e.$case === "status") void this.refresh().catch(() => {});
+    else if (e.$case === "config") this.configTick++;
     else this.linkGone();
   }
 

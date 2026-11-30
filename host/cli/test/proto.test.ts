@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { CONTROL, PROTO, PROTO_GENERATED, PROTO_OPTIONS, PROTO_OUT, SCHEMAS, protoHash, protoStatus } from "../src/genproto.ts";
+import { CONTROL, PROTO, PROTO_GENERATED, PROTO_OPTIONS, PROTO_OUT, SCHEMAS, generatedFiles, protoHash, protoStatus } from "../src/genproto.ts";
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const TMP = mkdtempSync(join(tmpdir(), "proto-"));
@@ -14,7 +14,7 @@ after(() => rmSync(TMP, { recursive: true, force: true }));
 /** A copy of just the files protoStatus looks at. */
 function copy(): string {
   const root = mkdtempSync(join(TMP, "r-"));
-  for (const f of SCHEMAS.flatMap((s) => [s.proto, s.options, ...s.generated.map((g) => `${s.out}/${g}`)])) {
+  for (const f of SCHEMAS.flatMap((s) => [s.proto, s.options, ...generatedFiles(s)])) {
     mkdirSync(dirname(join(root, f)), { recursive: true });
     cpSync(join(REPO, f), join(root, f));
   }
@@ -50,6 +50,15 @@ test("a missing generated file is reported", () => {
   const s = protoStatus(a);
   assert.equal(s.current, false);
   assert.match(s.problem ?? "", /missing/);
+});
+
+test("a TypeScript file that does not belong to the schema is reported", () => {
+  const a = copy();
+  const p = join(a, CONTROL.ts!.out, CONTROL.ts!.file);
+  writeFileSync(p, readFileSync(p, "utf8").replace(/sha256 [0-9a-f]+/, `sha256 ${"0".repeat(64)}`));
+  const s = protoStatus(a);
+  assert.equal(s.current, false);
+  assert.match(s.problem ?? "", /tinkerglass-control\.ts does not belong/);
 });
 
 test("the control schema is checked too", () => {

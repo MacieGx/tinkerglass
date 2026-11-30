@@ -258,8 +258,9 @@ the only interface with its own purpose. DJI's RNDIS is left out: the controller
 
 `core.link` (`tinkerglass_link`, started by `tgd` with every session) serves control 0 and 1 with
 the protocol of [contract/tinkerglass-control.proto](../contract/tinkerglass-control.proto)
-(protobuf in a small frame, one message per bulk transfer; nanopb on the goggles, a hand-written
-client in [link.ts](../host/core/src/link.ts), prost in eyepiece-pc). It is what a client uses
+(protobuf in a small frame, one message per bulk transfer; nanopb on the goggles, ts-proto's
+generated code under [link.ts](../host/core/src/link.ts), prost in eyepiece-pc; `./tg dev proto`
+regenerates both). It is what a client uses
 for everything a user sees or changes; ADB stays for what needs a root shell.
 
 | Request | What it does |

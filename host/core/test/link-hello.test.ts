@@ -4,20 +4,20 @@
 // last status because the health poll never counted a failure.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ControlLink, ROLE, type Pipe } from "../src/link.ts";
+import { ControlLink, Role, type Pipe } from "../src/link.ts";
 
 const never = () => new Promise<never>(() => {});
 
 test("hello gives up when the write never completes", async () => {
   const pipe: Pipe = { send: never, recv: never, close: async () => {} };
   const t0 = Date.now();
-  await assert.rejects(new ControlLink(pipe).hello(ROLE.WEB_APP, "test", 200), /write to the control interface never completed/);
+  await assert.rejects(new ControlLink(pipe).hello(Role.WEB_APP, "test", 200), /write to the control interface never completed/);
   assert.ok(Date.now() - t0 < 1500, "within the timeout, not after it");
 });
 
 test("hello gives up when nothing answers after the write", async () => {
   const pipe: Pipe = { send: async () => {}, recv: never, close: async () => {} };
-  await assert.rejects(new ControlLink(pipe).hello(ROLE.WEB_APP, "test", 200), /took the hello but did not answer/);
+  await assert.rejects(new ControlLink(pipe).hello(Role.WEB_APP, "test", 200), /took the hello but did not answer/);
 });
 
 test("a status request gives up when the write never completes", async () => {

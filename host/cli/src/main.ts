@@ -40,7 +40,7 @@ register(`${DEV}build`, {
 });
 
 register(`${DEV}proto`, {
-  summary: "regenerate the protobuf code (nanopb) of the PC Display bridge and the control link; --from=<eyepiece-pc checkout> takes that repository's bridge schema first",
+  summary: "regenerate the protobuf code of the PC Display bridge (nanopb) and the control link (nanopb, ts-proto); --from=<eyepiece-pc checkout> takes that repository's bridge schema first",
   usage: "tg dev proto [--from=dir]",
   run: async (a, out) => {
     const from = a.flags.get("from");
