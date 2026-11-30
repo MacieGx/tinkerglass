@@ -278,6 +278,13 @@ changed; the client asks for the new state. Each interface has its own event thr
 that stops reading holds up only its own events. The link exists only while a session runs: a
 client takes silence on control 0 as "the mods are not running".
 
+Events are not a heartbeat: they fire on a change, not repeatedly. The web app therefore reads the
+status again every 5 s while it is connected, and WebUSB's `disconnect` event covers a pulled cable
+at once. Two failed reads in a row (one is a hiccup; over ADB the transport is reconnected first)
+mark the connection lost: the overview then says so instead of showing the last sighting, and offers
+Reconnect. The goggles coming back on USB, or that button, picks them up again — the link if the
+mods answer, else ADB, which can also read the status of a stopped session.
+
 What stays ADB: install, update, uninstall, start and stop, start at power-on, the kill switch,
 the support report (it includes the kernel's SELinux denials), the root terminal and the remote
 screen. The web app connects ADB for such a step and releases it right after; `tg` always uses

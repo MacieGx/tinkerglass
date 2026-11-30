@@ -17,10 +17,11 @@
     text = source === "bridge" ? await g.tail(devPath("run", "pcdisplay/bridge.log"), 400) : await app.deviceLog(600);
   }
   // the browser's own log needs no connection: it is what shows why there is none
-  $effect(() => { void source; void app.g; void app.lines; load(); });
+  // a lost connection makes these fail: the overview says why, the log just stays as it is
+  $effect(() => { void source; void app.g; void app.lines; void load().catch(() => {}); });
   $effect(() => {
     if (!follow || source === "pc") return;
-    const t = setInterval(load, 3000);
+    const t = setInterval(() => void load().catch(() => {}), 3000);
     return () => clearInterval(t);
   });
 

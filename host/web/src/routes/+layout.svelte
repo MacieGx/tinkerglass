@@ -19,7 +19,7 @@
   const fwWarn = $derived(firmwareWarning(connection.fw, connection.connected));
   const here = (p: string) => page.url.pathname.endsWith(p) ? "page" : undefined;
   // the app's state is in this bundle anyway (UpdateNotice); the header shows whether the mods run
-  const running = $derived(connection.connected && app.running);
+  const running = $derived(connection.connected && app.running && !app.lost);
 </script>
 
 <svelte:head>

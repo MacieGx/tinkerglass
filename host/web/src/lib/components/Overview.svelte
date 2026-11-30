@@ -14,8 +14,9 @@
   import { formatKb, sdCard, type SystemInfo } from "#core/sysinfo.ts";
 
   const s = $derived(app.status);
+  // lost: the page has no connection (what `s` says is the last sighting); the goggles keep going
   const phase = $derived(
-    !s?.session.running ? (s?.disabled ? "paused" : "stopped") : app.running ? "running" : "starting",
+    app.lost ? "lost" : !s?.session.running ? (s?.disabled ? "paused" : "stopped") : app.running ? "running" : "starting",
   );
   const installedMods = $derived(
     (s?.mods ?? []).filter((m) => m.kind !== "core").map((m) => ({
@@ -55,7 +56,7 @@
     return () => { live = false; };
   });
   const sd = $derived(info ? sdCard(info.disks) : null);
-  const titles = { running: "Mods are running", starting: "Mods are starting", paused: "Mods are paused", stopped: "Mods are stopped" };
+  const titles = { running: "Mods are running", starting: "Mods are starting", paused: "Mods are paused", stopped: "Mods are stopped", lost: "Lost the goggles" };
 </script>
 
 <div class="stack">
@@ -66,7 +67,10 @@
         <div class="stack tight">
           <h2>{titles[phase]}</h2>
           <p class="muted">
-            {#if phase === "running" && app.finalCheck}Find them in the goggles' menu. For about half a minute they are being watched; if they crash, {app.op?.kind === "update" ? "the previous version comes back by itself" : "the goggles go back to their normal menu"}.
+            {#if phase === "lost"}The page lost its connection to the goggles (the cable, the USB port,
+            or another program took them over). The mods keep running on them, and this page picks
+            them up again by itself once they are back.
+            {:else if phase === "running" && app.finalCheck}Find them in the goggles' menu. For about half a minute they are being watched; if they crash, {app.op?.kind === "update" ? "the previous version comes back by itself" : "the goggles go back to their normal menu"}.
             {:else if phase === "running"}Find them in the goggles' menu{s?.ram ? " until the goggles restart (this is a try)" : app.bootState === "on" ? ", now and after every power-on" : " until you switch the goggles off"}.
             {:else if phase === "starting"}The goggles' menu is restarting with the mods.
             {:else if phase === "paused"}Start at power-on is set to never (<code>tg boot never</code>): no mods start, here or at power-on.
@@ -77,6 +81,8 @@
       <div class="row acts">
         {#if app.busy}
           <span class="muted small" role="status">{app.busy}…</span>
+        {:else if phase === "lost"}
+          <button class="primary" onclick={app.reconnect}><Icon name="plug" size={18} /> Reconnect</button>
         {:else if phase === "paused"}
           <button class="primary" onclick={() => app.safeMode(false)}><Icon name="play" size={18} /> Resume mods</button>
         {:else if phase === "stopped"}
@@ -95,7 +101,10 @@
         {@const low = sd.freeKb < sd.totalKb * 0.05}
         <span class="chip" class:warn={low} title="SD card: {formatKb(sd.freeKb)} free of {formatKb(sd.totalKb)}"><Icon name={low ? "alert" : "check"} size={15} /> SD {formatKb(sd.freeKb)} free</span>
       {/if}
-      <span class="chip conn" title={app.link ? "Over the control link: no ADB in use" : "Over ADB"}><Icon name="plug" size={15} /> USB{app.dev ? " · ADB" : ""}
+      <span class="chip conn" class:warn={app.lost}
+        title={app.lost ? "No answer right now: the cable, this computer's USB port or another program on it. Nothing on the goggles changes."
+          : app.link ? "Over the control link: no ADB in use" : "Over ADB"}>
+        <Icon name={app.lost ? "unlink" : "plug"} size={15} /> USB{app.lost ? " · no answer" : app.dev ? " · ADB" : ""}
         <button class="link" onclick={app.disconnect} disabled={!!app.busy}
           title="Lets go of USB/ADB so other programs can use the goggles. Nothing on them changes.">Disconnect</button></span>
       {#if app.usbStock}
@@ -226,7 +235,8 @@
   .status.running { --tone: var(--ok); border-color: color-mix(in srgb, var(--ok) 30%, var(--line)); }
   .status.starting { --tone: var(--accent); border-color: color-mix(in srgb, var(--accent) 30%, var(--line)); }
   .status.starting::before { background: var(--grad); }
-  .status.paused { --tone: var(--warn); border-color: color-mix(in srgb, var(--warn) 30%, var(--line)); }
+  .status.paused, .status.lost { --tone: var(--warn); border-color: color-mix(in srgb, var(--warn) 30%, var(--line)); }
+  .lost .state { background: var(--warn-soft); color: var(--warn); }
   .lead { display: flex; gap: 16px; align-items: center; min-width: 0; flex: 1 1 320px; }
   .state { display: inline-grid; place-items: center; width: 48px; height: 48px; border-radius: 50%; flex: none; background: var(--surface-2); color: var(--muted); }
   .running .state { background: var(--ok-soft); color: var(--ok); box-shadow: 0 0 0 6px color-mix(in srgb, var(--ok) 10%, transparent), 0 0 24px color-mix(in srgb, var(--ok) 30%, transparent); }
