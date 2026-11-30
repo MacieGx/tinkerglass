@@ -285,6 +285,12 @@ mark the connection lost: the overview then says so instead of showing the last 
 Reconnect. The goggles coming back on USB, or that button, picks them up again — the link if the
 mods answer, else ADB, which can also read the status of a stopped session.
 
+The status also carries the goggles' own battery (`tgd`'s JSON, so `tg status`, the web app's chip
+and every link client see it). Its only source is the pack's MCU: dji_sys logs its report about
+every two seconds (`DUSS7F ... real_soc:97,bat_on_charge:0,...,temperature:250,...`), and `tgd`
+parses the tail of that log — there is no `/sys/class/power_supply` and no battery service on this
+build. Both the session's domain and the ADB shell may read the log (measured).
+
 What stays ADB: install, update, uninstall, start and stop, start at power-on, the kill switch,
 the support report (it includes the kernel's SELinux denials), the root terminal and the remote
 screen. The web app connects ADB for such a step and releases it right after; `tg` always uses
@@ -325,7 +331,10 @@ settings app `core.settings` (More → tinkerglass settings; `background` is the
 of them live). The host writes the settings schema into the installed version (`settings`), the app
 saves to `config/<id>.conf` and, after a change, asks `tgd` to reload the UI (`run/reload.req`).
 A setting marked `"live"` in `mod.json` skips the reload: its mod notices the change itself, so a
-choice can be heard or seen at once.
+choice can be heard or seen at once. The list ends with what acts on tinkerglass itself, not on a
+mod's settings: reboot the goggles, stop the mods until the next power-on (`run/stop.req`), and
+turn tinkerglass off for good (the kill switch, `state/disabled`, then the same stop). All three
+end the app; the session does the rest.
 
 ### Settings: one schema, one writer
 

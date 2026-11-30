@@ -274,6 +274,16 @@ register("stop", {
   },
 });
 
+register("reboot", {
+  summary: "reboot the goggles (the running session does it: init refuses that to the ADB shell)",
+  usage: "tg reboot",
+  run: async (a, out) => {
+    const r = await tgd(await connectDevice(serial(a)), "power reboot");
+    out(r.ok ? "the goggles are rebooting" : `failed: ${r.error}`, r);
+    return r.ok ? 0 : 1;
+  },
+});
+
 register("rollback", {
   summary: "swap back to the previous version (if one is kept); tg start runs it",
   usage: "tg rollback [--permissive]",

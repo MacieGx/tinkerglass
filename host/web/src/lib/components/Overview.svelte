@@ -35,6 +35,7 @@
   const hash = typeof location !== "undefined" ? location.hash.slice(1) : "";
   let tab = $state<"mods" | "logs" | "more">(hash === "logs" || hash === "more" ? hash : "mods");
   let confirmRemove = $state(false);
+  let confirmReboot = $state(false);
   const fwOk = $derived(app.fw?.status === "supported");
 
   const without = (id: string) => app.install(installedMods.map((m) => m.id).filter((x) => x !== id), { ram: false });
@@ -90,6 +91,7 @@
         {:else}
           <button onclick={app.restart}><Icon name="refresh" size={18} /> Restart</button>
           <button onclick={app.stop}><Icon name="stop" size={18} /> Stop</button>
+          <button onclick={() => (confirmReboot = true)} title="Restarts the goggles themselves: the mods come back as they are."><Icon name="power" size={18} /> Reboot</button>
         {/if}
       </div>
     </div>
@@ -97,6 +99,12 @@
     <div class="chips">
       <span class="chip" class:warn={!fwOk}><Icon name={fwOk ? "check" : "alert"} size={15} /> Firmware {app.fw?.version ?? "unknown"}{fwOk ? "" : " · untested"}</span>
       <span class="chip"><Icon name="chip" size={15} /> tinkerglass {s?.version ?? ""}{s?.ram ? " · try" : ""}</span>
+      {#if s?.battery}
+        {@const b = s.battery}
+        {@const temp = (b.temp_c10 / 10).toFixed(1)}
+        <span class="chip" class:warn={b.soc <= 15 && !b.charging}
+          title="The goggles' own battery: {b.soc} %{b.charging ? ", charging" : ""}, {temp} °C (the pack's MCU report)"><Icon name={b.charging ? "bolt" : "goggles"} size={15} /> {b.soc} %{b.charging ? " · charging" : ""}</span>
+      {/if}
       {#if sd}
         {@const low = sd.freeKb < sd.totalKb * 0.05}
         <span class="chip" class:warn={low} title="SD card: {formatKb(sd.freeKb)} free of {formatKb(sd.totalKb)}"><Icon name={low ? "alert" : "check"} size={15} /> SD {formatKb(sd.freeKb)} free</span>
@@ -114,6 +122,19 @@
     </div>
     <BootStart />
   </div>
+
+  {#if confirmReboot}
+    <div class="note warn">
+      <Icon name="power" />
+      <strong>Reboot the goggles?</strong>
+      <span>They restart with the mods as they are now (about a minute). The connection drops in
+        the meantime; this page picks them up again by itself.</span>
+      <div class="row">
+        <button class="primary" onclick={() => { confirmReboot = false; app.reboot(); }} disabled={!!app.busy}>Reboot now</button>
+        <button class="ghost" onclick={() => (confirmReboot = false)}>Cancel</button>
+      </div>
+    </div>
+  {/if}
 
   {#if app.progress && app.op && (app.op.kind === "restart" || app.op.kind === "save")}<Working compact />{/if}
 
