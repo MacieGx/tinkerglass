@@ -105,7 +105,7 @@ export class ControlLink {
   private reader = new FrameReader();
   private queue: Uint8Array[] = [];
   private nextId = 1;
-  private pending = new Map<number, (r: Response) => void>();
+  private pending = new Map<number, { ok: (r: Response) => void; fail: (e: Error) => void }>();
   private listeners = new Set<(e: LinkEvent) => void>();
   private pumping = false;
   private closed = false;
@@ -135,13 +135,17 @@ export class ControlLink {
           const m = (await this.next()).body;
           if (m?.$case === "response") {
             const done = this.pending.get(m.value.id);
-            if (done) { this.pending.delete(m.value.id); done(m.value); }
+            if (done) { this.pending.delete(m.value.id); done.ok(m.value); }
           } else if (m?.$case === "event" && m.value.body) {
             for (const l of this.listeners) l(m.value.body);
           }
         }
       } catch (e) {
         this.lost = e instanceof Error ? e : new Error(String(e));
+        // requests in flight can't be answered any more: fail them now, not at their timeout
+        const gone = new LinkError(`the control link is gone: ${this.lost.message}`);
+        for (const p of this.pending.values()) p.fail(gone);
+        this.pending.clear();
         if (!this.closed) for (const l of this.listeners) l({ $case: "closing", value: { reason: this.lost.message } });
       }
     })();
@@ -184,11 +188,9 @@ export class ControlLink {
   private async request(body: Request["body"], timeoutMs: number): Promise<Response> {
     if (this.lost) throw new LinkError(`the control link is gone: ${this.lost.message}`);
     const id = this.nextId++;
-    const wait = new Promise<Response>((ok) => this.pending.set(id, ok));
-    // the write is inside the timeout too: with the USB mode on but nothing serving the
-    // interface (mods stopped or uninstalled) the bulk write itself never completes, and a
-    // status poll that waited for it would never count a failure (see hello())
-    const exchange = (async () => { await this.pipe.send(send({ body: { $case: "request", value: { id, body } } })); return await wait; })();
+    const wait = new Promise<Response>((ok, fail) => this.pending.set(id, { ok, fail }));
+    wait.catch(() => {});
+    const exchange = this.pipe.send(send({ body: { $case: "request", value: { id, body } } })).then(() => wait);
     try {
       return await withTimeout(exchange, timeoutMs, "the goggles did not answer the request in time");
     } finally {
