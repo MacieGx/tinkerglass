@@ -439,7 +439,7 @@ class App {
    *  Two misses in a row (a single one is a hiccup) mark the connection lost; the goggles
    *  coming back on USB, or the Reconnect button, picks it up again. */
   private async healthTick() {
-    if (this.busy || this.disconnected || this.lost || !this.usb) return;
+    if (this.busy || this.disconnected || this.lost || this.restoring || !this.usb) return;
     // with neither a link nor ADB there is nothing to ask: findLink is re-opening the link
     if (!this.link && !this.dev) return;
     const ask = async () => {
@@ -448,11 +448,28 @@ class App {
     };
     try { await ask(); this.healthFails = 0; return; } catch { /* counted below */ }
     if (++this.healthFails < 2) return;
+    // A link that stopped answering is a session that stopped (mods stopped, crashed or
+    // disabled elsewhere), or a dead transport. Drop it and let restore() try the link again,
+    // then ADB, which can read the status also when nothing runs: the overview then shows the
+    // stopped session instead of the last sighting. It says lost only if neither answers.
+    if (this.link) {
+      await this.link.close().catch(() => {});
+      this.link = null;
+      this.g = null;
+      this.healthFails = 0;
+      await this.restore();
+      if (!this.link && !this.dev) this.markLost();
+      return;
+    }
     // an ADB transport often just needs a new connection (adbd restarted, the goggles
     // re-enumerated): try that before calling it lost
-    if (!this.link && this.dev) {
+    if (this.dev) {
       try { await this.dev.reconnect(); await ask(); this.healthFails = 0; return; } catch { /* lost */ }
     }
+    this.markLost();
+  }
+
+  private markLost() {
     this.lost = true;
     this.healthFails = 0;
     this.log("the goggles stopped answering; waiting for them to come back");

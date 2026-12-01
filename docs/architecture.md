@@ -280,10 +280,11 @@ client takes silence on control 0 as "the mods are not running".
 
 Events are not a heartbeat: they fire on a change, not repeatedly. The web app therefore reads the
 status again every 5 s while it is connected, and WebUSB's `disconnect` event covers a pulled cable
-at once. Two failed reads in a row (one is a hiccup; over ADB the transport is reconnected first)
-mark the connection lost: the overview then says so instead of showing the last sighting, and offers
-Reconnect. The goggles coming back on USB, or that button, picks them up again — the link if the
-mods answer, else ADB, which can also read the status of a stopped session.
+at once. Two failed reads in a row (one is a hiccup) drop a control link that stopped answering and
+read the status over ADB, which also works when nothing runs: a session that was stopped or disabled
+elsewhere then shows as stopped, not as the last sighting. An ADB transport is reconnected first. If
+neither answers, the connection is lost: the overview says so and offers Reconnect. The goggles
+coming back on USB, or that button, picks them up again — the link if the mods answer, else ADB.
 
 The status also carries the goggles' own battery (`tgd`'s JSON, so `tg status`, the web app's chip
 and every link client see it). Its only source is the pack's MCU: dji_sys logs its report about
