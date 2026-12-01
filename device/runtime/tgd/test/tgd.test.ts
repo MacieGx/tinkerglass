@@ -513,7 +513,20 @@ describe("boot", () => {
       tgd(r, "stop");
       await exited(c);
     }
-    assert.equal(read(r, "data/vendor/tinkerglass/state/attempts").trim(), "1", "a stop before stable keeps it counted");
+    assert.equal(read(r, "data/vendor/tinkerglass/state/attempts").trim(), "0", "a host's stop is not a failed start");
+    assert.match(read(r, "data/vendor/tinkerglass/state/last_boot"), /stopped from a host/);
+  });
+
+  test("a host's stop before the boot is healthy resolves the attempt too", async () => {
+    const r = makeRoot();
+    installArmed(r);
+    r.env.TG_TEST_HEALTH_MS = "60000";
+    const c = session(r, "boot");
+    await until(() => read(r, "ui.log").includes("start"));
+    assert.equal(read(r, "data/vendor/tinkerglass/state/attempts").trim(), "1");
+    tgd(r, "stop");
+    await exited(c);
+    assert.equal(read(r, "data/vendor/tinkerglass/state/attempts").trim(), "0");
   });
 
   test("an orderly shutdown (SIGTERM) after a healthy start resolves the attempt", async () => {

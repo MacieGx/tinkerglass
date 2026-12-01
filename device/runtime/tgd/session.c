@@ -643,15 +643,16 @@ int cmd_session(int boot, int detach) {
             cores_term_link(&cores);  /* no app starts from a host from here on */
             stop_apps();       /* before the hub (they are its clients) and the UI */
             cores_term(&cores);    /* the hub stops its hardware while the UI is handed back */
-            /* An orderly power-off (init's SIGTERM, or ours) after a healthy start: the boot was
-             * fine, the user just switched off early. A panic or a hard reset sends nothing, so
-             * those stay counted. */
+            /* Not a failed start: a host's request (someone is in control), or init's SIGTERM
+             * after a healthy start (switched off early). A panic or a hard reset sends nothing,
+             * so those stay counted. */
             if (!g_term && !power) let_ui_settle(proc_age_ms(child), "the modded UI");
-            if ((g_term || power) && boot_ok_at) {
+            int from_host = !g_term;
+            if (boot && (boot_ok_at || (from_host && !healthy))) {
                 boot_ok_at = 0;
                 statef(p, sizeof p, TG_FILE_ATTEMPTS);
                 tgc_write_long(p, 0);
-                set_last_boot("ok (shut down before the stable period)");
+                set_last_boot(from_host ? "ok (stopped from a host)" : "ok (shut down before the stable period)");
             }
             /* Init kills a host-started session without SIGTERM (measured), so our part stops
              * above; the UI stays and takes the shutdown like the stock one. */
@@ -690,11 +691,11 @@ int cmd_session(int boot, int detach) {
             cores_finish(&cores);
             if (boot) {
                 /* the boot itself went fine; what follows is a host's update */
-                if (boot_ok_at) {
+                if (boot_ok_at || !healthy) {
                     boot_ok_at = 0;
                     statef(p, sizeof p, TG_FILE_ATTEMPTS);
                     tgc_write_long(p, 0);
-                    set_last_boot("ok (updated before the stable period)");
+                    set_last_boot("ok (updated from a host)");
                 }
                 boot = 0;
                 mode = "start";
