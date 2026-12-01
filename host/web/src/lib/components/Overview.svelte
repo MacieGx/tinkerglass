@@ -80,18 +80,16 @@
         </div>
       </div>
       <div class="row acts">
-        {#if app.busy}
-          <span class="muted small" role="status">{app.busy}…</span>
-        {:else if phase === "lost"}
-          <button class="primary" onclick={app.reconnect}><Icon name="plug" size={18} /> Reconnect</button>
+        {#if phase === "lost"}
+          <button class="primary" onclick={app.reconnect} disabled={!!app.busy}><Icon name="plug" size={18} /> Reconnect</button>
         {:else if phase === "paused"}
-          <button class="primary" onclick={() => app.safeMode(false)}><Icon name="play" size={18} /> Resume mods</button>
+          <button class="primary" onclick={() => app.safeMode(false)} disabled={!!app.busy}><Icon name="play" size={18} /> Resume mods</button>
         {:else if phase === "stopped"}
-          <button class="primary" onclick={app.start}><Icon name="play" size={18} /> Start mods</button>
+          <button class="primary" onclick={app.start} disabled={!!app.busy}><Icon name="play" size={18} /> Start mods</button>
         {:else}
-          <button onclick={app.restart}><Icon name="refresh" size={18} /> Restart</button>
-          <button onclick={app.stop}><Icon name="stop" size={18} /> Stop</button>
-          <button onclick={() => (confirmReboot = true)} title="Restarts the goggles themselves: the mods come back as they are."><Icon name="power" size={18} /> Reboot</button>
+          <button onclick={app.restart} disabled={!!app.busy}><Icon name="refresh" size={18} /> Restart</button>
+          <button onclick={app.stop} disabled={!!app.busy}><Icon name="stop" size={18} /> Stop</button>
+          <button onclick={() => (confirmReboot = true)} disabled={!!app.busy} title="Restarts the goggles themselves: the mods come back as they are."><Icon name="power" size={18} /> Reboot</button>
         {/if}
       </div>
     </div>

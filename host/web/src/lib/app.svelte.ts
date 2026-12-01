@@ -72,6 +72,10 @@ class App {
   /** set when WebUSB cannot claim the DUML interface (Connect shows the combined driver/udev help box) */
   claimError = $state<string | null>(null);
   busy = $state<string | null>(null);
+  /** the mod that was saved last: its card shows "Saved" in place of "Auto-saves" for a moment
+   *  (the pill keeps its width, so nothing moves) */
+  savedFor = $state<string | null>(null);
+  private savedTimer: ReturnType<typeof setTimeout> | undefined;
   /** progress of the operation that is running (install, try, update, restart, save) */
   progress = $state<Timeline | null>(null);
   /** what that operation is, for the progress view */
@@ -640,12 +644,20 @@ class App {
     if (!r.reload || !this.status?.session.running) return;
     await this.watched("save", "Applying the settings",
       () => this.link ? this.reloaded(before) : reloadSession(this.dev!, this.session()));
-  });
+  }).then(() => { if (!this.error) this.flashSaved(mod); });
 
   /** A mod's data file (the background picture): the mod sees it at once, no restart. */
   setData = (mod: string, file: string, data: Uint8Array) => this.guard("Uploading", async () => {
     await this.g!.writeFile(dataPath(mod, file), data);
-  });
+  }).then(() => { if (!this.error) this.flashSaved(mod); });
+
+  /** Say "Saved" in the mod card's pill for a moment. The card swaps the text in place, so no
+   *  layout changes; there is no "saving…" line that appears and moves the page. */
+  private flashSaved(mod: string) {
+    this.savedFor = mod;
+    clearTimeout(this.savedTimer);
+    this.savedTimer = setTimeout(() => { this.savedFor = null; }, 500);
+  }
 
   removeData = (mod: string, file: string) => this.guard("Deleting", async () => {
     await this.g!.removeFile(dataPath(mod, file));

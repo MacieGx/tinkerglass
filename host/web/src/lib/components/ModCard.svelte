@@ -38,6 +38,8 @@
   const saveMode = $derived<"dirty" | "manual" | "auto" | "session">(
     dirty ? "dirty" : hasManual ? "manual" : hasConfig || hasData ? "auto" : "session",
   );
+  // a save of this mod just finished: the pill says "Saved" in place for a moment (no extra row)
+  const justSaved = $derived(app.savedFor === id);
   const iconName = $derived<IconName>(id === "pcdisplay" ? "monitor" : id === "background" ? "image" : id === "sounds" ? "bolt" : "puzzle");
 
   // as the goggles store them (they check each value against the installed schema)
@@ -101,6 +103,8 @@
     <div class="save-pill">
       {#if saveMode === "dirty"}
         <span class="pill warn">Unsaved changes</span>
+      {:else if justSaved}
+        <span class="pill ok"><Icon name="check" size={14} /> Saved</span>
       {:else if saveMode === "auto"}
         <span class="pill ok">Auto-saves</span>
       {:else if saveMode === "manual"}
@@ -201,6 +205,9 @@
   h3 { font-size: 18px; }
   h3 + .muted { font-weight: 500; }
   .tight { gap: 5px; }
+  /* the save state swaps text in place: the pill keeps its width, so nothing moves */
+  .save-pill { display: flex; justify-content: flex-end; }
+  .save-pill .pill { min-width: 8em; justify-content: center; }
   .fields { gap: 14px; }
   .field { display: grid; gap: 4px; max-width: 460px; }
   label.small { display: grid; gap: 5px; font-weight: 560; }

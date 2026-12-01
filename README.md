@@ -2,13 +2,13 @@
 
 **Browser-managed mod platform for the DJI Goggles 3** — install, configure, and run mods over USB without modifying stock system partitions.
 
-<p align="center">
-  <a href="https://tinkerglass-org.github.io/tinkerglass/app/"><b>▶&nbsp;&nbsp;Launch the Web App&nbsp;&nbsp;◀</b></a>
-  <br>
-  <sub>Install and manage mods from Chrome or Edge over USB (desktop or Android). Nothing to download.</sub>
-</p>
+<h2 align="center"><a href="https://tinkerglass-org.github.io/tinkerglass/app/">Launch the Web App</a></h2>
 
-# <p align="center"><a href="https://tinkerglass-org.github.io/tinkerglass/app/">⚡ tinkerglass-org.github.io/tinkerglass/app</a></p>
+<p align="center">
+  <code>tinkerglass-org.github.io/tinkerglass/app</code>
+  <br>
+  <sub>Chrome or Edge over USB (desktop or Android) · nothing to download</sub>
+</p>
 
 > [!WARNING]
 > **Experimental software.** tinkerglass is in early development and is not affiliated with, authorized, or endorsed by DJI. Validated on firmware `01.00.1600`; use at your own risk. See [docs/safety.md](docs/safety.md) for hardware validation status.
