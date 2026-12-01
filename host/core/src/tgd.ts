@@ -109,10 +109,15 @@ export async function start(dev: Device, log?: (s: string) => void, enforce?: Fi
   }
 }
 
-/** Reboot the goggles: the running session does it (init refuses sys.powerctl to the ADB
- * shell), so this only asks and returns; the USB connection goes away with the reboot. */
+/** Reboot the goggles. The running session does it (init refuses it to the ADB shell). */
 export async function reboot(dev: Device): Promise<void> {
   const r = await tgd(dev, "power reboot");
+  if (!r.ok) throw new Error(r.error);
+}
+
+/** Switch the goggles off as the power button does (tgd_power_off). */
+export async function powerOff(dev: Device): Promise<void> {
+  const r = await tgd(dev, "power off");
   if (!r.ok) throw new Error(r.error);
 }
 
