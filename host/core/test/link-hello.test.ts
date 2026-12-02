@@ -54,8 +54,12 @@ test("a request gives up when its write never completes", async () => {
 });
 
 test("a request fails as soon as the link is lost", async () => {
+  let sends = 0;
   let lose!: (e: Error) => void;
-  const link = linkWith(async () => {}, () => new Promise((_, no) => { lose = no; }));
+  const link = linkWith(
+    () => (sends++ ? never() : Promise.resolve()),
+    () => new Promise((_, no) => { lose = no; }),
+  );
   await link.hello(Role.CLI, "test", 200);
   const t0 = Date.now();
   const pending = link.status();

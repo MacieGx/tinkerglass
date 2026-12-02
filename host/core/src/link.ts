@@ -190,7 +190,10 @@ export class ControlLink {
     const id = this.nextId++;
     const wait = new Promise<Response>((ok, fail) => this.pending.set(id, { ok, fail }));
     wait.catch(() => {});
-    const exchange = this.pipe.send(send({ body: { $case: "request", value: { id, body } } })).then(() => wait);
+    const exchange = Promise.all([
+      this.pipe.send(send({ body: { $case: "request", value: { id, body } } })),
+      wait,
+    ]).then(([, response]) => response);
     try {
       return await withTimeout(exchange, timeoutMs, "the goggles did not answer the request in time");
     } finally {
