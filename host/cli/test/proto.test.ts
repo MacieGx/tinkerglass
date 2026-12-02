@@ -1,11 +1,11 @@
 // protobuf schemas (the PC Display bridge, the control link): the committed nanopb code belongs to the committed schema.
 import assert from "node:assert/strict";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { CONTROL, PROTO, PROTO_GENERATED, PROTO_OPTIONS, PROTO_OUT, SCHEMAS, generatedFiles, protoHash, protoStatus } from "../src/genproto.ts";
+import { CONTROL, PROTO, PROTO_GENERATED, PROTO_OPTIONS, PROTO_OUT, SCHEMAS, generatedFiles, generateProtoTs, protoHash, protoStatus } from "../src/genproto.ts";
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const TMP = mkdtempSync(join(tmpdir(), "proto-"));
@@ -59,6 +59,21 @@ test("a TypeScript file that does not belong to the schema is reported", () => {
   const s = protoStatus(a);
   assert.equal(s.current, false);
   assert.match(s.problem ?? "", /tinkerglass-control\.ts does not belong/);
+});
+
+test("TypeScript-only generation restores an edited body without changing nanopb files", () => {
+  const a = copy();
+  symlinkSync(join(REPO, "node_modules"), join(a, "node_modules"), "junction");
+  const ts = `${CONTROL.ts!.out}/${CONTROL.ts!.file}`;
+  const p = join(a, ts);
+  const original = readFileSync(p, "utf8");
+  const c = join(a, CONTROL.out, CONTROL.generated[0]);
+  const nanopb = readFileSync(c, "utf8");
+  writeFileSync(p, original + "\n// edited\n");
+  assert.ok(protoStatus(a).current, "the header alone cannot detect an edited body");
+  assert.deepEqual(generateProtoTs(a), [ts]);
+  assert.equal(readFileSync(p, "utf8"), original);
+  assert.equal(readFileSync(c, "utf8"), nanopb);
 });
 
 test("the control schema is checked too", () => {

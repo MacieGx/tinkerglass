@@ -106,9 +106,9 @@ function localPython(): string | null {
 }
 
 /** Marks the generated files with the schema's hash; returns them. */
-function mark_(root: string, s: Schema): string[] {
+function mark_(root: string, s: Schema, files = generatedFiles(s)): string[] {
   const head = `${mark(s)}${protoHash(root, s)} */\n`;
-  return generatedFiles(s).map((f) => {
+  return files.map((f) => {
     const p = join(root, f);
     const body = readFileSync(p, "utf8").replace(/\r\n/g, "\n").replace(/^\/\* tinkerglass: generated.*\n/, "");
     writeFileSync(p, head + body);
@@ -145,6 +145,13 @@ function generateTs(root: string, schemas: Schema[]) {
     const made = join(root, s.ts!.out, basename(s.proto).replace(/\.proto$/, ".ts"));
     if (made !== join(root, s.ts!.out, s.ts!.file)) renameSync(made, join(root, s.ts!.out, s.ts!.file));
   }
+}
+
+/** Regenerate only the host's TypeScript protobuf code, without nanopb or Python. */
+export function generateProtoTs(root: string): string[] {
+  const schemas = SCHEMAS.filter((s) => s.ts);
+  generateTs(root, schemas);
+  return schemas.flatMap((s) => mark_(root, s, [`${s.ts!.out}/${s.ts!.file}`]));
 }
 
 /** Runs the generator: with a local Python that has nanopb, else in a python container (docker

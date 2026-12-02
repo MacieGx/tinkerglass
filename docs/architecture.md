@@ -260,7 +260,8 @@ the only interface with its own purpose. DJI's RNDIS is left out: the controller
 the protocol of [contract/tinkerglass-control.proto](../contract/tinkerglass-control.proto)
 (protobuf in a small frame, one message per bulk transfer; nanopb on the goggles, ts-proto's
 generated code under [link.ts](../host/core/src/link.ts), prost in eyepiece-pc; `./tg dev proto`
-regenerates both). It is what a client uses
+regenerates both, while `./tg dev proto --ts-only` regenerates only TypeScript using Node).
+CI checks the generated TypeScript against the committed files. It is what a client uses
 for everything a user sees or changes; ADB stays for what needs a root shell.
 
 | Request | What it does |
