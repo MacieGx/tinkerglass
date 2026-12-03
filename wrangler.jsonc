@@ -5,10 +5,12 @@
 // enabled: false), so the bare pr-previews.tinkerglass.org serves nothing.
 // Custom domains are set in the Cloudflare dashboard. Needs Wrangler >= 4.135.0 (`wrangler preview`).
 {
-  "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "tinkerglass",
   "compatibility_date": "2026-12-03",
   "assets": { "directory": "./site" },
+  // no <worker>.<account>.workers.dev address: each site has exactly one origin (its USB
+  // permission and stored ADB key never mix with another's)
+  "workers_dev": false,
   // required by `wrangler preview`
   "previews": {}
 }
