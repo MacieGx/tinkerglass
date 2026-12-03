@@ -19,7 +19,7 @@
 #
 # Security: this runs after CI (workflow_run) with the secrets, also for PRs
 # from forks. It never checks out or runs PR code: it uploads the static site
-# CI built (with wrangler.jsonc from the default branch), and the PR number
+# CI built (with host/web/wrangler.jsonc from the default branch), and the PR number
 # from CI must be digits only.
 name: Preview
 run-name: Preview · ${{ github.event.workflow_run.head_branch }} · ${{ github.event.workflow_run.display_title }}
@@ -45,13 +45,13 @@ jobs:
         run: |
           if [ -n "$TOKEN" ] && [ -n "$ACCOUNT" ]; then echo "ok=true" >> "$GITHUB_OUTPUT"
           else echo "::notice::PR preview skipped: secret CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID missing (see preview.yml)"; fi
-      # wrangler.jsonc only, from the default branch (never the PR's); without package.json,
+      # host/web/wrangler.jsonc only, from the default branch (never the PR's); without package.json,
       # wrangler-action installs Wrangler with plain npm
       - if: steps.ready.outputs.ok == 'true'
         uses: actions/checkout@v7
         with:
           persist-credentials: false
-          sparse-checkout: /wrangler.jsonc
+          sparse-checkout: /host/web/wrangler.jsonc
           sparse-checkout-cone-mode: false
       - if: steps.ready.outputs.ok == 'true'
         uses: actions/download-artifact@v8
@@ -59,7 +59,7 @@ jobs:
           run-id: ${{ github.event.workflow_run.id }}
           github-token: ${{ github.token }}
           name: site
-          path: site
+          path: host/web/build
       - if: steps.ready.outputs.ok == 'true'
         uses: actions/download-artifact@v8
         with:
@@ -80,6 +80,7 @@ jobs:
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: host/web
           wranglerVersion: "4.171.0"
           command: >-
             preview --name pr-${{ steps.pr.outputs.n }}

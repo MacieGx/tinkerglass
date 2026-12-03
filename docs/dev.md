@@ -107,7 +107,7 @@ old top-level names (`tg build`, `tg push`, …) still work but are no longer li
   The one zip is the device bundle (`tg install --bundle=<zip>`) plus the built web app, a dependency-free local
   server and a README (`node serve.mjs`, then open `http://localhost:5199/app/`): [host/release](../host/release).
 - Production site: [site.yml](../.github/workflows/site.yml) deploys on every release tag to
-  Cloudflare Workers (static assets only, [wrangler.jsonc](../wrangler.jsonc)): worker
+  Cloudflare Workers (static assets only, [host/web/wrangler.jsonc](../host/web/wrangler.jsonc)): worker
   `tinkerglass` at `https://tinkerglass.org/`. It needs the secrets `CLOUDFLARE_API_TOKEN` and
   `CLOUDFLARE_ACCOUNT_ID` and skips with a notice without them.
 - PR previews: `./tg web --pr=<n>` always works (local, CI's `site` artifact). Hosted previews
