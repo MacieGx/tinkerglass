@@ -1,0 +1,14 @@
+// Cloudflare Workers, static assets only (no main): the site that CI builds into ./site.
+// Production: worker "tinkerglass" (site.yml, `wrangler deploy`) on tinkerglass.org.
+// PR previews: worker "tinkerglass-previews" (preview.yml, `wrangler preview --worker-name`) at
+// pr-<n>.pr-previews.tinkerglass.org; that custom domain is preview-only (previews_enabled: true,
+// enabled: false), so the bare pr-previews.tinkerglass.org serves nothing.
+// Custom domains are set in the Cloudflare dashboard. Needs Wrangler >= 4.135.0 (`wrangler preview`).
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "tinkerglass",
+  "compatibility_date": "2026-12-03",
+  "assets": { "directory": "./site" },
+  // required by `wrangler preview`
+  "previews": {}
+}
