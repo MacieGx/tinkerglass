@@ -11,7 +11,7 @@ import { dirname, join, resolve } from "node:path";
 import { linuxC } from "../../../../host/testing.ts";
 import { fileURLToPath } from "node:url";
 import { buildHostLink } from "../../../runtime/tgd/test/hostbuild.ts";
-import { Code, ControlLink, FILE_CHUNK, FRAME_HEADER, LinkError, Role, Topic, frame, settings, type LinkEvent, type Pipe } from "../../../../host/core/src/link.ts";
+import { Capability, ClientMessage, Code, ControlLink, FILE_CHUNK, FRAME_HEADER, LinkError, PowerAction, Role, ServerMessage, Topic, frame, settings, type LinkEvent, type Pipe } from "../../../../host/core/src/link.ts";
 import { LinkGoggles } from "../../../../host/core/src/goggles.ts";
 
 const { after, before, describe, test } = linuxC;
@@ -156,7 +156,7 @@ describe("core.link", { timeout: 60_000 }, () => {
     for (const n of [0, 1] as const) {
       const l = await connect(r, n);
       const w = await l.hello(Role.PC_APP, "test 1.0", 4000);
-      assert.deepEqual(w, { protocol: 1, version: "test", interface: n, capabilities: [1, 2, 3, 4, 5, 6, 7] });
+      assert.deepEqual(w, { protocol: 1, version: "test", interface: n, capabilities: [1, 2, 3, 4, 5, 6, 7, 8] });
       await l.close();
     }
     assert.match(readFileSync(join(r.dir, "data/vendor/tinkerglass/log/tinkerglass.log"), "utf8"), /control 1: hello from "test 1.0" \(role 2, protocol 1\)/);
@@ -286,6 +286,24 @@ describe("core.link", { timeout: 60_000 }, () => {
     assert.deepEqual(schema.fields[0].options, ["teal", "amber", "ink"]);
     assert.deepEqual([schema.fields[1].min, schema.fields[1].max, schema.fields[1].step, schema.fields[1].unit], [10, 200, 10, "%"]);
     await assert.rejects(l.getSchema("ghost"), (e: LinkError) => e.code === Code.NOT_FOUND);
+    await l.close();
+  });
+
+  test("power: tgd's power request for the session; an action is needed", async () => {
+    const r = makeRoot();
+    startLink(r);
+    const l = await connect(r);
+    const req = join(r.run, "power.req");
+    l.fifo.raw(frame(ClientMessage.encode({ body: { $case: "request", value: { id: 9, body: { $case: "power", value: { action: PowerAction.UNSPECIFIED } } } } }).finish()));
+    const bad = ServerMessage.decode((await l.fifo.recv()).subarray(FRAME_HEADER)).body;
+    assert.ok(bad?.$case === "response" && bad.value.id === 9 && bad.value.code === Code.INVALID, "no action");
+    assert.ok(!existsSync(req));
+    await l.hello(Role.WEB_APP, "test", 4000);
+    assert.ok(l.can(Capability.POWER));
+    await l.power(false);
+    assert.equal(readFileSync(req, "utf8"), "reboot\n");
+    await l.power(true);
+    assert.equal(readFileSync(req, "utf8"), "off\n", "as `tgd power off` writes it");
     await l.close();
   });
 
