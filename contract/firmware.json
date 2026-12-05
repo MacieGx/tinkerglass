@@ -1,6 +1,8 @@
 {
   "$comment": "Firmware support matrix. Keys are the formal versions the goggles report in the DUML handshake. Values come from a live device, never from a dump.",
   "latest": "01.00.1600",
+  "$comment_selinux": "selinux_state: physical addresses of the kernel's selinux_state per build; tgd boot and the host write the enforce byte (address + selinux_enforce_offset) only where the 32-bit word there is one of selinux_signature (initialized, not disabled; enforcing or permissive).",
+  "selinux_signature": ["0x01000100", "0x01000000"],
   "firmware": {
     "01.00.1600": {
       "status": "supported",

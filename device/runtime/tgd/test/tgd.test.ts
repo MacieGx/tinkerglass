@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, ftruncateSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, readSync, rmSync, statSync, symlinkSync, writeFileSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { linuxC } from "../../../../host/testing.ts";
@@ -109,6 +109,28 @@ const triggerFiles = (r: Root) => ({
   block: read(r, `${CACHE}/UP_INFO_BLK_UP_TEST_SAVED_CMD`),
 });
 const triggerPresent = (r: Root) => tgd(r, "status").boot_trigger === true;
+
+// /dev/mem as a sparse file: physical address = file offset. The matrix's addresses
+// (contract/firmware.json) are 0x17b6648 and 0x17e6888.
+const MEM_A = 0x17b6648, MEM_B = 0x17e6888;
+function fakeMem(r: Root, words: Record<number, number>) {
+  mkdirSync(join(r.dir, "dev"), { recursive: true });
+  const fd = openSync(join(r.dir, "dev/mem"), "w");
+  ftruncateSync(fd, 0x1800000);
+  for (const [at, w] of Object.entries(words)) {
+    const b = Buffer.alloc(4);
+    b.writeUInt32LE(w);
+    writeSync(fd, b, 0, 4, Number(at));
+  }
+  closeSync(fd);
+}
+function memWord(r: Root, at: number): number {
+  const fd = openSync(join(r.dir, "dev/mem"), "r");
+  const b = Buffer.alloc(4);
+  readSync(fd, b, 0, 4, at);
+  closeSync(fd);
+  return b.readUInt32LE();
+}
 
 // ---- install transaction -------------------------------------------------------
 
@@ -542,6 +564,61 @@ describe("boot", () => {
     }
     assert.equal(read(r, "data/vendor/tinkerglass/state/attempts").trim(), "0");
     assert.match(read(r, "data/vendor/tinkerglass/state/last_boot"), /shut down before the stable period/);
+  });
+
+  test("a boot past every gate makes SELinux permissive: one byte, at the address with the signature", async () => {
+    const r = makeRoot();
+    installArmed(r);
+    fakeMem(r, { [MEM_A]: 0x12345678, [MEM_B]: 0x01000100 });
+    const c = session(r, "boot");
+    try {
+      await until(() => read(r, "ui.log").includes("start"));
+    } finally {
+      tgd(r, "stop");
+      await exited(c);
+    }
+    assert.equal(memWord(r, MEM_B), 0x01000000, "the enforce byte (offset 1) cleared");
+    assert.equal(memWord(r, MEM_A), 0x12345678, "no signature: never written");
+    const log = read(r, "data/vendor/tinkerglass/log/tinkerglass.log");
+    assert.match(log, /boot: SELinux permissive \(selinux_state at 0x17e6888\)/);
+    assert.ok(log.indexOf("SELinux permissive") < log.indexOf("starting dji_glasses"), "before the modded session");
+  });
+
+  test("no address with the signature: a warning, enforcing, the session starts anyway", async () => {
+    const r = makeRoot();
+    installArmed(r);
+    fakeMem(r, { [MEM_A]: 0x01000101, [MEM_B]: 0 });
+    const c = session(r, "boot");
+    try {
+      await until(() => read(r, "ui.log").includes("start"));
+    } finally {
+      tgd(r, "stop");
+      await exited(c);
+    }
+    assert.equal(memWord(r, MEM_A), 0x01000101);
+    assert.equal(memWord(r, MEM_B), 0);
+    assert.match(read(r, "data/vendor/tinkerglass/log/tinkerglass.log"), /no known selinux_state address matched; SELinux stays enforcing/);
+  });
+
+  test("a bypassed, skipped or manual start never writes kernel memory", async () => {
+    const r = makeRoot();
+    installArmed(r);
+    fakeMem(r, { [MEM_B]: 0x01000100 });
+    r.env.TG_TEST_KEY_HELD = "158";
+    await exited(session(r, "boot"));
+    delete r.env.TG_TEST_KEY_HELD;
+    writeFileSync(join(r.dir, "sys/devices/platform/soc/soc:bootmode/bootmode"), "1\n");   // a charger boot
+    await exited(session(r, "boot"));
+    writeFileSync(join(r.dir, "sys/devices/platform/soc/soc:bootmode/bootmode"), "0\n");
+    const c = session(r, "start");
+    try {
+      await until(() => read(r, "ui.log").includes("start"));
+    } finally {
+      tgd(r, "stop");
+      await exited(c);
+    }
+    assert.equal(memWord(r, MEM_B), 0x01000100, "still enforcing");
+    assert.doesNotMatch(read(r, "data/vendor/tinkerglass/log/tinkerglass.log"), /SELinux/);
   });
 
   test("bypass key held: stock UI untouched", async () => {
