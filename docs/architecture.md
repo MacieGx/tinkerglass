@@ -91,7 +91,7 @@ enforce flag after its boot gates (safety.md, I8), and a host switches goggles t
 before its session (`su` may not `runcon` into the domain under enforcing) and leaves them so;
 only the boot path up to `tgd boot`'s gates runs enforcing. No stock domain logs a denial on the
 goggles, so this changes nothing for DJI's services; mods need it (e.g. `ptrace` of the camera
-service). Every host start reports the domain's denials ([dev.md](dev.md)). `core.display`
+service). `core.display`
 and the other libraries never run as processes of their own: the menu patches EW objects and
 `core.display` changes the GUI plane's blending, both of which only the UI process can do.
 `dji_glasses`' own children (DJI's helpers) may inherit `LD_PRELOAD`; the loader and

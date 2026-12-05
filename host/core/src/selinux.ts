@@ -67,15 +67,9 @@ export function parseUptime(out: string): number {
   return u ? parseFloat(u[1]) : NaN;
 }
 
-/** Seconds since boot on the goggles (for `bootDenials`); 0 when unknown. */
-export async function uptime(dev: Device): Promise<number> {
-  const r = await dev.sh(UPTIME_SH);
-  return parseUptime(r.out) || 0;
-}
-
-/** Denials of the boot domain since uptime `sinceS`: refused calls when the kernel is
- * enforcing, calls it would refuse at boot when it is permissive (logged with permissive=1).
- * One entry per distinct process, permission, target type, class (and ioctl). */
+/** Denials of the boot domain since uptime `sinceS` (the support report: the boot path up to
+ * `tgd boot`'s switch runs enforcing, refused calls there are real; later ones are logged with
+ * permissive=1). One entry per distinct process, permission, target type, class (and ioctl). */
 export async function bootDenials(dev: Device, fw: FirmwareInfo, domain: string, sinceS: number): Promise<string[]> {
   return parseDenials(await kernelLog(dev, fw, `grep 'avc: *denied' | grep 'scontext=${domain} '`), sinceS);
 }

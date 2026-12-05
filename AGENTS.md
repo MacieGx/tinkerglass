@@ -51,7 +51,7 @@ cd host/web && npx svelte-kit sync && npx svelte-check --tsconfig ./tsconfig.jso
 ./tg dev push [mod...] [--pr=<n>] # RAM install of the working tree or a PR bundle (reboot undoes it)
 ./tg start [--full] | ./tg stop | ./tg config <mod> key=value | ./tg boot on|off|never | ./tg dev usb on|off
 # sessions run exactly as at boot (same core code in tg and the app): dji_services, SELinux
-# permissive; push/install/start list the boot domain's denials
+# permissive
 ```
 
 ## Dev loop for a mod

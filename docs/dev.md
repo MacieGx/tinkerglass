@@ -67,7 +67,7 @@ old top-level names (`tg build`, `tg push`, …) still work but are no longer li
 | `./tg web --pr=<n>` | serve the site CI built for pull request n on `localhost:2xxxx` (its own origin) |
 | `./tg adb [--scan]` | enable ADB over USB (only the firmware's known command; `--scan` also tries unknown ones); SELinux stays as it is |
 | `./tg status` / `./tg doctor` | what is installed and running / read-only checks of this machine's tools and the goggles |
-| `./tg dev push [mod...] [--pr=<n>] [--verbose]` | install the working tree (or a PR's CI bundle) to RAM (a reboot undoes it), wait for health, list SELinux denials. A running session switches to the new version in place (no stock UI, no settle wait) unless tgd itself changed. Progress lines carry the seconds since the command started; `--verbose` lists every built file |
+| `./tg dev push [mod...] [--pr=<n>] [--verbose]` | install the working tree (or a PR's CI bundle) to RAM (a reboot undoes it), wait for health. A running session switches to the new version in place (no stock UI, no settle wait) unless tgd itself changed. Progress lines carry the seconds since the command started; `--verbose` lists every built file |
 | `./tg dev push --undo` | end the RAM try now, as a restart would: stock UI back, the version on `/vendor` current again |
 | `./tg install [--mods=a,b] [--boot-start] [--pr=<n>] [--replace-natartos]` | real install on `/vendor`; `--replace-natartos`: the one-time migration from natartos (removes it and its leftovers; the web app always does it) |
 | `./tg start [--full]` / `./tg stop` | session control (exactly as at boot); `start` reloads a running session's UI (`--full`: stop and start anew) |
@@ -199,9 +199,7 @@ same way before it needs to (`runcon`, which `su` may not do under enforcing; an
 `/cache` writes for `tg boot`; `tg rollback`; `tg dev shell`; the kernel log). Nothing switches
 back: a reboot does. Until then a stock boot is enforcing, and status, logs, snap, key and stop
 work from the ADB shell (the data tree and its files are `system_data_file`; status shows the
-trigger as unknown, since the shell may not read `/cache`). After the health check every start
-lists the boot domain's SELinux denials since the start (logged with `permissive=1`: what an
-enforcing kernel would have refused). Connecting changes nothing. Only the boot path itself
+trigger as unknown, since the shell may not read `/cache`). Connecting changes nothing. Only the boot path itself
 (trigger, init, charger boots, timing) still needs a power-cycle.
 
 With a session running (`./tg dev push`):

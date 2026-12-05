@@ -618,9 +618,9 @@ class App {
     while (Date.now() < end && this.g) {
       await sleep(1000);
       s = await this.g.status().catch(() => null);
-      if (s?.session.info && s.session.info !== before && isHealthy(s)) return { ok: true, status: s, denials: null };
+      if (s?.session.info && s.session.info !== before && isHealthy(s)) return { ok: true, status: s };
     }
-    return { ok: !!s && isHealthy(s), status: s, denials: null };
+    return { ok: !!s && isHealthy(s), status: s };
   }
 
   restart = () => this.guard("Restarting", () => this.watched("restart", "Restarting the mods",

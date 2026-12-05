@@ -7,7 +7,7 @@ import { tgd, tgdOk, isHealthy, journal, log as tgdLog, start, status, suspect, 
 import { detectLegacy, removeLegacy } from "./legacy.ts";
 import { dirName } from "./manifest.ts";
 import { makePlan, type Plan, type Selection } from "./plan.ts";
-import { bootDenials, ensurePermissive, uptime } from "./selinux.ts";
+import { ensurePermissive } from "./selinux.ts";
 import { kv, sessionView, waitHealthy, type SessionProgress } from "./session.ts";
 
 export type Step = "check" | "prepare" | "upload" | "commit" | "start" | "health" | "finish";
@@ -56,8 +56,6 @@ export interface SessionOpts {
 export interface SessionResult {
   ok: boolean;
   status: TgdStatus | null;
-  /** the boot domain's denials since the start; null: the kernel log was not readable */
-  denials: string[] | null;
 }
 
 export interface InstallResult {
@@ -93,21 +91,6 @@ async function upload(dev: Device, plan: Plan, opts: InstallOpts): Promise<void>
   }
   await dev.push(`${stage}/${device.files.index}`, new TextEncoder().encode(plan.index), 0o644);
   await shOk(dev, `chmod 755 ${shq(STAGE_TGD)}`);
-}
-
-/** Log the boot domain's SELinux denials since uptime `sinceS`: refused calls under enforcing,
- * calls a boot would refuse under permissive. */
-export async function reportBootDenials(dev: Device, fw: FirmwareInfo, sinceS: number, log: (s: string) => void): Promise<string[] | null> {
-  const d = await bootDenials(dev, fw, device.init.session_domain, sinceS).catch((e: Error) => {
-    log(`SELinux denials unknown: ${e.message}`);
-    return null;
-  });
-  if (!d) return null;
-  if (d.length) {
-    log(`SELinux denials in the boot domain since the start (refused, or refused at boot), ${d.length}:`);
-    for (const x of d) log(`  ${x}`);
-  } else log("no SELinux denials in the boot domain since the start");
-  return d;
 }
 
 /** How a host switches the goggles into the tinkerglass USB mode, the same in `tg` and the web
@@ -224,7 +207,6 @@ export async function install(dev: Device, bundle: Bundle, sel: Selection, opts:
   }
 
   opts.step?.("start");
-  const t0 = await uptime(dev).catch(() => 0);
   const oldUi = sessionView(before).ui ?? undefined;
   let switched = switching && await requestSwitch(dev, log);
   if (!switched) {
@@ -239,7 +221,6 @@ export async function install(dev: Device, bundle: Bundle, sel: Selection, opts:
     log, timeoutMs: opts.healthTimeoutMs, progress: opts.session, running: opts.running,
     notUi: switched ? oldUi : undefined,
   });
-  await reportBootDenials(dev, opts.firmware, t0, log);
 
   opts.step?.("finish");
   if (isHealthy(after)) {
@@ -408,16 +389,14 @@ export async function readStatus(dev: Device, fw: FirmwareInfo, log: (s: string)
 }
 
 /** (Re)start the session as at boot: tgd in the stock UI's domain, SELinux permissive; wait for
- * health and list the boot domain's denials. */
+ * health. */
 export async function startSession(dev: Device, o: SessionOpts): Promise<SessionResult> {
   const { log } = o;
   log("starting the mods…");
   await retrying(dev, () => tgdOk(dev, "stop"), 4, log).catch(() => {});
-  const t0 = await uptime(dev).catch(() => 0);
   await retrying(dev, () => start(dev, o.firmware, log), 4, log);
   const s = await waitHealthy(dev, { log, timeoutMs: o.healthTimeoutMs, progress: o.session, running: o.running });
-  const denials = await reportBootDenials(dev, o.firmware, t0, log);
-  return { ok: isHealthy(s), status: s, denials };
+  return { ok: isHealthy(s), status: s };
 }
 
 /** Apply changed settings: a running session reloads its UI (what the goggles' settings app
@@ -429,9 +408,7 @@ export async function reloadSession(dev: Device, o: SessionOpts): Promise<Sessio
   if (!s?.session.running || !ui) return startSession(dev, o);
   const { log } = o;
   log("reloading the mods…");
-  const t0 = await uptime(dev).catch(() => 0);
   await shOk(dev, `echo host > ${shq(devPath("run", device.files.reload_req))}`);
   const after = await waitHealthy(dev, { log, timeoutMs: o.healthTimeoutMs, progress: o.session, running: o.running, notUi: ui });
-  const denials = await reportBootDenials(dev, o.firmware, t0, log);
-  return { ok: isHealthy(after) && sessionView(after).ui !== ui, status: after, denials };
+  return { ok: isHealthy(after) && sessionView(after).ui !== ui, status: after };
 }

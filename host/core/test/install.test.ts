@@ -94,8 +94,6 @@ test("SELinux: a stock-booted unit is switched to permissive once and left so (t
   assert.deepEqual(dev.runconModes, ["Permissive", "Permissive"], "runcon only while permissive (install, start)");
   assert.equal(dev.selinux, "Permissive");
   assert.equal(dev.commands.filter((c) => /busybox devmem/.test(c)).length, 1, "one switch, never back");
-  assert.deepEqual(r.denials, [], "read in a permissive window, not taken as 'none' from a refused read");
-  assert.ok(dev.klogReads.includes("Permissive"));
 });
 
 test("update: previous version removed after the new one is healthy; config kept", async () => {

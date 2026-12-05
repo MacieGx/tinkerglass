@@ -342,7 +342,7 @@ register("boot", {
 });
 
 register("start", {
-  summary: "start the mods exactly as at boot (stock UI's SELinux domain, permissive), wait until healthy, list SELinux denials; a running session reloads its UI instead (no stock UI in between, no settle wait); --full: stop it and start anew",
+  summary: "start the mods exactly as at boot (stock UI's SELinux domain, permissive), wait until healthy; a running session reloads its UI instead (no stock UI in between, no settle wait); --full: stop it and start anew",
   usage: "tg start [--full]",
   run: async (a, out) => {
     const dev = await usbIfWanted(await connectDevice(serial(a)), a, out);
@@ -350,7 +350,7 @@ register("start", {
     const r = a.flags.has("full") ? await startSession(dev, o) : await reloadSession(dev, o);
     out(r.ok ? "running and healthy"
       : r.status?.session.running ? "not healthy after 90 s; see ./tg logs" : `stopped: ${r.status?.last_crash ?? "see ./tg logs"}`,
-    { ok: r.ok, status: r.status, denials: r.denials });
+    { ok: r.ok, status: r.status });
     if (r.ok && !a.json) await framesNote(dev, out);
     return r.ok ? 0 : 1;
   },

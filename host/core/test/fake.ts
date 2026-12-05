@@ -15,8 +15,6 @@ export class FakeGoggles implements Device {
   selinux: "Enforcing" | "Permissive" = "Enforcing";
   /** the mode at each `runcon` (the switch into the boot domain is denied under enforcing) */
   readonly runconModes: string[] = [];
-  /** the mode at each kernel-log read */
-  readonly klogReads: string[] = [];
   constructor(readonly root: string) {}
 
   /** /vendor/x, /data/x, /system/x → <root>/vendor/x … (not /proc, /sys, /dev). */
@@ -29,10 +27,7 @@ export class FakeGoggles implements Device {
     if (/(^|\s)runcon /.test(cmd)) this.runconModes.push(this.selinux);
     if (/^getenforce/.test(cmd)) return { out: `${this.selinux}\n`, code: 0 };
     // the goggles' kernel log: refused to the shell under enforcing; the fake kernel logged no denials
-    if (/dmesg/.test(cmd)) {
-      this.klogReads.push(this.selinux);
-      return this.selinux === "Enforcing" ? { out: "TG_KLOG_DENIED\n", code: 0 } : { out: "", code: 0 };
-    }
+    if (/dmesg/.test(cmd)) return this.selinux === "Enforcing" ? { out: "dmesg: klogctl: Permission denied\n", code: 1 } : { out: "", code: 0 };
     if (/busybox devmem/.test(cmd)) {
       this.selinux = "Permissive";
       return { out: "", code: 0 };
