@@ -74,7 +74,7 @@ started it. Which domain a part runs in depends on who started `tgd`:
 | Part | Process | Started by | Domain at boot start | Domain in a host session |
 |---|---|---|---|---|
 | boot trigger (the fixed command line) | `sh -c` under DJI's `upgrade_test` | `start_dji_system.sh` → `product_config.sh` → `start_upgrade_test.sh -r` → `upgrade_test load_cmd` → `system()` | `start_dji_system` | — |
-| `tgd boot` / `tgd start` (launcher, supervisor) | `tgd` | init (`tinkerglass_boot` in `boot.rc`, after the trigger's `ctl.loadrc`) / the ADB shell through `runcon` (`tg start`, install, RAM try, the app) | `dji_services` (exec label `dji_services_exec`) | `dji_services` too (`su` only if `runcon` is refused) |
+| `tgd boot` / `tgd start` (launcher, supervisor) | `tgd` | init (`tinkerglass_boot` in `boot.rc`, after the trigger's `ctl.loadrc`) / the ADB shell through `runcon` (`tg start`, install, RAM try, the app) | `dji_services` (exec label `dji_services_exec`) | `dji_services` too |
 | `tgd status`, `commit`, `arm`, … | short-lived `tgd` | the ADB shell | — | `su` |
 | modded UI | `dji_glasses` (DJI's binary), child of `tgd` | `tgd` (fork, exec with `LD_PRELOAD`) | `dji_services` | `dji_services` |
 | loader, `core.display`, `core.menu`, mod libraries (`background`, `sounds`) | inside that `dji_glasses` | `LD_PRELOAD` (loader first) | same as the UI | same as the UI |

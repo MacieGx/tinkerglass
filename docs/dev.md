@@ -191,7 +191,7 @@ real deploy.
 The CLI and the web app share this code (`host/core`, `startSession` and `install`). Every
 session the host starts (`push`, `install`, `start`, `config`, the app) runs `tgd`, the modded UI, its
 mods and the apps in the stock UI's SELinux domain (`dji_services`), the domain they get at boot:
-the shell switches with `runcon` (falls back to the shell's `su` with a warning if refused).
+the shell switches with `runcon`.
 
 SELinux is permissive whenever tinkerglass runs: `tgd boot` switches the kernel after its boot
 gates, and a host operation switches goggles that booted stock (BACK bypass, boot start off) the

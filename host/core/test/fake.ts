@@ -24,7 +24,14 @@ export class FakeGoggles implements Device {
 
   async sh(cmd: string): Promise<ShellResult> {
     this.commands.push(cmd);
-    if (/(^|\s)runcon /.test(cmd)) this.runconModes.push(this.selinux);
+    // runcon into the boot domain: refused under enforcing; the host has no such domain, so the
+    // command runs without it
+    const rc = /(^|\s)runcon \S+ /.exec(cmd);
+    if (rc) {
+      this.runconModes.push(this.selinux);
+      if (this.selinux === "Enforcing") return { out: "runcon: Permission denied\n", code: 1 };
+      cmd = cmd.replace(rc[0], rc[1]);
+    }
     if (/^getenforce/.test(cmd)) return { out: `${this.selinux}\n`, code: 0 };
     // the goggles' kernel log: refused to the shell under enforcing; the fake kernel logged no denials
     if (/dmesg/.test(cmd)) return this.selinux === "Enforcing" ? { out: "dmesg: klogctl: Permission denied\n", code: 1 } : { out: "", code: 0 };

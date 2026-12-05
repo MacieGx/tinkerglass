@@ -91,16 +91,12 @@ export async function journal(dev: Device, text: string): Promise<void> {
 /** Start a session now, the way boot does: `tgd` (and with it the modded UI, the mods and
  * the apps) in the stock UI's domain, permissive like a boot session. The ADB shell (`su`) may
  * only switch to that domain while SELinux is permissive (under enforcing `transition` is
- * denied), so a stock-booted unit is switched first and stays permissive. If the switch is
- * refused, the session starts in the shell's own domain and says so. init only knows our
+ * denied), so a stock-booted unit is switched first and stays permissive. init only knows our
  * service after the boot trigger made it parse the rc, and `setprop` reports success either
  * way, so `ctl.start` is no path here. */
 export async function start(dev: Device, fw: FirmwareInfo, log?: (s: string) => void): Promise<void> {
   await ensurePermissive(dev, fw, log);
-  const r = await tgd(dev, "start --detach", `runcon ${device.init.session_domain} ${TGD}`);
-  if (r.ok) return;
-  log?.(`could not start tgd in ${device.init.session_domain} (${r.error}); starting it in the shell's domain (su), unlike a boot`);
-  await tgdOk(dev, "start --detach");
+  await tgdOk(dev, "start --detach", `runcon ${device.init.session_domain} ${TGD}`);
 }
 
 /** Put the goggles into the tinkerglass USB mode now, without a power-on start (the mode a boot
