@@ -726,17 +726,24 @@ class App {
     });
   });
 
+  /** The running session does it either way: asked over the link when that is up, else over ADB
+   *  (`tgd power`). */
+  private power(off: boolean): Promise<void> {
+    if (this.link?.can(Capability.POWER)) return this.link.power(off);
+    return this.withAdb((dev) => off ? powerOffGoggles(dev) : rebootGoggles(dev));
+  }
+
   /** The page loses USB and picks the goggles up again once they are back. */
-  reboot = () => this.guard("Rebooting", () => this.withAdb(async (dev) => {
-    await rebootGoggles(dev);
+  reboot = () => this.guard("Rebooting", async () => {
+    await this.power(false);
     this.log("the goggles are rebooting");
-  }));
+  });
 
   /** They stay off until the power button. */
-  powerOff = () => this.guard("Switching off", () => this.withAdb(async (dev) => {
-    await powerOffGoggles(dev);
+  powerOff = () => this.guard("Switching off", async () => {
+    await this.power(true);
     this.log("the goggles are switching off");
-  }));
+  });
 
   /** Start the mods (they are stopped: no link). */
   start = () => this.guard("Starting", () => this.watched("restart", "Starting the mods",
