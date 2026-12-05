@@ -166,6 +166,14 @@ test("update: offered for a new tinkerglass version, a changed mod or core, a mo
   assert.equal(updateFor(st("0.2.0", [{ id: "pcdisplay", version: "0.4.0" }]), b), null);
   assert.equal(updateFor(st("0.1.0", [], [{ ...core[0], version: "1.1.0" }, core[1]]), b), null);
   assert.equal(updateFor(st("0.1.1-pr-3", []), b), null);
+  // successive PR pushes: the hash suffix has no order, so the new build is offered either way
+  // while the component versions decide whether it would be a downgrade
+  const p = structuredClone(b) as typeof b;
+  p.meta.version = "0.1.0-pr-3-aaaaaaa";
+  assert.equal(updateFor(st("0.1.0-pr-3-fffffff", [{ id: "pcdisplay", version: "0.4.0" }]), p)?.to, "0.1.0-pr-3-aaaaaaa");
+  assert.equal(updateFor(st("0.1.0-pr-3-0000000", [{ id: "pcdisplay", version: "0.3.0" }]), p)?.changed.length, 1);
+  assert.equal(updateFor(st("0.1.0-pr-3-fffffff", [{ id: "pcdisplay", version: "0.5.0" }]), p), null);
+  assert.equal(updateFor(st("0.1.0-pr-3-aaaaaaa", [{ id: "pcdisplay", version: "0.4.0" }]), p), null);
 });
 
 test("compareVersions: numeric parts, a pre-release below its release", () => {
@@ -174,4 +182,6 @@ test("compareVersions: numeric parts, a pre-release below its release", () => {
   assert.equal(compareVersions("1.0", "1.0.0"), 0);
   assert.ok(compareVersions("0.1.0-pr-3-abcdef1", "0.1.0") < 0);
   assert.ok(compareVersions("0.1.0", "0.1.0-pr-3") > 0);
+  assert.equal(compareVersions("0.1.0-pr-3-aaaaaaa", "0.1.0-pr-3-fffffff"), 0);
+  assert.equal(compareVersions("0.1.0-pr-3-fffffff", "0.1.0-pr-3-aaaaaaa"), 0);
 });

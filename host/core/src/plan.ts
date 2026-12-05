@@ -185,7 +185,8 @@ export interface Update {
 }
 
 /** Order of two versions (`1.2.3`, `1.2.3-pre`): numeric parts compared as numbers, a pre-release
- * below its release. Returns <0, 0 or >0. */
+ * below its release. Two different pre-release suffixes of the same release (PR builds carry a
+ * commit hash) have no order and compare as 0. Returns <0, 0 or >0. */
 export function compareVersions(a: string, b: string): number {
   const split = (v: string) => { const i = v.indexOf("-"); return i < 0 ? [v, ""] : [v.slice(0, i), v.slice(i + 1)]; };
   const [an, ap] = split(a), [bn, bp] = split(b);
@@ -198,7 +199,7 @@ export function compareVersions(a: string, b: string): number {
   if (ap === bp) return 0;
   if (!ap) return 1;
   if (!bp) return -1;
-  return ap.localeCompare(bp);
+  return 0;
 }
 
 /** What an update to `bundle` would change on the goggles, or null when they already run it or
