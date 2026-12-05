@@ -528,7 +528,12 @@ static void do_power(const tinkerglass_control_v1_Power *q, response *r) {
         return;
     }
     if (tgc_power_request(off) < 0) {
-        set_msg(r, tinkerglass_control_v1_Code_CODE_IO, "cannot ask the session: %s", strerror(errno));
+        if (errno == ESRCH)
+            set_msg(r, tinkerglass_control_v1_Code_CODE_NO_UI,
+                    "no session runs: the session %s the goggles, so the mods have to be running",
+                    off ? "switches off" : "reboots");
+        else
+            set_msg(r, tinkerglass_control_v1_Code_CODE_IO, "cannot ask the session: %s", strerror(errno));
         return;
     }
     lg('I', "%s requested", off ? "power-off" : "reboot");

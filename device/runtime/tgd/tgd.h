@@ -28,8 +28,6 @@ void tgd_current_dir(char *out, int n);
 void tgd_build_id(char *out, int n);
 /* 1 while the vendor root is the RAM install tmpfs (install.c). */
 int tgd_is_ram(void);
-/* 1 if a session (tgd start/boot) currently holds the session lock. */
-int tgd_session_running(void);
 /* Ask a running session to stop and wait. 0 when stopped (or none ran). */
 int tgd_session_stop(int timeout_ms);
 /* Ask for a reboot or the power button's power-off; 0 when taken. */

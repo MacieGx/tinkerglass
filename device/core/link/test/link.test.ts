@@ -289,7 +289,7 @@ describe("core.link", { timeout: 60_000 }, () => {
     await l.close();
   });
 
-  test("power: tgd's power request for the session; an action is needed", async () => {
+  test("power: tgd's power request for the session; an action and a session are needed", async () => {
     const r = makeRoot();
     startLink(r);
     const l = await connect(r);
@@ -299,6 +299,14 @@ describe("core.link", { timeout: 60_000 }, () => {
     assert.ok(bad?.$case === "response" && bad.value.id === 9 && bad.value.code === Code.INVALID, "no action");
     assert.ok(!existsSync(req));
     await l.hello(Role.WEB_APP, "test", 4000);
+    await assert.rejects(l.power(false), (e: LinkError) => e.code === Code.NO_UI && /no session runs/.test(e.message));
+    assert.ok(!existsSync(req), "nobody would take it");
+    // the session's lock, held as tgd start holds it
+    const lock = join(r.run, "session.lock");
+    const holder = spawn("flock", ["-x", lock, "sleep", "30"], { stdio: "ignore" });
+    procs.push(holder);
+    const held = () => { try { execFileSync("flock", ["-xn", lock, "true"]); return false; } catch { return true; } };
+    await until(held, 2000, "the session lock");
     await l.power(false);
     assert.equal(readFileSync(req, "utf8"), "reboot\n");
     await l.power(true);

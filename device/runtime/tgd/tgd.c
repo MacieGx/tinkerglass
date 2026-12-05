@@ -27,7 +27,6 @@
 #include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -80,23 +79,13 @@ void tgd_build_id(char *out, int n) {
     }
 }
 
-int tgd_session_running(void) {
-    char p[TGC_PATH_MAX];
-    PJ(p, TG_PATH_RUN, "session.lock");
-    int fd = open(p, O_RDONLY | O_CLOEXEC);
-    if (fd < 0) return 0;
-    int running = flock(fd, LOCK_EX | LOCK_NB) < 0 && errno == EWOULDBLOCK;
-    close(fd);
-    return running;
-}
-
 int tgd_session_stop(int timeout_ms) {
-    if (!tgd_session_running()) return 0;
+    if (!tgc_session_running()) return 0;
     char p[TGC_PATH_MAX];
     PJ(p, TG_PATH_RUN, TG_FILE_STOP_REQ);
     tgc_write_str(p, "stop\n");
     for (int t = 0; t < timeout_ms; t += 100) {
-        if (!tgd_session_running()) return 0;
+        if (!tgc_session_running()) return 0;
         tgc_sleep_ms(100);
     }
     return -1;
@@ -249,7 +238,7 @@ static int cmd_status(void) {
     kv_str("last_crash", buf[0] ? buf : NULL, &first);
     print_battery();
 
-    int running = tgd_session_running();
+    int running = tgc_session_running();
     printf(",\"session\":{\"running\":%s", running ? "true" : "false");
     read_trim(TG_PATH_RUN, TG_FILE_SESSION, buf, sizeof buf);
     printf(",\"info\":");
@@ -453,12 +442,12 @@ int tgd_power_off(void) {
 static int cmd_power(const char *what) {
     if (!what || (strcmp(what, "reboot") && strcmp(what, "off"))) return tgd_fail("usage: tgd power reboot|off");
     int off = !strcmp(what, "off");
-    if (!tgd_session_running())
+    if (tgc_power_request(off) == 0) return ok();
+    if (errno == ESRCH)
         return tgd_fail("no session runs: the session %s the goggles (init refuses sys.powerctl to this "
                         "shell), so the mods have to be running",
                         off ? "switches off" : "reboots");
-    if (tgc_power_request(off) < 0) return tgd_fail("cannot ask the session: %s", strerror(errno));
-    return ok();
+    return tgd_fail("cannot ask the session: %s", strerror(errno));
 }
 
 static void usage(void) {
