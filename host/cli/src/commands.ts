@@ -477,7 +477,6 @@ register("doctor", {
         add("tinkerglass", true, s ? `${s.version}${s.ram ? " (RAM try)" : ""} ${isHealthy(s) ? "healthy" : s.session.running ? "starting" : "not running"}` : "not installed");
         if (s) add("directories", !s.tree, s.tree ?? "all present, modes and labels as in the contract");
       }
-      // init's view of the service (pidof can't see other domains' processes under enforcing)
       const ui = (await dev.sh("getprop init.svc.dji_glasses")).out.trim();
       add("stock UI service", ui === "running" || !!s?.session.running, `init.svc.dji_glasses=${ui || "?"}${s?.session.running ? " (session running)" : ""}`);
     }
