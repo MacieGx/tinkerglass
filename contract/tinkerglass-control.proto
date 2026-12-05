@@ -68,7 +68,6 @@ enum Capability {
   CAPABILITY_EVENTS = 5;            // Subscribe and Event
   CAPABILITY_RELOAD = 6;            // Request.reload
   CAPABILITY_SCHEMA = 7;            // Request.get_schema
-  CAPABILITY_POWER = 8;             // Request.power
 }
 
 message Welcome {

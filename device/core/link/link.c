@@ -14,9 +14,9 @@
  *
  * Requests: launch, status (with tgd's), settings (through the writer every client shares,
  * tgc_cfg_*), files (read anything readable here; write anywhere but /system and /vendor, whole
- * files only: next to it, then renamed), disk usage, UI reload, reboot or power-off. Events: a subscriber hears when
- * the session's state or a mod's settings changed (an event thread per interface looks twice a
- * second).
+ * files only: next to it, then renamed), disk usage, UI reload, reboot or power-off. Events: a
+ * subscriber hears when the session's state or a mod's settings changed (an event thread per
+ * interface looks twice a second).
  *
  * One thread per interface: open the two endpoint files (ep1 host to goggles, ep2 goggles to
  * host; tg-usbd holds ep0), read one framed message per transfer, answer, repeat; reopen after
@@ -898,7 +898,6 @@ static void serve(iface *f) {
             w->capabilities[w->capabilities_count++] = tinkerglass_control_v1_Capability_CAPABILITY_EVENTS;
             w->capabilities[w->capabilities_count++] = tinkerglass_control_v1_Capability_CAPABILITY_RELOAD;
             w->capabilities[w->capabilities_count++] = tinkerglass_control_v1_Capability_CAPABILITY_SCHEMA;
-            w->capabilities[w->capabilities_count++] = tinkerglass_control_v1_Capability_CAPABILITY_POWER;
             break;
         }
         case tinkerglass_control_v1_ClientMessage_subscribe_tag: {
