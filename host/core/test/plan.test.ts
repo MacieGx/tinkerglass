@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { buildHostTgd } from "../../../device/runtime/tgd/test/hostbuild.ts";
 import { readBundle, sha256Hex, writeBundle, type BundleMeta, type FileEntry } from "../src/bundle.ts";
 import { validateManifest, configText, needsReload, parseConfig, type Manifest } from "../src/manifest.ts";
-import { defaultSelection, makePlan, menuText, resolveSelection, updateFor } from "../src/plan.ts";
+import { compareVersions, defaultSelection, makePlan, menuText, resolveSelection, updateFor } from "../src/plan.ts";
 
 const { after, before, test } = linuxC;
 
@@ -161,4 +161,17 @@ test("update: offered for a new tinkerglass version, a changed mod or core, a mo
   const g = updateFor(st("0.1.0", [{ id: "old", version: "1" }, { id: "pcdisplay", version: "0.4.0" }]), b)!;
   assert.deepEqual(g.gone, ["old"]);
   assert.deepEqual(g.selection, ["pcdisplay"]);
+  // the goggles run something newer than this bundle: no downgrade offered
+  assert.equal(updateFor(st("0.1.0", [{ id: "pcdisplay", version: "0.5.0" }]), b), null);
+  assert.equal(updateFor(st("0.2.0", [{ id: "pcdisplay", version: "0.4.0" }]), b), null);
+  assert.equal(updateFor(st("0.1.0", [], [{ ...core[0], version: "1.1.0" }, core[1]]), b), null);
+  assert.equal(updateFor(st("0.1.1-pr-3", []), b), null);
+});
+
+test("compareVersions: numeric parts, a pre-release below its release", () => {
+  assert.ok(compareVersions("0.10.0", "0.9.9") > 0);
+  assert.ok(compareVersions("0.3.0", "0.2.0") > 0);
+  assert.equal(compareVersions("1.0", "1.0.0"), 0);
+  assert.ok(compareVersions("0.1.0-pr-3-abcdef1", "0.1.0") < 0);
+  assert.ok(compareVersions("0.1.0", "0.1.0-pr-3") > 0);
 });
