@@ -131,7 +131,7 @@ Result:
   app dies, the stock GUI comes back), the `EVIOCGRAB` block (so apps can grab the buttons where
   the policy allows it), the key filter (the UI's own `read`/`__read_chk` of the input devices
   lose the button presses an app takes: all of them while the UI is hidden, only the lease's keys
-  while it shows and is not busy; under enforcing `dji_services` may not `EVIOCGRAB`, and a release
+  while it shows and is not busy, for apps that don't `EVIOCGRAB` them (under enforcing `dji_services` may not); a release
   passes only after a press the UI got), the UI's busy state (`run/display/ui_busy`: its menu, a
   panel, the quick bar or a dialog shows; found by class through the exported `__vmt_` symbols),
   the suppression of the home picture while a shown GUI lies over an app's picture (the
@@ -374,7 +374,7 @@ Some hardware has room for one user at a time:
 |---|---|---|
 | Head IMU attitude | one on/off switch on the MCU; the stream goes to one bus address (`test:3`); a second user's "stop" breaks the first, a forgotten stop floods the system log | shared stream: the first subscriber starts it, the last one (or its death, when its socket closes) stops it; 100 Hz fan-out (**implemented**) |
 | Screen (video plane + GUI hidden or shown over it) | one plane, one GUI lease | exclusive "foreground" grant; ends when the app exits or dies (not yet: `core.display`'s lease) |
-| Buttons | `EVIOCGRAB` is exclusive, and refused to `dji_services` under enforcing | the foreground app reads them; core.display's key filter keeps them from the hidden UI; BACK ends the grant if the app doesn't (not yet) |
+| Buttons | `EVIOCGRAB` is exclusive (and refused to `dji_services` under enforcing; sessions are permissive) | the foreground app reads them; core.display's key filter keeps them from the hidden UI; BACK ends the grant if the app doesn't (not yet) |
 
 Decision: this is **core, not extensible**. One process, `hub`, started and restarted by `tgd`
 with each session, outside `dji_glasses` (a crash never takes the UI down). Its providers are
