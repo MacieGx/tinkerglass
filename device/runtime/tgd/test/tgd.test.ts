@@ -513,7 +513,20 @@ describe("boot", () => {
       tgd(r, "stop");
       await exited(c);
     }
-    assert.equal(read(r, "data/vendor/tinkerglass/state/attempts").trim(), "1", "a stop before stable keeps it counted");
+    assert.equal(read(r, "data/vendor/tinkerglass/state/attempts").trim(), "0", "a host's stop is not a failed start");
+    assert.match(read(r, "data/vendor/tinkerglass/state/last_boot"), /stopped from a host/);
+  });
+
+  test("a host's stop before the boot is healthy resolves the attempt too", async () => {
+    const r = makeRoot();
+    installArmed(r);
+    r.env.TG_TEST_HEALTH_MS = "60000";
+    const c = session(r, "boot");
+    await until(() => read(r, "ui.log").includes("start"));
+    assert.equal(read(r, "data/vendor/tinkerglass/state/attempts").trim(), "1");
+    tgd(r, "stop");
+    await exited(c);
+    assert.equal(read(r, "data/vendor/tinkerglass/state/attempts").trim(), "0");
   });
 
   test("an orderly shutdown (SIGTERM) after a healthy start resolves the attempt", async () => {
@@ -660,21 +673,36 @@ describe("start", () => {
     assert.deepEqual(b, { soc: 97, charging: true, temp_c10: 251 });
   });
 
-  test("power reboot asks the running session, and says so without one", async () => {
+  for (const [what, line] of [["reboot", /rebooting the goggles/], ["off", /powering the goggles off/]] as const) {
+    test(`power ${what} asks the running session, which stops its part and asks`, async () => {
+      const r = makeRoot();
+      tgd(r, "commit", stage(r));
+      const no = tgd(r, "power", what);
+      assert.equal(no.ok, false);
+      assert.match(String(no.error), /no session runs/);
+      const c = session(r, "start");
+      await until(() => read(r, "ui.log").includes("start"));
+      assert.equal(tgd(r, "power", what).ok, true);
+      assert.equal(await exited(c), 0);
+      assert.match(read(r, "data/vendor/tinkerglass/log/tinkerglass.log"), line);
+      assert.doesNotMatch(ctl(r), /ctl\.start dji_glasses\s*$/, "the UI stays for the shutdown");
+      assert.ok(!existsSync(join(r.dir, "data/vendor/tinkerglass/run/power.req")), "the request is consumed");
+    });
+  }
+
+  test("an invalid power request is ignored", async () => {
     const r = makeRoot();
     tgd(r, "commit", stage(r));
-    const no = tgd(r, "power", "reboot");
-    assert.equal(no.ok, false);
-    assert.match(String(no.error), /no session runs/);
     const c = session(r, "start");
     await until(() => read(r, "ui.log").includes("start"));
-    assert.equal(tgd(r, "power", "reboot").ok, true);
-    assert.equal(await exited(c), 0, "the session stops for the reboot");
-    const log = read(r, "data/vendor/tinkerglass/log/tinkerglass.log");
-    assert.match(log, /reboot requested/);
-    assert.match(log, /rebooting the goggles/);
-    assert.match(ctl(r), /ctl\.start dji_glasses\s*$/, "the stock UI is back before the reboot");
-    assert.ok(!existsSync(join(r.dir, "data/vendor/tinkerglass/run/power.req")), "the request is consumed");
+    const req = join(r.dir, "data/vendor/tinkerglass/run/power.req");
+    writeFileSync(req, "off-anyway\n");
+    await until(() => read(r, "data/vendor/tinkerglass/log/tinkerglass.log").includes("ignoring invalid power request"));
+    assert.equal((tgd(r, "status") as unknown as { session: { running: boolean } }).session.running, true);
+    assert.ok(!existsSync(req), "the invalid request is removed");
+    assert.doesNotMatch(read(r, "data/vendor/tinkerglass/log/tinkerglass.log"), /powering the goggles off|rebooting the goggles/);
+    assert.equal(tgd(r, "stop").ok, true);
+    await exited(c);
   });
 
   test("a stop request written before the session took its lock is stale", async () => {
