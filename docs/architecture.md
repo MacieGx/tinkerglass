@@ -299,7 +299,7 @@ parses the tail of that log — there is no `/sys/class/power_supply` and no bat
 build. Both the session's domain and the ADB shell may read the log (measured).
 
 What stays ADB: install, update, uninstall, start and stop, start at power-on, the kill switch,
-the support report (it includes the kernel's SELinux denials), the root terminal and the remote
+the support report, the root terminal and the remote
 screen. The web app connects ADB for such a step and releases it right after; `tg` always uses
 ADB (on Windows, libusb would open every interface of the goggles, the control interfaces too).
 The web app reboots or switches off over the link only (older goggles answer

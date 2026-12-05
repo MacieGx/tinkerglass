@@ -4,7 +4,7 @@
 import { devPath, device } from "./contract.ts";
 import { shq, type Device } from "./device.ts";
 import { log, type TgdStatus } from "./tgd.ts";
-import { bootDenials, selinuxMode } from "./selinux.ts";
+import { selinuxMode } from "./selinux.ts";
 
 export interface Report {
   report: 1;
@@ -18,8 +18,6 @@ export interface Report {
   logs: Record<string, string>;
   /** the host's own log (the browser's USB/ADB steps), when the caller has one; no serial numbers */
   host?: string[];
-  /** the boot domain's SELinux denials since the goggles started; null: not readable */
-  denials: string[] | null;
 }
 
 /** Both rotations of tinkerglass.log (tgd caps each at the contract's log_bytes, so "all" fits). */
@@ -45,6 +43,5 @@ export async function collectReport(dev: Device, o: { client: string; firmware: 
     status: o.status,
     logs,
     host: o.host,
-    denials: await bootDenials(dev, device.init.session_domain, 0).catch(() => null),
   };
 }

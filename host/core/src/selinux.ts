@@ -53,31 +53,3 @@ async function settled(dev: Device, want: SelinuxMode): Promise<SelinuxMode> {
   }
   return mode;
 }
-
-/** Denials of the boot domain since uptime `sinceS` (the support report: the boot path up to
- * `tgd boot`'s switch runs enforcing, refused calls there are real; later ones are logged with
- * permissive=1). One entry per distinct process, permission, target type, class (and ioctl). */
-export async function bootDenials(dev: Device, domain: string, sinceS: number): Promise<string[]> {
-  return parseDenials(await kernelLog(dev, `grep 'avc: *denied' | grep 'scontext=${domain} '`), sinceS);
-}
-
-/** The kernel log through `filter`. */
-export async function kernelLog(dev: Device, filter: string): Promise<string> {
-  return (await dev.sh(`dmesg | ${filter}`)).out;
-}
-
-export function parseDenials(text: string, sinceS: number): string[] {
-  const seen = new Set<string>();
-  for (const line of text.split("\n")) {
-    const t = /\[\s*(\d+\.\d+)\]/.exec(line);
-    if (!t || parseFloat(t[1]) < sinceS) continue;
-    const perm = /denied\s+\{([^}]*)\}/.exec(line)?.[1].trim();
-    const comm = /comm="([^"]*)"/.exec(line)?.[1];
-    const tctx = /tcontext=u:object_r:([a-z0-9_]+)/.exec(line)?.[1] ?? /tcontext=(\S+)/.exec(line)?.[1];
-    const tclass = /tclass=(\S+)/.exec(line)?.[1];
-    const ioctl = /ioctlcmd=(0x[0-9a-f]+)/.exec(line)?.[1];
-    if (!perm || !comm) continue;
-    seen.add(`${comm}: ${perm} ${tctx ?? "?"}:${tclass ?? "?"}${ioctl ? ` ioctl ${ioctl}` : ""}`);
-  }
-  return [...seen].sort();
-}

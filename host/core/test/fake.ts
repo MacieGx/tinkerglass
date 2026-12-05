@@ -33,8 +33,6 @@ export class FakeGoggles implements Device {
       cmd = cmd.replace(rc[0], rc[1]);
     }
     if (/^getenforce/.test(cmd)) return { out: `${this.selinux}\n`, code: 0 };
-    // the goggles' kernel log: refused to the shell under enforcing; the fake kernel logged no denials
-    if (/dmesg/.test(cmd)) return this.selinux === "Enforcing" ? { out: "dmesg: klogctl: Permission denied\n", code: 1 } : { out: "", code: 0 };
     if (/busybox devmem/.test(cmd)) {
       this.selinux = "Permissive";
       return { out: "", code: 0 };

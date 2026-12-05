@@ -17,7 +17,6 @@ import { encodePng } from "../../core/src/png.ts";
 import { collectReport } from "../../core/src/report.ts";
 import { screenshot } from "../../core/src/screen.ts";
 import { sessionView } from "../../core/src/session.ts";
-import { kernelLog } from "../../core/src/selinux.ts";
 import { adbAvailable, adbDevices, connectDevice, type AdbDevice } from "./adb.ts";
 import { build, findNdk, ndkMissing } from "./build.ts";
 import { DEV, ROOT, register, type Args, type Out } from "./registry.ts";
@@ -128,7 +127,7 @@ async function timeline(dev: Device, lines: number): Promise<{ t: number; line: 
   }
   // periodic chatter of the radio, the DSPs, the clock and /blackbox, at every few seconds
   const noise = "WCN BASE: info: (tx|rx):|\\[DSPF\\]: dsp:[0-9] monitor thread|\\(sys_time_record\\)|\\(spc_manager\\) INFO, path";
-  const k = await kernelLog(dev, `grep -Ev '${noise}' | tail -n ${lines}`);
+  const k = (await dev.sh(`dmesg | grep -Ev '${noise}' | tail -n ${lines}`)).out;
   for (const l of k.split("\n")) {
     const m = /^\[\s*(\d+\.\d+)\]\s*(.*)$/.exec(l);
     if (m) { const t = boot + parseFloat(m[1]) * 1000; out.push({ t, line: `${iso(t)} K ${m[2]}` }); }
@@ -146,7 +145,7 @@ register("logs", {
       const s = await status(dev).catch(() => null);
       const r = await collectReport(dev, { client: "tg", firmware: deviceFirmware(dev).version, status: s });
       writeFileSync(file, JSON.stringify(r, null, 2) + "\n");
-      out(`${file}: ${Object.keys(r.logs).join(", ")}; ${r.denials ? `${r.denials.length} SELinux denial(s)` : "SELinux denials unknown (kernel log unreadable)"}`, { ok: true, file });
+      out(`${file}: ${Object.keys(r.logs).join(", ")}`, { ok: true, file });
       return 0;
     }
     const mod = flagStr(a, "mod");
