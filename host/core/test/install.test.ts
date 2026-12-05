@@ -14,6 +14,7 @@ import { install, reloadSession, setBootMode, startSession, uninstall } from "..
 import { isRunning, sessionView } from "../src/session.ts";
 import { validateManifest } from "../src/manifest.ts";
 import { FakeGoggles } from "./fake.ts";
+import { connected } from "../src/selinux.ts";
 
 const { after, before, test } = linuxC;
 
@@ -63,15 +64,18 @@ async function bundle(version: string) {
   return readBundle(writeBundle(meta, files), "official");
 }
 
-function goggles() {
+/** Stock-booted fake goggles, connected as tg and the app connect (permissive from then on). */
+async function goggles() {
   const root = mkdtempSync(join(TMP, "root-"));
   makeFakeRoot(root);
   roots.push(root);
-  return new FakeGoggles(root);
+  const dev = new FakeGoggles(root);
+  await connected(dev);
+  return dev;
 }
 
 test("fresh install: staged, committed, started, healthy; no config written (the schema has the defaults)", async () => {
-  const dev = goggles();
+  const dev = await goggles();
   const res = await install(dev, await bundle("0.1.0"), { mods: ["background"], bootStart: false }, { firmware: fw, target: "vendor", log: quiet });
   assert.equal(res.ok, true, res.error);
   const s = await status(dev);
@@ -81,23 +85,27 @@ test("fresh install: staged, committed, started, healthy; no config written (the
   assert.ok(!existsSync(join(dev.root, "data/vendor/tinkerglass/config/background.conf")));
   assert.ok(!existsSync(join(dev.root, "data/vendor/tinkerglass/stage")));
   assert.ok(!dev.commands.some((c) => /\/data\/local\/tmp|natartos/.test(c)), "nothing uses /data/local/tmp, no natartos lookup");
-  assert.equal(dev.selinux, "Permissive", "permissive like a boot session, and left so");
 });
 
-test("SELinux: a stock-booted unit is switched to permissive once and left so (tg and the web app alike)", async () => {
-  const dev = goggles();
+test("SELinux: switched once, when the connection opens; no operation probes or switches it again", async () => {
+  const root = mkdtempSync(join(TMP, "root-"));
+  makeFakeRoot(root);
+  roots.push(root);
+  const dev = new FakeGoggles(root);
+  assert.equal((await connected(dev)).version, "01.00.1600");
+  assert.equal(dev.selinux, "Permissive");
+  assert.equal((await connected(dev)).version, "01.00.1600", "a tinkerglass boot or a second connection: no switch");
+  const n = dev.commands.length;
   const res = await install(dev, await bundle("0.1.0"), { mods: [], bootStart: false }, { firmware: fw, target: "ram", log: quiet });
   assert.equal(res.ok, true, res.error);
-  assert.equal(dev.selinux, "Permissive");
-  const r = await startSession(dev, { firmware: fw, log: quiet });
-  assert.equal(r.ok, true);
+  assert.equal((await startSession(dev, { log: quiet })).ok, true);
   assert.deepEqual(dev.runconModes, ["Permissive", "Permissive"], "runcon only while permissive (install, start)");
-  assert.equal(dev.selinux, "Permissive");
   assert.equal(dev.commands.filter((c) => /busybox devmem/.test(c)).length, 1, "one switch, never back");
+  assert.ok(!dev.commands.slice(n).some((c) => /getenforce|devmem/.test(c)), "operations assume permissive");
 });
 
 test("update: previous version removed after the new one is healthy; config kept", async () => {
-  const dev = goggles();
+  const dev = await goggles();
   await install(dev, await bundle("0.1.0"), { mods: ["background"], bootStart: false }, { firmware: fw, target: "vendor", log: quiet });
   writeFileSync(join(dev.root, "data/vendor/tinkerglass/config/background.conf"), "enabled=0\n");
   const res = await install(dev, await bundle("0.2.0"), { mods: ["background"], bootStart: false }, { firmware: fw, target: "vendor", log: quiet });
@@ -109,7 +117,7 @@ test("update: previous version removed after the new one is healthy; config kept
 });
 
 test("an update switches the running session to the new version, without the stock UI in between", async () => {
-  const dev = goggles();
+  const dev = await goggles();
   await install(dev, await bundle("0.1.0"), { mods: ["background"], bootStart: false }, { firmware: fw, target: "vendor", log: quiet });
   const before = sessionView(await status(dev)).ui;
   const log = () => readFileSync(join(dev.root, "data/vendor/tinkerglass/log/tinkerglass.log"), "utf8");
@@ -129,7 +137,7 @@ test("an update switches the running session to the new version, without the sto
 });
 
 test("an update that never gets healthy is rolled back", async () => {
-  const dev = goggles();
+  const dev = await goggles();
   const first = await install(dev, await bundle("0.1.0"), { mods: [], bootStart: false }, { firmware: fw, target: "vendor", log: quiet });
   assert.equal(first.ok, true);
   writeFileSync(join(dev.root, "ui.mode"), "silent");
@@ -138,21 +146,20 @@ test("an update that never gets healthy is rolled back", async () => {
   assert.equal(res.rolledBack, true);
   assert.equal(readlinkSync(join(dev.root, "vendor/tinkerglass/current")), first.plan.dir);
   assert.match(readFileSync(join(dev.root, "data/vendor/tinkerglass/state/last_crash"), "utf8"), /not healthy/);
-  assert.equal(dev.selinux, "Permissive");
 });
 
 test("uninstall keeps settings, removes /vendor files", async () => {
-  const dev = goggles();
+  const dev = await goggles();
   await install(dev, await bundle("0.1.0"), { mods: ["background"], bootStart: false }, { firmware: fw, target: "vendor", log: quiet });
   writeFileSync(join(dev.root, "data/vendor/tinkerglass/config/background.conf"), "picture=Aurora\n");
-  await uninstall(dev, false, fw, quiet);
+  await uninstall(dev, false, quiet);
   assert.ok(!existsSync(join(dev.root, "vendor/tinkerglass")));
   assert.ok(existsSync(join(dev.root, "data/vendor/tinkerglass/config/background.conf")));
   assert.equal(await status(dev), null);
 });
 
 test("a firmware without a boot trigger installs the rc but does not arm", async () => {
-  const dev = goggles();
+  const dev = await goggles();
   const lines: string[] = [];
   const unknown = firmwareInfo(null);
   assert.equal(unknown.bootStart, false);
@@ -164,7 +171,7 @@ test("a firmware without a boot trigger installs the rc but does not arm", async
 });
 
 test("install with --boot-start arms boot start and plants the trigger", async () => {
-  const dev = goggles();
+  const dev = await goggles();
   const res = await install(dev, await bundle("0.1.0"), { mods: [], bootStart: true }, { firmware: fw, target: "vendor", log: quiet });
   assert.equal(res.ok, true, res.error);
   const s = await status(dev);
@@ -175,7 +182,7 @@ test("install with --boot-start arms boot start and plants the trigger", async (
 });
 
 test("start at power-on turned off during the final check: the install leaves it off", async () => {
-  const dev = goggles();
+  const dev = await goggles();
   let off = false;
   const res = await install(dev, await bundle("0.1.0"), { mods: [], bootStart: true }, {
     firmware: fw, target: "vendor", log: quiet,
@@ -189,39 +196,38 @@ test("start at power-on turned off during the final check: the install leaves it
 });
 
 test("tg boot never|off|on: the kill switch and boot start, no step in between opening more", async () => {
-  const dev = goggles();
+  const dev = await goggles();
   const res = await install(dev, await bundle("0.1.0"), { mods: [], bootStart: true }, { firmware: fw, target: "vendor", log: quiet });
   assert.equal(res.ok, true, res.error);
-  const o = { firmware: fw, log: quiet };
   const mode = async () => {
     const s = await status(dev);
     return { never: s?.disabled, armed: s?.armed, trigger: s?.boot_trigger, running: s?.session.running };
   };
 
-  await setBootMode(dev, "never", o);
+  await setBootMode(dev, "never");
   assert.deepEqual(await mode(), { never: true, armed: true, trigger: true, running: false },
     "the session stops; the trigger stays for the next boot to prove the handoff (tgd boot then removes it)");
-  const byHand = await startSession(dev, { firmware: fw, log: quiet }).catch((e: Error) => ({ ok: false, error: e.message }));
+  const byHand = await startSession(dev, { log: quiet }).catch((e: Error) => ({ ok: false, error: e.message }));
   assert.equal(byHand.ok, false, "not even started by hand");
   assert.equal((await status(dev))?.session.running, false);
 
-  await setBootMode(dev, "off", o);
+  await setBootMode(dev, "off");
   assert.deepEqual(await mode(), { never: false, armed: false, trigger: false, running: false });
 
-  await setBootMode(dev, "never", o);
-  await setBootMode(dev, "on", o);
+  await setBootMode(dev, "never");
+  await setBootMode(dev, "on");
   assert.deepEqual(await mode(), { never: false, armed: true, trigger: true, running: false });
 
   // arming that fails leaves the kill switch as it was
-  await setBootMode(dev, "off", o);
-  await setBootMode(dev, "never", o);
+  await setBootMode(dev, "off");
+  await setBootMode(dev, "never");
   rmSync(join(dev.root, "vendor/tinkerglass/boot.rc"));
-  await assert.rejects(setBootMode(dev, "on", o), /boot start is not installed/);
+  await assert.rejects(setBootMode(dev, "on"), /boot start is not installed/);
   assert.deepEqual(await mode(), { never: true, armed: false, trigger: false, running: false });
 });
 
 test("RAM try: tgd mounts it, nothing persistent on /vendor; data dirs get the contract mode", async () => {
-  const dev = goggles();
+  const dev = await goggles();
   mkdirSync(join(dev.root, "vendor/tinkerglass"));
   const res = await install(dev, await bundle("0.1.0"), { mods: ["background"], bootStart: false }, { firmware: fw, target: "ram", log: quiet });
   assert.equal(res.ok, true, res.error);
@@ -231,12 +237,12 @@ test("RAM try: tgd mounts it, nothing persistent on /vendor; data dirs get the c
   assert.ok(!existsSync(join(dev.root, "mounts/remount.log")), "/vendor never remounted");
   assert.equal((statSync(join(dev.root, "data/vendor/tinkerglass")).mode & 0o777).toString(8), "771");
   assert.ok(!dev.commands.some((c) => /mount -t tmpfs|mkdir -p '?\/vendor/.test(c)), "host code mounts nothing on /vendor");
-  await uninstall(dev, false, fw, quiet);
+  await uninstall(dev, false, quiet);
   assert.ok(!existsSync(join(dev.root, "mounts/vendor/tinkerglass.tmpfs")));
 });
 
 test("natartos files: a RAM try leaves them, a real install removes them", async () => {
-  const dev = goggles();
+  const dev = await goggles();
   mkdirSync(join(dev.root, "vendor/natartos"), { recursive: true });
   writeFileSync(join(dev.root, "vendor/natartos/manifest.json"), '{"natartos_version": "v0.1.0-test", "x": 1}');
   const ram = await install(dev, await bundle("0.1.0"), { mods: [], bootStart: false }, { firmware: fw, target: "ram", log: quiet, replaceNatartos: true });
@@ -249,7 +255,7 @@ test("natartos files: a RAM try leaves them, a real install removes them", async
 });
 
 test("natartos-era leftovers in /data go with a real install, also without /vendor/natartos", async () => {
-  const dev = goggles();
+  const dev = await goggles();
   const tmp = join(dev.root, "data/local/tmp");
   mkdirSync(join(tmp, "eyepiece"), { recursive: true });
   for (const f of ["eyepiece/eyepiece_bridge", "eyepiece.lock", "eyepiece.log", "eyepiece.log.1", "fb_shared", "other.txt"])
@@ -265,7 +271,7 @@ test("natartos-era leftovers in /data go with a real install, also without /vend
 });
 
 test("without the natartos migration an install leaves natartos and its leftovers alone", async () => {
-  const dev = goggles();
+  const dev = await goggles();
   mkdirSync(join(dev.root, "vendor/natartos"), { recursive: true });
   mkdirSync(join(dev.root, "data/local/tmp/eyepiece"), { recursive: true });
   const real = await install(dev, await bundle("0.1.0"), { mods: [], bootStart: false }, { firmware: fw, target: "vendor", log: quiet });
@@ -275,7 +281,7 @@ test("without the natartos migration an install leaves natartos and its leftover
 });
 
 test("the mods count as running at the loader's early report; finalize still waits for tgd's check", async () => {
-  const dev = goggles();
+  const dev = await goggles();
   await install(dev, await bundle("0.1.0"), { mods: [], bootStart: false }, { firmware: fw, target: "vendor", log: quiet });
   let at = -1;
   const phases: string[] = [];
@@ -292,7 +298,7 @@ test("the mods count as running at the loader's early report; finalize still wai
 });
 
 test("a start that looks fine early but never gets healthy is still rolled back", async () => {
-  const dev = goggles();
+  const dev = await goggles();
   const first = await install(dev, await bundle("0.1.0"), { mods: [], bootStart: false }, { firmware: fw, target: "vendor", log: quiet });
   writeFileSync(join(dev.root, "ui.mode"), "late-crash");
   let early = false;
@@ -306,12 +312,12 @@ test("a start that looks fine early but never gets healthy is still rolled back"
 });
 
 test("settings: a running session reloads its UI, without the stock UI in between", async () => {
-  const dev = goggles();
+  const dev = await goggles();
   await install(dev, await bundle("0.1.0"), { mods: ["background"], bootStart: false }, { firmware: fw, target: "vendor", log: quiet });
   const before = sessionView(await status(dev)).ui;
   const stockStarts = () => (readFileSync(join(dev.root, "data/vendor/tinkerglass/log/tinkerglass.log"), "utf8").match(/starting the stock UI/g) ?? []).length;
   const n = stockStarts();
-  const r = await reloadSession(dev, { firmware: fw, log: quiet });
+  const r = await reloadSession(dev, { log: quiet });
   assert.equal(r.ok, true);
   const after = sessionView(r.status);
   assert.ok(after.ui && after.ui !== before, "a new UI");

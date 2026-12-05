@@ -13,13 +13,12 @@ import { readBundle, sha256Hex, type Bundle } from "#core/bundle.ts";
 import { firmwareFromBuild, firmwareInfo, type FirmwareInfo } from "#core/contract.ts";
 import { sleep, type Device } from "#core/device.ts";
 import { tgd, isHealthy, suspect, type TgdStatus } from "#core/tgd.ts";
-import { enterUsbMode, install, maybeEnterUsbMode, readStatus, reloadSession, setBootStart, setSafeMode, startSession, uninstall, type SessionOpts, type SessionResult } from "#core/install.ts";
+import { enterUsbMode, install, maybeEnterUsbMode, reloadSession, setBootStart, setSafeMode, startSession, uninstall, type SessionOpts, type SessionResult } from "#core/install.ts";
 import { AdbGoggles, LinkGoggles, dataPath, type Goggles } from "#core/goggles.ts";
 import { Capability, Role, Topic, USB_CLASS, USB_PROTOCOL, USB_SUBCLASS, connectControl, type ControlLink, type LinkEvent } from "#core/link.ts";
 import { isCore } from "#core/manifest.ts";
 import { detectLegacy, type LegacyInstall } from "#core/legacy.ts";
 import { defaultSelection, updateFor, type Update } from "#core/plan.ts";
-import { selinuxMode, type SelinuxMode } from "#core/selinux.ts";
 import { isRunning } from "#core/session.ts";
 import { enableAdb, UsbClaimError } from "#core/usb.ts";
 import { connection } from "./connection.svelte.ts";
@@ -83,7 +82,6 @@ class App {
   /** the mods run (the loader's early report), tgd's full check is still to come */
   finalCheck = $state(false);
   devMode = $state(stored("tg.dev", false));
-  selinux = $state<SelinuxMode | null>(null);
   needClick = $state(false);
   /** the page lost the goggles (unplugged, adb gone, two status reads in a row failed): what
    *  `status` says is the last sighting, not what the goggles do now */
@@ -144,7 +142,7 @@ class App {
   /** Sessions run as at boot, exactly as from ./tg (same core code). */
   private session(): SessionOpts {
     return {
-      firmware: this.fw ?? firmwareInfo(null), log: this.log,
+      log: this.log,
       session: (p) => { if (this.progress) { this.progress.session = p; this.progress.sessionAt = Date.now(); } },
       running: (s) => { this.status = s; },
     };
@@ -398,17 +396,11 @@ class App {
     this.log(`connected (${dev.label})`);
     connection.connected = true;
     this.startHealth();
-    if (!this.fw?.version) {
-      const build = (await dev.sh("getprop ro.dji.build.version")).out.trim();
-      this.setFw(firmwareInfo(firmwareFromBuild(build)));
-    }
-    // SELinux stays as it is (permissive after a tinkerglass boot, enforcing after a stock one):
-    // our state is readable from the ADB shell either way; operations switch it when they need to
-    this.status = await readStatus(dev, this.fw!, this.log);
+    if (!this.fw?.version) this.setFw(dev.firmware);
+    this.status = await this.g.status();
     // independent reads, at once (one ADB connection carries several shells)
-    const [legacy, mode] = await Promise.all([detectLegacy(dev), selinuxMode(dev).catch(() => null), this.loadBundle()]);
+    const [legacy] = await Promise.all([detectLegacy(dev), this.loadBundle()]);
     this.legacy = legacy;
-    this.selinux = mode;
     this.screen = this.status?.installed ? "overview" : "install";
   }
 
@@ -418,7 +410,6 @@ class App {
     try { this.status = await new AdbGoggles(this.dev).status(); } catch (e) {
       try { await this.dev.reconnect(); this.status = await new AdbGoggles(this.dev).status(); } catch { throw e; }
     }
-    this.selinux = await selinuxMode(this.dev).catch(() => null);
   };
 
   // ---- noticing a lost connection -----------------------------------------------------------
@@ -595,7 +586,6 @@ class App {
         this.op = null;
         this.finalCheck = false;
         if (this.legacy?.present) this.legacy = await detectLegacy(this.dev!).catch(() => this.legacy);
-        this.selinux = await selinuxMode(this.dev!).catch(() => null);
         if (!this.status) await this.refresh().catch(() => {});
         this.screen = this.status?.installed ? "overview" : "install";
       }
@@ -717,7 +707,7 @@ class App {
     // an install from before boot.rc was always installed: reinstall once, then arm
     if (on && !this.status?.boot_start_installed) await this.install(this.selection(), { ram: false });
     await this.withAdb(async (dev) => {
-      await setBootStart(dev, on, this.session());
+      await setBootStart(dev, on);
       this.status = await new AdbGoggles(dev).status();
     });
   });
@@ -747,13 +737,13 @@ class App {
     })));
 
   safeMode = (on: boolean) => this.guard(on ? "Pausing mods" : "Resuming mods", () => this.withAdb(async (dev) => {
-    await setSafeMode(dev, on, this.session());
+    await setSafeMode(dev, on);
     if (!on) await this.watched("restart", "Starting the mods", () => startSession(dev, this.session()));
     else this.status = await new AdbGoggles(dev).status();
   }));
 
   remove = (purge: boolean) => this.guard("Uninstalling", () => this.withAdb(async (dev) => {
-    await uninstall(dev, purge, this.fw ?? firmwareInfo(null), this.log);
+    await uninstall(dev, purge, this.log);
     this.status = await new AdbGoggles(dev).status();
     this.screen = "install";
   }));

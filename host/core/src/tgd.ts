@@ -1,7 +1,6 @@
 // Client for the on-device tgd binary (all commands print one JSON object).
-import { TGD, device, type FirmwareInfo } from "./contract.ts";
+import { TGD, device } from "./contract.ts";
 import { shq, type Device } from "./device.ts";
-import { ensurePermissive } from "./selinux.ts";
 
 export interface TgdStatus {
   ok: true;
@@ -89,13 +88,11 @@ export async function journal(dev: Device, text: string): Promise<void> {
 }
 
 /** Start a session now, the way boot does: `tgd` (and with it the modded UI, the mods and
- * the apps) in the stock UI's domain, permissive like a boot session. The ADB shell (`su`) may
- * only switch to that domain while SELinux is permissive (under enforcing `transition` is
- * denied), so a stock-booted unit is switched first and stays permissive. init only knows our
+ * the apps) in the stock UI's domain, permissive like a boot session (`su` may `runcon` into it
+ * because the connection made the goggles permissive). init only knows our
  * service after the boot trigger made it parse the rc, and `setprop` reports success either
  * way, so `ctl.start` is no path here. */
-export async function start(dev: Device, fw: FirmwareInfo, log?: (s: string) => void): Promise<void> {
-  await ensurePermissive(dev, fw, log);
+export async function start(dev: Device): Promise<void> {
   await tgdOk(dev, "start --detach", `runcon ${device.init.session_domain} ${TGD}`);
 }
 
@@ -103,10 +100,8 @@ export async function start(dev: Device, fw: FirmwareInfo, log?: (s: string) => 
  * start enters by itself). `tgd usb switch` runs in the session's domain like `start` (init's
  * property service only lets that domain change the USB config), answers first and switches
  * about three seconds later, which ends this ADB connection: the goggles come back as the same
- * USB device with the control interfaces, and stay in the mode until the next power-cycle.
- * Permissive first, as in `start`. */
-export async function switchUsb(dev: Device, fw: FirmwareInfo, log?: (s: string) => void): Promise<{ switching: boolean }> {
-  await ensurePermissive(dev, fw, log);
+ * USB device with the control interfaces, and stay in the mode until the next power-cycle. */
+export async function switchUsb(dev: Device): Promise<{ switching: boolean }> {
   const r = await tgd(dev, "usb switch", `runcon ${device.init.session_domain} ${TGD}`);
   if (!r.ok) throw new Error(r.error);
   return { switching: r.switching === true };

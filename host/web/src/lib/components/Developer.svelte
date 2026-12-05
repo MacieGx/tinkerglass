@@ -1,8 +1,7 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
   import { app } from "#web/app.svelte.ts";
-  import { firmwareInfo, INTERACTIVE_SHELL } from "#core/contract.ts";
-  import { ensurePermissive } from "#core/selinux.ts";
+  import { INTERACTIVE_SHELL } from "#core/contract.ts";
   import Icon from "./Icon.svelte";
   import Remote from "./Remote.svelte";
 
@@ -20,8 +19,6 @@
 
   async function openTerminal() {
     if (!app.dev || (term && !ended) || !termEl) return;
-    // a stock boot is enforcing: the shell could reach little
-    await ensurePermissive(app.dev, app.fw ?? firmwareInfo(null), app.log).catch((e) => app.log(`SELinux unchanged: ${e instanceof Error ? e.message : e}`));
     term?.dispose();
     term = null;
     ended = false;
@@ -72,10 +69,10 @@
 <div class="card dev">
   <div class="row between">
     <h3><Icon name="terminal" size={18} /> Developer</h3>
-    <span class="small muted mono">SELinux {app.selinux ?? "?"} · tgd {app.status?.tgd} · {app.dev?.label}{app.status?.ram ? " · RAM try" : ""}</span>
+    <span class="small muted mono">tgd {app.status?.tgd} · {app.dev?.label}{app.status?.ram ? " · RAM try" : ""}</span>
   </div>
   <p class="small muted">Installs go to <code>/vendor/tinkerglass</code> (a try: a RAM overlay over it), settings and data to
-    <code>/data/vendor/tinkerglass</code>. Sessions run in the stock UI's SELinux domain, permissive, as after a boot that started the mods; a reboot is enforcing again until then.</p>
+    <code>/data/vendor/tinkerglass</code>. Sessions run in the stock UI's SELinux domain, permissive (connecting switches goggles that booted stock).</p>
 
   <label class="check small">
     <input type="checkbox" id="dev-scan" checked={scan} onchange={(e) => setScan(e.currentTarget.checked)} />

@@ -4,12 +4,12 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { readBundle, type Bundle } from "../../core/src/bundle.ts";
-import { device, devPath, firmware, firmwareFromBuild, firmwareInfo, INTERACTIVE_SHELL, type FirmwareInfo } from "../../core/src/contract.ts";
+import { device, devPath, firmware, INTERACTIVE_SHELL, type FirmwareInfo } from "../../core/src/contract.ts";
 import { shq, sleep, type Device } from "../../core/src/device.ts";
-import { tgd, tgdOk, isHealthy, log as tgdLog, status, suspect, switchUsb, type TgdStatus } from "../../core/src/tgd.ts";
+import { tgd, tgdOk, isHealthy, log as tgdLog, status, suspect, type TgdStatus } from "../../core/src/tgd.ts";
 import { bootStartText } from "../../core/src/bootstart.ts";
 import { launchApp } from "../../core/src/apps.ts";
-import { BOOT_MODES, enterUsbMode, install, maybeEnterUsbMode, privileged, readStatus, reloadSession, getConfig, setBootMode, setConfig, startSession, uninstall, type BootMode } from "../../core/src/install.ts";
+import { BOOT_MODES, enterUsbMode, install, maybeEnterUsbMode, reloadSession, getConfig, setBootMode, setConfig, startSession, uninstall, type BootMode } from "../../core/src/install.ts";
 import { isKey, KEYS, pressKeys, type KeyName } from "../../core/src/input.ts";
 import { detectLegacy } from "../../core/src/legacy.ts";
 import { defaultSelection } from "../../core/src/plan.ts";
@@ -17,8 +17,8 @@ import { encodePng } from "../../core/src/png.ts";
 import { collectReport } from "../../core/src/report.ts";
 import { screenshot } from "../../core/src/screen.ts";
 import { sessionView } from "../../core/src/session.ts";
-import { ensurePermissive, kernelLog, selinuxMode } from "../../core/src/selinux.ts";
-import { adbAvailable, adbDevices, connectDevice } from "./adb.ts";
+import { kernelLog } from "../../core/src/selinux.ts";
+import { adbAvailable, adbDevices, connectDevice, type AdbDevice } from "./adb.ts";
 import { build, findNdk, ndkMissing } from "./build.ts";
 import { DEV, ROOT, register, type Args, type Out } from "./registry.ts";
 import { containerRuntime, nativeComplete, noRuntimeReason } from "./devtest.ts";
@@ -33,10 +33,8 @@ const T0 = Date.now();
 const progress = (a: Args, out: Out) =>
   (a.json ? () => {} : (s: string) => out(`  ${((Date.now() - T0) / 1000).toFixed(1).padStart(5)}s ${s}`));
 
-async function deviceFirmware(dev: Device): Promise<FirmwareInfo> {
-  const b = (await dev.sh("getprop ro.dji.build.version")).out.trim();
-  return firmwareInfo(firmwareFromBuild(b));
-}
+/** Read once when the connection opened (connectDevice). */
+const deviceFirmware = (dev: Device): FirmwareInfo => (dev as AdbDevice).firmware;
 
 async function loadBundle(a: Args, out: Out): Promise<Bundle> {
   const file = flagStr(a, "bundle");
@@ -86,7 +84,7 @@ register("status", {
   usage: "tg status [--serial=S]",
   run: async (a, out) => {
     const dev = await connectDevice(serial(a));
-    const s = await readStatus(dev, await deviceFirmware(dev), progress(a, out));
+    const s = await status(dev);
     out(describe(s), { ok: true, installed: !!s, status: s, suspect: suspect(s) });
     return 0;
   },
@@ -114,9 +112,6 @@ async function sinceMs(dev: Device, v: string | undefined, now: number): Promise
 /** One timeline: tinkerglass's log (wall time), the bridge's log (ms since boot) and the kernel
  *  log (s since boot), all in wall time, sorted. */
 async function timeline(dev: Device, lines: number): Promise<{ t: number; line: string }[]> {
-  // /proc/uptime and the kernel log are denied to the shell under enforcing (a stock boot)
-  const fw = await deviceFirmware(dev);
-  await ensurePermissive(dev, fw);
   const [now, up] = (await dev.sh("date +%s%3N; cat /proc/uptime")).out.trim().split("\n");
   const boot = Number(now) - parseFloat(up) * 1000;
   // a line whose number is no time (or out of Date's range) must not end the whole command
@@ -133,7 +128,7 @@ async function timeline(dev: Device, lines: number): Promise<{ t: number; line: 
   }
   // periodic chatter of the radio, the DSPs, the clock and /blackbox, at every few seconds
   const noise = "WCN BASE: info: (tx|rx):|\\[DSPF\\]: dsp:[0-9] monitor thread|\\(sys_time_record\\)|\\(spc_manager\\) INFO, path";
-  const k = await kernelLog(dev, fw, `grep -Ev '${noise}' | tail -n ${lines}`);
+  const k = await kernelLog(dev, `grep -Ev '${noise}' | tail -n ${lines}`);
   for (const l of k.split("\n")) {
     const m = /^\[\s*(\d+\.\d+)\]\s*(.*)$/.exec(l);
     if (m) { const t = boot + parseFloat(m[1]) * 1000; out.push({ t, line: `${iso(t)} K ${m[2]}` }); }
@@ -149,7 +144,7 @@ register("logs", {
     if (a.flags.has("report")) {
       const file = flagStr(a, "report") ?? `tinkerglass-report-${Date.now()}.json`;
       const s = await status(dev).catch(() => null);
-      const r = await collectReport(dev, { client: "tg", firmware: (await deviceFirmware(dev)).version, status: s });
+      const r = await collectReport(dev, { client: "tg", firmware: deviceFirmware(dev).version, status: s });
       writeFileSync(file, JSON.stringify(r, null, 2) + "\n");
       out(`${file}: ${Object.keys(r.logs).join(", ")}; ${r.denials ? `${r.denials.length} SELinux denial(s)` : "SELinux denials unknown (kernel log unreadable)"}`, { ok: true, file });
       return 0;
@@ -189,7 +184,7 @@ register("logs", {
 /** The USB mode for a command that starts or keeps a session (the same code the web app runs):
  * a session on goggles in DJI's USB mode switches them first. */
 async function usbIfWanted(dev: Device, a: Args, out: Out): Promise<Device> {
-  return maybeEnterUsbMode(dev, { firmware: await deviceFirmware(dev), log: progress(a, out), reconnect: () => connectDevice(serial(a)) });
+  return maybeEnterUsbMode(dev, { log: progress(a, out), reconnect: () => connectDevice(serial(a)) });
 }
 
 async function installCmd(a: Args, out: Out, target: "vendor" | "ram"): Promise<number> {
@@ -197,9 +192,8 @@ async function installCmd(a: Args, out: Out, target: "vendor" | "ram"): Promise<
   if (pr !== undefined) return withPrBundle(a, out, pr, () => installCmd(a, out, target));
   const dev = await connectDevice(serial(a));
   const bundle = await loadBundle(a, out);
-  const fw = await deviceFirmware(dev);
+  const fw = deviceFirmware(dev);
   if (fw.status !== "supported") out(`warning: firmware ${fw.version ?? "unknown"} is ${fw.status}; only ${fw.latest} is supported`);
-  await ensurePermissive(dev, fw, progress(a, out));
   const cur = await status(dev);
   const listed = flagStr(a, "mods")?.split(",").filter(Boolean);
   const pushed = a.pos.filter((p) => !p.startsWith("-"));
@@ -237,7 +231,7 @@ register(`${DEV}push`, {
   run: async (a, out) => {
     if (!a.flags.has("undo")) return installCmd(a, out, "ram");
     const dev = await connectDevice(serial(a));
-    const r = await privileged(dev, "leave-ram", { firmware: await deviceFirmware(dev), log: progress(a, out) });
+    const r = await tgdOk(dev, "leave-ram");
     out(r.ram ? "RAM try ended: the stock UI is back; the version on /vendor (if any) is current again (./tg start runs it)"
       : "no RAM try was running", r);
     return 0;
@@ -249,7 +243,7 @@ register("uninstall", {
   usage: "tg uninstall [--purge]",
   run: async (a, out) => {
     const dev = await connectDevice(serial(a));
-    await uninstall(dev, a.flags.has("purge"), await deviceFirmware(dev), progress(a, out));
+    await uninstall(dev, a.flags.has("purge"), progress(a, out));
     out("removed", { ok: true });
     return 0;
   },
@@ -293,7 +287,7 @@ register("rollback", {
   usage: "tg rollback",
   run: async (a, out) => {
     const dev = await connectDevice(serial(a));
-    const r = await privileged(dev, "rollback", { firmware: await deviceFirmware(dev), log: progress(a, out) });
+    const r = await tgdOk(dev, "rollback");
     out("done", r);
     return 0;
   },
@@ -308,7 +302,7 @@ register(`${DEV}usb`, {
     const dev = await connectDevice(serial(a));
     if (arg === "switch") {
       // the mode now, without a boot start (until the goggles restart): ADB drops for a few seconds
-      const d = await enterUsbMode(dev, { firmware: await deviceFirmware(dev), log: progress(a, out), reconnect: () => connectDevice(serial(a)) });
+      const d = await enterUsbMode(dev, { log: progress(a, out), reconnect: () => connectDevice(serial(a)) });
       const u = await tgdOk(d, "usb");
       out(u.active ? `in the tinkerglass USB mode (sys.usb.config ${u.config})` : "not switched (see above)", u);
       return u.active ? 0 : 1;
@@ -328,7 +322,7 @@ register("boot", {
     const dev = await connectDevice(serial(a));
     const s = await status(dev).catch(() => null);
     if (mode === "on" && s?.ram) throw new Error("a RAM try is running: ./tg dev push --undo (or restart the goggles) first, then ./tg boot on");
-    const r = await setBootMode(dev, mode, { firmware: await deviceFirmware(dev), log: progress(a, out) });
+    const r = await setBootMode(dev, mode);
     if (mode === "on") await usbIfWanted(dev, a, out);
     out(mode === "on" ? ARMED_NOTE
       : mode === "never" ? "never: no session starts, at power-on or by hand (the kill switch), until ./tg boot on or off"
@@ -342,7 +336,7 @@ register("start", {
   usage: "tg start [--full]",
   run: async (a, out) => {
     const dev = await usbIfWanted(await connectDevice(serial(a)), a, out);
-    const o = { firmware: await deviceFirmware(dev), log: progress(a, out) };
+    const o = { log: progress(a, out) };
     const r = a.flags.has("full") ? await startSession(dev, o) : await reloadSession(dev, o);
     out(r.ok ? "running and healthy"
       : r.status?.session.running ? "not healthy after 90 s; see ./tg logs" : `stopped: ${r.status?.last_crash ?? "see ./tg logs"}`,
@@ -367,7 +361,7 @@ register("config", {
     }
     const r = sets.length ? await setConfig(dev, mod, values) : { config: await getConfig(dev, mod), reload: false };
     if (r.reload) {
-      const s = await reloadSession(dev, { firmware: await deviceFirmware(dev), log: progress(a, out) });
+      const s = await reloadSession(dev, { log: progress(a, out) });
       if (!s.ok) throw new Error("the mods did not come back after the reload (./tg logs)");
     }
     out(Object.entries(r.config).map(([k, v]) => `${k}=${v}`).join("\n"), { ok: true, config: r.config, reload: r.reload });
@@ -376,12 +370,11 @@ register("config", {
 });
 
 register(`${DEV}shell`, {
-  summary: "run a command in the goggles' root shell, stdout and stderr together (no args: interactive adb shell); SELinux permissive first, as for every host operation",
+  summary: "run a command in the goggles' root shell, stdout and stderr together (no args: interactive adb shell)",
   usage: "tg dev shell [command...]",
   run: async (a, out) => {
     // -t: a terminal even with a command (the command skips DJI's debug-password rc)
     const dev = await connectDevice(serial(a));
-    await ensurePermissive(dev, await deviceFirmware(dev), progress(a, out));
     if (!a.pos.length) return spawnSync("adb", [...(serial(a) ? ["-s", serial(a)!] : []), "shell", "-t", INTERACTIVE_SHELL], { stdio: "inherit" }).status ?? 1;
     const r = await dev.sh(`{ ${a.pos.join(" ")}\n} 2>&1`);
     out(r.out.trimEnd() + (r.code ? `${r.out.trim() ? "\n" : ""}(exit ${r.code})` : ""), { ok: r.code === 0, code: r.code, out: r.out });
@@ -464,12 +457,13 @@ register("doctor", {
         ? `DUML interface ${iface}: WinUSB`
         : `DUML interface ${iface}: ${duml.service || "none"}; tg adb and the browser need WinUSB (Zadig, see docs/dev.md)`);
     }
-    if (adbAvailable() && (await adbDevices()).some((d) => d.state === "device")) {
-      const dev = await connectDevice(serial(a));
-      const fw = await deviceFirmware(dev);
+    // connecting makes the goggles permissive (selinux.ts); it fails where that is not possible
+    const dev = adbAvailable() && (await adbDevices()).some((d) => d.state === "device")
+      ? await connectDevice(serial(a)).catch((e: Error) => { add("goggles", false, e.message); return null; })
+      : (add("goggles", false, "no ADB device (./tg adb)"), null);
+    if (dev) {
+      const fw = deviceFirmware(dev);
       add("firmware", fw.status === "supported", `${fw.version ?? "unknown"} (${fw.status}; latest ${fw.latest})`);
-      const mode = await selinuxMode(dev);
-      add("selinux", true, mode === "Enforcing" ? "Enforcing (a stock boot; host operations switch it to permissive)" : `${mode}${mode === "Permissive" ? " (a tinkerglass boot or a host operation; a reboot resets it)" : ""}`);
       const ro = (await dev.sh("grep ' /vendor ' /proc/mounts")).out;
       add("/vendor read-only", /\sro[,\s]/.test(ro), ro.trim().split(" ").slice(3, 4).join("") || "?");
       const df = (await dev.sh("df /vendor /data 2>/dev/null | tail -n 2")).out.trim().replace(/\s+/g, " ");
@@ -484,10 +478,10 @@ register("doctor", {
         add("tinkerglass", true, s ? `${s.version}${s.ram ? " (RAM try)" : ""} ${isHealthy(s) ? "healthy" : s.session.running ? "starting" : "not running"}` : "not installed");
         if (s) add("directories", !s.tree, s.tree ?? "all present, modes and labels as in the contract");
       }
-      // pidof can't see other domains' processes under enforcing; init's view works in both modes
+      // init's view of the service (pidof can't see other domains' processes under enforcing)
       const ui = (await dev.sh("getprop init.svc.dji_glasses")).out.trim();
       add("stock UI service", ui === "running" || !!s?.session.running, `init.svc.dji_glasses=${ui || "?"}${s?.session.running ? " (session running)" : ""}`);
-    } else add("goggles", false, "no ADB device (./tg adb)");
+    }
     out(checks.map((c) => `${c.ok ? "ok  " : "WARN"} ${c.name.padEnd(18)} ${c.detail}`).join("\n"), { ok: checks.every((c) => c.ok), checks });
     return 0;
   },
@@ -522,11 +516,11 @@ register("adb", {
       },
     });
     // wait until the goggles are back in ADB mode
-    let up = false;
+    let up = false, last: Error | null = null;
     for (let i = 0; i < 20 && !up; i++) {
-      try { await connectDevice(serial(a)); up = true; } catch { await sleep(1000); }
+      try { await connectDevice(serial(a)); up = true; } catch (e) { last = e as Error; await sleep(1000); }
     }
-    if (!up) throw new Error("ADB did not come up (adb devices)");
+    if (!up) throw new Error(`ADB did not come up${last ? `: ${last.message}` : " (adb devices)"}`);
     out(r.alreadyEnabled ? "ADB already enabled" : `ADB enabled; firmware ${r.firmware.version}`, { ok: true, ...r });
     return 0;
   },

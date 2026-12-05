@@ -1,7 +1,7 @@
 // The support report: everything the goggles log, unfiltered, in one JSON file. The web app's
 // "Download report" and `tg logs --report` write it. No serial numbers: status and the logs
 // carry none, and nothing here reads DJI's identity files.
-import { devPath, device, firmwareInfo } from "./contract.ts";
+import { devPath, device } from "./contract.ts";
 import { shq, type Device } from "./device.ts";
 import { log, type TgdStatus } from "./tgd.ts";
 import { bootDenials, selinuxMode } from "./selinux.ts";
@@ -45,6 +45,6 @@ export async function collectReport(dev: Device, o: { client: string; firmware: 
     status: o.status,
     logs,
     host: o.host,
-    denials: await bootDenials(dev, firmwareInfo(o.firmware), device.init.session_domain, 0).catch(() => null),
+    denials: await bootDenials(dev, device.init.session_domain, 0).catch(() => null),
   };
 }

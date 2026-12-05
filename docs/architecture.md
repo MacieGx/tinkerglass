@@ -88,8 +88,8 @@ Consequences: everything of ours runs in `dji_services`, the stock UI's own doma
 DJI wrote for its UI is what our code gets (see the label choices above and the known limits in
 [safety.md](safety.md)). SELinux is permissive for all of it: `tgd boot` clears the kernel's
 enforce flag after its boot gates (safety.md, I8), and a host switches goggles that booted stock
-before its session (`su` may not `runcon` into the domain under enforcing) and leaves them so;
-only the boot path up to `tgd boot`'s gates runs enforcing. No stock domain logs a denial on the
+once, when its ADB connection opens (`su` may not `runcon` into the domain under enforcing), and
+leaves them so; only the boot path up to `tgd boot`'s gates runs enforcing. No stock domain logs a denial on the
 goggles, so this changes nothing for DJI's services; mods need it (e.g. `ptrace` of the camera
 service). `core.display`
 and the other libraries never run as processes of their own: the menu patches EW objects and

@@ -1,10 +1,10 @@
-// SELinux mode for host sessions. tinkerglass runs permissive: `tgd boot` switches after its
-// boot gates, and a host switches goggles that booted stock (BACK bypass, boot start off) the
-// same way and leaves them permissive. `setenforce 0` is not allowed on the goggles; toolya's
-// method writes the enforce byte of the kernel's selinux_state through busybox devmem, only at
-// addresses from the firmware matrix and only when the word there has the expected signature.
-// RAM only: a reboot returns to enforcing.
-import { firmware, type FirmwareInfo } from "./contract.ts";
+// SELinux for host connections. tinkerglass runs permissive: `tgd boot` switches after its boot
+// gates, and a host switches goggles that booted stock (BACK bypass, boot start off) once, when
+// its ADB connection opens; everything after that assumes permissive. `setenforce 0` is not
+// allowed on the goggles; toolya's method writes the enforce byte of the kernel's selinux_state
+// through busybox devmem, only at addresses from the firmware matrix and only when the word there
+// has the expected signature. RAM only: a reboot returns to enforcing.
+import { firmware, firmwareFromBuild, firmwareInfo, type FirmwareInfo } from "./contract.ts";
 import type { Device } from "./device.ts";
 
 export type SelinuxMode = "Enforcing" | "Permissive" | "unknown";
@@ -30,15 +30,15 @@ export function devmemScript(fw: FirmwareInfo): string {
     `case "$V" in ${firmware.selinux_signature.join("|")}) busybox devmem $(printf 0x%X $((A+${fw.selinuxEnforceOffset}))) 8 0x00; break;; esac; done`;
 }
 
-/** Make the goggles permissive until the next reboot; returns true when it had to change it. */
-export async function ensurePermissive(dev: Device, fw: FirmwareInfo, log?: (s: string) => void): Promise<boolean> {
-  const mode = await selinuxMode(dev);
-  if (mode === "Permissive") return false;
-  log?.("SELinux is enforcing (a stock boot); switching to permissive until the next reboot…");
+/** Once per ADB connection, before anything else: the goggles' firmware, and SELinux permissive
+ *  until the next reboot (a no-op after a tinkerglass boot). */
+export async function connected(dev: Device): Promise<FirmwareInfo> {
+  const fw = firmwareInfo(firmwareFromBuild((await dev.sh("getprop ro.dji.build.version")).out.trim()));
+  if ((await selinuxMode(dev)) === "Permissive") return fw;
   await dev.sh(devmemScript(fw));
   if ((await settled(dev, "Permissive")) !== "Permissive")
     throw new Error("could not make SELinux permissive (no known selinux_state address matched this kernel build)");
-  return true;
+  return fw;
 }
 
 /** The mode after a switch. Right after it the shell's answers can get lost for a few seconds
@@ -57,14 +57,12 @@ async function settled(dev: Device, want: SelinuxMode): Promise<SelinuxMode> {
 /** Denials of the boot domain since uptime `sinceS` (the support report: the boot path up to
  * `tgd boot`'s switch runs enforcing, refused calls there are real; later ones are logged with
  * permissive=1). One entry per distinct process, permission, target type, class (and ioctl). */
-export async function bootDenials(dev: Device, fw: FirmwareInfo, domain: string, sinceS: number): Promise<string[]> {
-  return parseDenials(await kernelLog(dev, fw, `grep 'avc: *denied' | grep 'scontext=${domain} '`), sinceS);
+export async function bootDenials(dev: Device, domain: string, sinceS: number): Promise<string[]> {
+  return parseDenials(await kernelLog(dev, `grep 'avc: *denied' | grep 'scontext=${domain} '`), sinceS);
 }
 
-/** The kernel log through `filter`. The ADB shell may not read it under enforcing (klogctl
- * denied), so a stock-booted unit is switched to permissive first. */
-export async function kernelLog(dev: Device, fw: FirmwareInfo, filter: string): Promise<string> {
-  await ensurePermissive(dev, fw);
+/** The kernel log through `filter`. */
+export async function kernelLog(dev: Device, filter: string): Promise<string> {
   return (await dev.sh(`dmesg | ${filter}`)).out;
 }
 
