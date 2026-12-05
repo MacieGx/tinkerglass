@@ -85,7 +85,6 @@ cd host/web && npx svelte-kit sync && npx svelte-check --tsconfig ./tsconfig.jso
 | Joystick axes are mirrored | pushing up sends `KEY_DOWN`; use the contract key names, never raw codes |
 | The web app's service worker | production builds only (`tg web` registers none); it serves every page, asset and the bundle of one build from its cache, so test offline/update behaviour with `./tg web --build` and a static server (docs/dev.md); new files the app fetches must be in the build (the site test fails otherwise) |
 | The MCU head-attitude stream (`0x15/0x31` to `imu:2`) | only `core.hub` switches it; a program subscribes through `tg_hub.h`. Recovery: `tinkerglass_hub -Z` (leaves a running hub's stream alone; `-f` forces). A forgotten stop floods `/blackbox` |
-| Hub clients started from the ADB shell | `su` may not connect to the hub's socket under enforcing (a stock boot): test from the menu, or after `tg dev shell` made it permissive |
 | Shell patterns that match their own command line | `grep`/`case` over `/proc/*/cmdline` sees the shell running it: write the pattern so it can't match itself (`inje[c]t.sh`) |
 
 ## Definition of done

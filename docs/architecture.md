@@ -100,8 +100,8 @@ and the other libraries never run as processes of their own: the menu patches EW
 The hub's socket: the policy lets `dji_domain` connect to its own Unix sockets and lets
 `dji_services` create socket files in `system_data_file` directories and execute its own
 binaries, so the hub can re-execute itself for its helper. The ADB shell's `su` may not connect
-to `dji_services`: a hub client started from the shell only gets through while the kernel is
-permissive.
+to `dji_services` under enforcing; the hub only runs in a session, and sessions are permissive,
+so a hub client started from the shell gets through too.
 
 ## Decisions
 
@@ -188,8 +188,8 @@ session (`tg start`, the app's Restart) uses the reload request the same way.
 `core.menu` starts an entry's app when `run/menu/launch.req` holds `<entry or mod id> [args]`:
 the same environment and SELinux domain as a tap (`dji_services`), the args after the entry's
 own. `tg dev open`, the PC Display panel and eyepiece-pc use it. An app started from the ADB shell
-runs as `su`, which under enforcing may not connect to the hub (no head tracking for PC
-Display). The request needs the mods running; nothing else picks it up.
+runs as `su` instead, with the shell's environment. The request needs the mods running; nothing
+else picks it up.
 
 ### No panic combo
 
