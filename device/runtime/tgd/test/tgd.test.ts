@@ -241,6 +241,9 @@ describe("commit", () => {
     assert.equal(tgd(r, "usb", "on").enabled, true);
     mkdirSync(join(r.dir, "props"), { recursive: true });
     writeFileSync(join(r.dir, "props/sys.usb.state"), "tinkerglass");
+    const udc = join(r.dir, "sys/kernel/config/usb_gadget/g1/UDC");
+    mkdirSync(dirname(udc), { recursive: true });
+    writeFileSync(udc, "musb-hdrc.0\n");
     const on = tgd(r, "usb", "switch");
     assert.deepEqual([on.ok, on.switching, on.active], [true, false, true]);
   });

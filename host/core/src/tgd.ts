@@ -12,9 +12,8 @@ export interface TgdStatus {
   mods?: { id: string; version: string; kind: "core" | "mod" }[];
   other_versions: string[];
   boot_start_installed: boolean;
-  /** the /cache trigger is planted for the next boot; null: the ADB shell may not read /cache
-   * under enforcing */
-  boot_trigger: boolean | null;
+  /** the /cache trigger is planted for the next boot */
+  boot_trigger: boolean;
   armed: boolean;
   disabled: boolean;
   attempts: number;
