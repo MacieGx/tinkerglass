@@ -10,7 +10,8 @@
  * at a firmware-matrix address whose word has the selinux_state signature.
  * Only the kernel's flag changes: the AVC keeps verdicts cached before the
  * switch until they are evicted, and init's property service keeps enforcing.
- * RAM only: the next boot is enforcing again.
+ * RAM only: the next boot is enforcing again. When the switch fails the boot
+ * starts no session (session.c): a tinkerglass session is always permissive.
  *
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
@@ -29,7 +30,7 @@ int selinux_boot_permissive(void) {
     P(p, TG_PATH_DEV_MEM);
     int fd = open(p, O_RDWR | O_SYNC | O_CLOEXEC);
     if (fd < 0) {
-        tgc_log('W', "tgd", "boot: cannot open %s (%s); SELinux stays enforcing", TG_PATH_DEV_MEM, strerror(errno));
+        tgc_log('W', "tgd", "boot: cannot open %s: %s", TG_PATH_DEV_MEM, strerror(errno));
         return -1;
     }
     long page = sysconf(_SC_PAGESIZE);
@@ -38,7 +39,10 @@ int selinux_boot_permissive(void) {
         uint32_t a = addrs[i], base = a & ~(uint32_t)(page - 1);
         size_t len = (a - base) + 4 + TG_SELINUX_ENFORCE_OFFSET;
         uint8_t *m = mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_SHARED, fd, (off_t)base);
-        if (m == MAP_FAILED) continue;
+        if (m == MAP_FAILED) {
+            tgc_log('W', "tgd", "boot: cannot map 0x%x: %s", (unsigned)base, strerror(errno));
+            continue;
+        }
         uint32_t word = *(volatile uint32_t *)(m + (a - base));
         for (int s = 0; s < TG_SELINUX_SIGNATURE_COUNT; s++) {
             if (word != sigs[s]) continue;
@@ -50,6 +54,6 @@ int selinux_boot_permissive(void) {
         munmap(m, len);
     }
     close(fd);
-    if (rc < 0) tgc_log('W', "tgd", "boot: no known selinux_state address matched; SELinux stays enforcing");
+    if (rc < 0) tgc_log('W', "tgd", "boot: no known selinux_state address matched");
     return rc;
 }

@@ -87,7 +87,7 @@ started it. Which domain a part runs in depends on who started `tgd`:
 Consequences: everything of ours runs in `dji_services`, the stock UI's own domain, so the policy
 DJI wrote for its UI is what our code gets (see the label choices above and the known limits in
 [safety.md](safety.md)). SELinux is permissive for all of it: `tgd boot` clears the kernel's
-enforce flag after its boot gates (safety.md, I8), and a host switches goggles that booted stock
+enforce flag after its boot gates, or starts no session if that fails (safety.md, I8), and a host switches goggles that booted stock
 once, when its ADB connection opens (`su` may not `runcon` into the domain under enforcing), and
 leaves them so; only the boot path up to `tgd boot`'s gates runs enforcing. No stock domain logs a denial on the
 goggles, so this changes nothing for DJI's services; mods need it (e.g. `ptrace` of the camera

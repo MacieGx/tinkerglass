@@ -194,7 +194,7 @@ mods and the apps in the stock UI's SELinux domain (`dji_services`), the domain 
 the shell switches with `runcon`.
 
 SELinux is permissive whenever tinkerglass runs: a tinkerglass boot is (`tgd boot` switches the
-kernel after its boot gates), and the host switches goggles that booted stock (BACK bypass, boot
+kernel after its boot gates, and a boot whose switch fails stays stock), and the host switches goggles that booted stock (BACK bypass, boot
 start off) once, when its ADB connection opens (`tg`'s `connectDevice`, the app's ADB connect and
 reconnect). Everything after that assumes permissive (`runcon`, which `su` may not do under
 enforcing; commits; `/cache` writes; the kernel log); nothing switches back: a reboot does. The
