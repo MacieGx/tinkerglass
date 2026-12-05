@@ -1,7 +1,7 @@
 // Client for the on-device tgd binary (all commands print one JSON object).
 import { TGD, device, type FirmwareInfo } from "./contract.ts";
 import { shq, type Device } from "./device.ts";
-import { ensureEnforcing, ensurePermissive } from "./selinux.ts";
+import { ensurePermissive } from "./selinux.ts";
 
 export interface TgdStatus {
   ok: true;
@@ -89,24 +89,18 @@ export async function journal(dev: Device, text: string): Promise<void> {
 }
 
 /** Start a session now, the way boot does: `tgd` (and with it the modded UI, the mods and
- * the apps) in the stock UI's domain, so they get the policy they will get at boot.
- * The ADB shell (`su`) may only switch to that domain while SELinux is permissive (under
- * enforcing `transition` is denied). With `enforce`, the kernel is permissive for
- * the switch and enforcing again right after `tgd` detached; `tgd` first stops the stock UI
- * (a second or more), so the modded UI normally starts enforcing, and anything earlier is in
- * the denial report (permissive=1). If the switch is refused, the session starts in the
- * shell's own domain and says so. init only knows our service after the boot trigger made it
- * parse the rc, and `setprop` reports success either way, so `ctl.start` is no path here. */
-export async function start(dev: Device, log?: (s: string) => void, enforce?: FirmwareInfo): Promise<void> {
-  if (enforce) await ensurePermissive(dev, enforce);
-  try {
-    const r = await tgd(dev, "start --detach", `runcon ${device.init.session_domain} ${TGD}`);
-    if (r.ok) return;
-    log?.(`could not start tgd in ${device.init.session_domain} (${r.error}); starting it in the shell's domain (su), unlike a boot`);
-    await tgdOk(dev, "start --detach");
-  } finally {
-    if (enforce) await ensureEnforcing(dev, enforce, log);
-  }
+ * the apps) in the stock UI's domain, permissive like a boot session. The ADB shell (`su`) may
+ * only switch to that domain while SELinux is permissive (under enforcing `transition` is
+ * denied), so a stock-booted unit is switched first and stays permissive. If the switch is
+ * refused, the session starts in the shell's own domain and says so. init only knows our
+ * service after the boot trigger made it parse the rc, and `setprop` reports success either
+ * way, so `ctl.start` is no path here. */
+export async function start(dev: Device, fw: FirmwareInfo, log?: (s: string) => void): Promise<void> {
+  await ensurePermissive(dev, fw, log);
+  const r = await tgd(dev, "start --detach", `runcon ${device.init.session_domain} ${TGD}`);
+  if (r.ok) return;
+  log?.(`could not start tgd in ${device.init.session_domain} (${r.error}); starting it in the shell's domain (su), unlike a boot`);
+  await tgdOk(dev, "start --detach");
 }
 
 /** Put the goggles into the tinkerglass USB mode now, without a power-on start (the mode a boot
@@ -114,14 +108,10 @@ export async function start(dev: Device, log?: (s: string) => void, enforce?: Fi
  * property service only lets that domain change the USB config), answers first and switches
  * about three seconds later, which ends this ADB connection: the goggles come back as the same
  * USB device with the control interfaces, and stay in the mode until the next power-cycle.
- * With `enforce`, SELinux is permissive for the switch into the domain only, as in `start`. */
-export async function switchUsb(dev: Device, log?: (s: string) => void, enforce?: FirmwareInfo): Promise<{ switching: boolean }> {
-  if (enforce) await ensurePermissive(dev, enforce);
-  try {
-    const r = await tgd(dev, "usb switch", `runcon ${device.init.session_domain} ${TGD}`);
-    if (!r.ok) throw new Error(r.error);
-    return { switching: r.switching === true };
-  } finally {
-    if (enforce) await ensureEnforcing(dev, enforce, log);
-  }
+ * Permissive first, as in `start`. */
+export async function switchUsb(dev: Device, fw: FirmwareInfo, log?: (s: string) => void): Promise<{ switching: boolean }> {
+  await ensurePermissive(dev, fw, log);
+  const r = await tgd(dev, "usb switch", `runcon ${device.init.session_domain} ${TGD}`);
+  if (!r.ok) throw new Error(r.error);
+  return { switching: r.switching === true };
 }

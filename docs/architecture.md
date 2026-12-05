@@ -86,9 +86,12 @@ started it. Which domain a part runs in depends on who started `tgd`:
 
 Consequences: everything of ours runs in `dji_services`, the stock UI's own domain, so the policy
 DJI wrote for its UI is what our code gets (see the label choices above and the known limits in
-[safety.md](safety.md)). It runs enforcing at boot and, by default, in host sessions too
-(the ADB shell is permissive only for the switch into the domain, which `su` may not do under
-enforcing, and for commits and `/cache` writes); every start reports the domain's denials ([dev.md](dev.md)). `core.display`
+[safety.md](safety.md)). SELinux is permissive for all of it: `tgd boot` clears the kernel's
+enforce flag after its boot gates (safety.md, I8), and a host switches goggles that booted stock
+before its session (`su` may not `runcon` into the domain under enforcing) and leaves them so;
+only the boot path up to `tgd boot`'s gates runs enforcing. No stock domain logs a denial on the
+goggles, so this changes nothing for DJI's services; mods need it (e.g. `ptrace` of the camera
+service). Every host start reports the domain's denials ([dev.md](dev.md)). `core.display`
 and the other libraries never run as processes of their own: the menu patches EW objects and
 `core.display` changes the GUI plane's blending, both of which only the UI process can do.
 `dji_glasses`' own children (DJI's helpers) may inherit `LD_PRELOAD`; the loader and

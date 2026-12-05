@@ -83,8 +83,6 @@ class App {
   /** the mods run (the loader's early report), tgd's full check is still to come */
   finalCheck = $state(false);
   devMode = $state(stored("tg.dev", false));
-  /** developer option: leave SELinux permissive after installs and starts (denials only logged) */
-  permissive = $state(stored("tg.permissive", false));
   selinux = $state<SelinuxMode | null>(null);
   needClick = $state(false);
   /** the page lost the goggles (unplugged, adb gone, two status reads in a row failed): what
@@ -142,12 +140,11 @@ class App {
     if (on && !this.dev) void WebAdbDevice.connect(false).then((d) => { this.dev = d; }, (e) => { this.error = String(e?.message ?? e); });
     else if (!on && this.dev && this.link) void this.releaseAdb();
   }
-  setPermissive(on: boolean) { this.permissive = on; store("tg.permissive", on); }
 
   /** Sessions run as at boot, exactly as from ./tg (same core code). */
   private session(): SessionOpts {
     return {
-      firmware: this.fw ?? firmwareInfo(null), log: this.log, permissive: this.devMode && this.permissive,
+      firmware: this.fw ?? firmwareInfo(null), log: this.log,
       session: (p) => { if (this.progress) { this.progress.session = p; this.progress.sessionAt = Date.now(); } },
       running: (s) => { this.status = s; },
     };
@@ -405,8 +402,8 @@ class App {
       const build = (await dev.sh("getprop ro.dji.build.version")).out.trim();
       this.setFw(firmwareInfo(firmwareFromBuild(build)));
     }
-    // SELinux stays as it is (enforcing after a boot): our state is readable from the ADB
-    // shell either way; installs switch to permissive for the commit and back afterwards
+    // SELinux stays as it is (permissive after a tinkerglass boot, enforcing after a stock one):
+    // our state is readable from the ADB shell either way; operations switch it when they need to
     this.status = await readStatus(dev, this.fw!, this.log);
     // independent reads, at once (one ADB connection carries several shells)
     const [legacy, mode] = await Promise.all([detectLegacy(dev), selinuxMode(dev).catch(() => null), this.loadBundle()]);
@@ -579,7 +576,6 @@ class App {
           usbSwitch: !opts.ram ? { reconnect: this.usbReconnect(), release: this.usbRelease(), reconnected: (d) => this.adopt(d as WebAdbDevice) } : undefined,
           bootStartWanted: () => !this.bootOffRequested,
           client: `web ${bundle.meta.version}${SOURCE === "preview" ? ` preview${PREVIEW_PR ? ` #${PREVIEW_PR}` : ""}` : ""}`,
-          permissive: s.permissive,
           session: s.session,
           // the mods run: show the overview while tgd's check finishes in the background
           running: (st) => { this.status = this.bootOffRequested ? { ...st, armed: false } : st; this.finalCheck = true; this.screen = "overview"; },
@@ -757,7 +753,7 @@ class App {
   }));
 
   remove = (purge: boolean) => this.guard("Uninstalling", () => this.withAdb(async (dev) => {
-    await uninstall(dev, purge, this.fw ?? firmwareInfo(null), this.log, this.session().permissive);
+    await uninstall(dev, purge, this.fw ?? firmwareInfo(null), this.log);
     this.status = await new AdbGoggles(dev).status();
     this.screen = "install";
   }));

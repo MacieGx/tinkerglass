@@ -81,18 +81,19 @@ test("fresh install: staged, committed, started, healthy; no config written (the
   assert.ok(!existsSync(join(dev.root, "data/vendor/tinkerglass/config/background.conf")));
   assert.ok(!existsSync(join(dev.root, "data/vendor/tinkerglass/stage")));
   assert.ok(!dev.commands.some((c) => /\/data\/local\/tmp|natartos/.test(c)), "nothing uses /data/local/tmp, no natartos lookup");
-  assert.equal(dev.selinux, "Enforcing", "permissive only for the commit, enforcing again as after a boot");
+  assert.equal(dev.selinux, "Permissive", "permissive like a boot session, and left so");
 });
 
-test("SELinux: permissive only for the switch into the boot domain; --permissive keeps it (tg and the web app alike)", async () => {
+test("SELinux: a stock-booted unit is switched to permissive once and left so (tg and the web app alike)", async () => {
   const dev = goggles();
-  const res = await install(dev, await bundle("0.1.0"), { mods: [], bootStart: false }, { firmware: fw, target: "ram", log: quiet, permissive: true });
+  const res = await install(dev, await bundle("0.1.0"), { mods: [], bootStart: false }, { firmware: fw, target: "ram", log: quiet });
   assert.equal(res.ok, true, res.error);
   assert.equal(dev.selinux, "Permissive");
   const r = await startSession(dev, { firmware: fw, log: quiet });
   assert.equal(r.ok, true);
   assert.deepEqual(dev.runconModes, ["Permissive", "Permissive"], "runcon only while permissive (install, start)");
-  assert.equal(dev.selinux, "Enforcing", "enforcing again once tgd is in the boot domain");
+  assert.equal(dev.selinux, "Permissive");
+  assert.equal(dev.commands.filter((c) => /busybox devmem/.test(c)).length, 1, "one switch, never back");
   assert.deepEqual(r.denials, [], "read in a permissive window, not taken as 'none' from a refused read");
   assert.ok(dev.klogReads.includes("Permissive"));
 });
@@ -139,7 +140,7 @@ test("an update that never gets healthy is rolled back", async () => {
   assert.equal(res.rolledBack, true);
   assert.equal(readlinkSync(join(dev.root, "vendor/tinkerglass/current")), first.plan.dir);
   assert.match(readFileSync(join(dev.root, "data/vendor/tinkerglass/state/last_crash"), "utf8"), /not healthy/);
-  assert.equal(dev.selinux, "Permissive", "a failed install leaves it permissive for debugging");
+  assert.equal(dev.selinux, "Permissive");
 });
 
 test("uninstall keeps settings, removes /vendor files", async () => {

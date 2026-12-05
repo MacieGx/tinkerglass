@@ -17,7 +17,7 @@ import { encodePng } from "../../core/src/png.ts";
 import { collectReport } from "../../core/src/report.ts";
 import { screenshot } from "../../core/src/screen.ts";
 import { sessionView } from "../../core/src/session.ts";
-import { ensureEnforcing, ensurePermissive, kernelLog, parseUptime, selinuxMode, UPTIME_SH } from "../../core/src/selinux.ts";
+import { ensurePermissive, kernelLog, parseUptime, selinuxMode, UPTIME_SH } from "../../core/src/selinux.ts";
 import { adbAvailable, adbDevices, connectDevice } from "./adb.ts";
 import { build, findNdk, ndkMissing } from "./build.ts";
 import { DEV, ROOT, register, type Args, type Out } from "./registry.ts";
@@ -32,8 +32,6 @@ const flagStr = (a: Args, k: string) => (typeof a.flags.get(k) === "string" ? St
 const T0 = Date.now();
 const progress = (a: Args, out: Out) =>
   (a.json ? () => {} : (s: string) => out(`  ${((Date.now() - T0) / 1000).toFixed(1).padStart(5)}s ${s}`));
-/** --permissive: leave SELinux permissive afterwards (every host operation otherwise ends enforcing, as after a boot) */
-const permissive = (a: Args) => a.flags.has("permissive");
 
 async function deviceFirmware(dev: Device): Promise<FirmwareInfo> {
   const b = (await dev.sh("getprop ro.dji.build.version")).out.trim();
@@ -195,7 +193,7 @@ register("logs", {
 /** The USB mode for a command that starts or keeps a session (the same code the web app runs):
  * a session on goggles in DJI's USB mode switches them first. */
 async function usbIfWanted(dev: Device, a: Args, out: Out): Promise<Device> {
-  return maybeEnterUsbMode(dev, { firmware: await deviceFirmware(dev), log: progress(a, out), permissive: permissive(a), reconnect: () => connectDevice(serial(a)) });
+  return maybeEnterUsbMode(dev, { firmware: await deviceFirmware(dev), log: progress(a, out), reconnect: () => connectDevice(serial(a)) });
 }
 
 async function installCmd(a: Args, out: Out, target: "vendor" | "ram"): Promise<number> {
@@ -219,7 +217,7 @@ async function installCmd(a: Args, out: Out, target: "vendor" | "ram"): Promise<
   let live: Device = dev;   // the USB switch replaces the ADB connection
   const res = await install(dev, bundle, { mods, bootStart: a.flags.has("boot-start") || keep }, {
     firmware: fw, target, log: progress(a, out), client: `tg ${bundle.meta.version}${pr ? ` PR #${pr}` : ""}`,
-    permissive: permissive(a), replaceNatartos: a.flags.has("replace-natartos"),
+    replaceNatartos: a.flags.has("replace-natartos"),
     usbSwitch: target === "vendor"
       ? { reconnect: () => connectDevice(serial(a)), reconnected: (d) => { live = d; } } : undefined,
   });
@@ -233,17 +231,17 @@ async function installCmd(a: Args, out: Out, target: "vendor" | "ram"): Promise<
 
 register("install", {
   summary: "install on /vendor (persistent); --bundle=zip or the working tree; --replace-natartos: the one-time migration, removes natartos and its leftovers",
-  usage: "tg install [--bundle=zip|--pr=<n>] [--mods=a,b] [--boot-start|--no-boot-start] [--permissive] [--replace-natartos]",
+  usage: "tg install [--bundle=zip|--pr=<n>] [--mods=a,b] [--boot-start|--no-boot-start] [--replace-natartos]",
   run: (a, out) => installCmd(a, out, "vendor"),
 });
 
 register(`${DEV}push`, {
   summary: "build the working tree (or a pull request's CI bundle: --pr=<n>, needs gh) and install it to RAM (gone after a reboot) — the dev loop; --undo: end the RAM try now, as a restart would",
-  usage: "tg dev push [mod...] [--bundle=zip|--pr=<n> [--repo=owner/name]] [--experimental] [--permissive] | tg dev push --undo",
+  usage: "tg dev push [mod...] [--bundle=zip|--pr=<n> [--repo=owner/name]] [--experimental] | tg dev push --undo",
   run: async (a, out) => {
     if (!a.flags.has("undo")) return installCmd(a, out, "ram");
     const dev = await connectDevice(serial(a));
-    const r = await privileged(dev, "leave-ram", { firmware: await deviceFirmware(dev), log: progress(a, out), permissive: permissive(a) });
+    const r = await privileged(dev, "leave-ram", { firmware: await deviceFirmware(dev), log: progress(a, out) });
     out(r.ram ? "RAM try ended: the stock UI is back; the version on /vendor (if any) is current again (./tg start runs it)"
       : "no RAM try was running", r);
     return 0;
@@ -252,10 +250,10 @@ register(`${DEV}push`, {
 
 register("uninstall", {
   summary: "remove tinkerglass from the goggles (--purge: also settings and data)",
-  usage: "tg uninstall [--purge] [--permissive]",
+  usage: "tg uninstall [--purge]",
   run: async (a, out) => {
     const dev = await connectDevice(serial(a));
-    await uninstall(dev, a.flags.has("purge"), await deviceFirmware(dev), progress(a, out), permissive(a));
+    await uninstall(dev, a.flags.has("purge"), await deviceFirmware(dev), progress(a, out));
     out("removed", { ok: true });
     return 0;
   },
@@ -296,10 +294,10 @@ register("shutdown", {
 
 register("rollback", {
   summary: "swap back to the previous version (if one is kept); tg start runs it",
-  usage: "tg rollback [--permissive]",
+  usage: "tg rollback",
   run: async (a, out) => {
     const dev = await connectDevice(serial(a));
-    const r = await privileged(dev, "rollback", { firmware: await deviceFirmware(dev), log: progress(a, out), permissive: permissive(a) });
+    const r = await privileged(dev, "rollback", { firmware: await deviceFirmware(dev), log: progress(a, out) });
     out("done", r);
     return 0;
   },
@@ -314,7 +312,7 @@ register(`${DEV}usb`, {
     const dev = await connectDevice(serial(a));
     if (arg === "switch") {
       // the mode now, without a boot start (until the goggles restart): ADB drops for a few seconds
-      const d = await enterUsbMode(dev, { firmware: await deviceFirmware(dev), log: progress(a, out), permissive: permissive(a), reconnect: () => connectDevice(serial(a)) });
+      const d = await enterUsbMode(dev, { firmware: await deviceFirmware(dev), log: progress(a, out), reconnect: () => connectDevice(serial(a)) });
       const u = await tgdOk(d, "usb");
       out(u.active ? `in the tinkerglass USB mode (sys.usb.config ${u.config})` : "not switched (see above)", u);
       return u.active ? 0 : 1;
@@ -334,7 +332,7 @@ register("boot", {
     const dev = await connectDevice(serial(a));
     const s = await status(dev).catch(() => null);
     if (mode === "on" && s?.ram) throw new Error("a RAM try is running: ./tg dev push --undo (or restart the goggles) first, then ./tg boot on");
-    const r = await setBootMode(dev, mode, { firmware: await deviceFirmware(dev), log: progress(a, out), permissive: permissive(a) });
+    const r = await setBootMode(dev, mode, { firmware: await deviceFirmware(dev), log: progress(a, out) });
     if (mode === "on") await usbIfWanted(dev, a, out);
     out(mode === "on" ? ARMED_NOTE
       : mode === "never" ? "never: no session starts, at power-on or by hand (the kill switch), until ./tg boot on or off"
@@ -344,11 +342,11 @@ register("boot", {
 });
 
 register("start", {
-  summary: "start the mods exactly as at boot (stock UI's SELinux domain, enforcing), wait until healthy, list SELinux denials; a running session reloads its UI instead (no stock UI in between, no settle wait); --full: stop it and start anew",
-  usage: "tg start [--full] [--permissive]",
+  summary: "start the mods exactly as at boot (stock UI's SELinux domain, permissive), wait until healthy, list SELinux denials; a running session reloads its UI instead (no stock UI in between, no settle wait); --full: stop it and start anew",
+  usage: "tg start [--full]",
   run: async (a, out) => {
     const dev = await usbIfWanted(await connectDevice(serial(a)), a, out);
-    const o = { firmware: await deviceFirmware(dev), log: progress(a, out), permissive: permissive(a) };
+    const o = { firmware: await deviceFirmware(dev), log: progress(a, out) };
     const r = a.flags.has("full") ? await startSession(dev, o) : await reloadSession(dev, o);
     out(r.ok ? "running and healthy"
       : r.status?.session.running ? "not healthy after 90 s; see ./tg logs" : `stopped: ${r.status?.last_crash ?? "see ./tg logs"}`,
@@ -360,7 +358,7 @@ register("start", {
 
 register("config", {
   summary: "show or change a mod's settings (checked by the goggles against the installed version; a change that is not live reloads the UI with the mods)",
-  usage: "tg config <mod> [key=value ...] [--permissive]",
+  usage: "tg config <mod> [key=value ...]",
   run: async (a, out) => {
     const [mod, ...sets] = a.pos;
     if (!mod) throw new Error("usage: tg config <mod> [key=value ...]");
@@ -373,7 +371,7 @@ register("config", {
     }
     const r = sets.length ? await setConfig(dev, mod, values) : { config: await getConfig(dev, mod), reload: false };
     if (r.reload) {
-      const s = await reloadSession(dev, { firmware: await deviceFirmware(dev), log: progress(a, out), permissive: permissive(a) });
+      const s = await reloadSession(dev, { firmware: await deviceFirmware(dev), log: progress(a, out) });
       if (!s.ok) throw new Error("the mods did not come back after the reload (./tg logs)");
     }
     out(Object.entries(r.config).map(([k, v]) => `${k}=${v}`).join("\n"), { ok: true, config: r.config, reload: r.reload });
@@ -382,16 +380,14 @@ register("config", {
 });
 
 register(`${DEV}shell`, {
-  summary: "run a command in the goggles' root shell, stdout and stderr together (no args: interactive adb shell); --permissive: in a short permissive window (kill or read what the shell may not under enforcing), the previous mode is restored",
-  usage: "tg dev shell [--permissive] [command...]",
+  summary: "run a command in the goggles' root shell, stdout and stderr together (no args: interactive adb shell); SELinux permissive first, as for every host operation",
+  usage: "tg dev shell [command...]",
   run: async (a, out) => {
     // -t: a terminal even with a command (the command skips DJI's debug-password rc)
-    if (!a.pos.length) return spawnSync("adb", [...(serial(a) ? ["-s", serial(a)!] : []), "shell", "-t", INTERACTIVE_SHELL], { stdio: "inherit" }).status ?? 1;
     const dev = await connectDevice(serial(a));
-    const fw = a.flags.has("permissive") ? await deviceFirmware(dev) : null;
-    const switched = fw ? await ensurePermissive(dev, fw) : false;
-    let r;
-    try { r = await dev.sh(`{ ${a.pos.join(" ")}\n} 2>&1`); } finally { if (switched) await ensureEnforcing(dev, fw!); }
+    await ensurePermissive(dev, await deviceFirmware(dev), progress(a, out));
+    if (!a.pos.length) return spawnSync("adb", [...(serial(a) ? ["-s", serial(a)!] : []), "shell", "-t", INTERACTIVE_SHELL], { stdio: "inherit" }).status ?? 1;
+    const r = await dev.sh(`{ ${a.pos.join(" ")}\n} 2>&1`);
     out(r.out.trimEnd() + (r.code ? `${r.out.trim() ? "\n" : ""}(exit ${r.code})` : ""), { ok: r.code === 0, code: r.code, out: r.out });
     return r.code === 0 ? 0 : 1;
   },
@@ -477,7 +473,7 @@ register("doctor", {
       const fw = await deviceFirmware(dev);
       add("firmware", fw.status === "supported", `${fw.version ?? "unknown"} (${fw.status}; latest ${fw.latest})`);
       const mode = await selinuxMode(dev);
-      add("selinux", true, mode === "Enforcing" ? "Enforcing, as after a boot" : `${mode} (until the next host start, install or reboot; --permissive keeps it)`);
+      add("selinux", true, mode === "Enforcing" ? "Enforcing (a stock boot; host operations switch it to permissive)" : `${mode}${mode === "Permissive" ? " (a tinkerglass boot or a host operation; a reboot resets it)" : ""}`);
       const ro = (await dev.sh("grep ' /vendor ' /proc/mounts")).out;
       add("/vendor read-only", /\sro[,\s]/.test(ro), ro.trim().split(" ").slice(3, 4).join("") || "?");
       const df = (await dev.sh("df /vendor /data 2>/dev/null | tail -n 2")).out.trim().replace(/\s+/g, " ");

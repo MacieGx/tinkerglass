@@ -7,7 +7,7 @@ import { tgd, tgdOk, isHealthy, journal, log as tgdLog, start, status, suspect, 
 import { detectLegacy, removeLegacy } from "./legacy.ts";
 import { dirName } from "./manifest.ts";
 import { makePlan, type Plan, type Selection } from "./plan.ts";
-import { bootDenials, ensureEnforcing, ensurePermissive, uptime } from "./selinux.ts";
+import { bootDenials, ensurePermissive, uptime } from "./selinux.ts";
 import { kv, sessionView, waitHealthy, type SessionProgress } from "./session.ts";
 
 export type Step = "check" | "prepare" | "upload" | "commit" | "start" | "health" | "finish";
@@ -22,8 +22,6 @@ export interface InstallOpts {
   healthTimeoutMs?: number;
   /** label for the device journal, e.g. "web 0.1.0" */
   client?: string;
-  /** leave SELinux permissive afterwards (debugging: denials are only logged) */
-  permissive?: boolean;
   /** the one-time natartos migration: look for natartos and its leftovers, remove them with a
    *  real install (the web app always; `tg` only with --replace-natartos) */
   replaceNatartos?: boolean;
@@ -46,11 +44,10 @@ export interface InstallOpts {
 }
 
 /** How the host runs sessions, the same in `tg` and the web app: as at boot (the stock UI's
- * domain, SELinux enforcing) unless `permissive`. */
+ * domain, SELinux permissive). */
 export interface SessionOpts {
   firmware: FirmwareInfo;
   log: (s: string) => void;
-  permissive?: boolean;
   healthTimeoutMs?: number;
   session?: (p: SessionProgress) => void;
   running?: (s: TgdStatus) => void;
@@ -123,7 +120,7 @@ export async function enterUsbMode(dev: Device, o: SessionOpts & { reconnect: ()
   const { log } = o;
   const wasRunning = !!(await status(dev).catch(() => null))?.session.running;
   try {
-    const r = await switchUsb(dev, log, o.permissive ? undefined : o.firmware);
+    const r = await switchUsb(dev, o.firmware, log);
     if (!r.switching) return dev;
   } catch (e) {
     log(`USB mode not switched: ${(e as Error).message}`);
@@ -219,7 +216,7 @@ export async function install(dev: Device, bundle: Bundle, sel: Selection, opts:
     const u = (await status(dev).catch(() => null))?.usb;
     if (u && u.enabled && !u.active) {
       dev = await enterUsbMode(dev, {
-        firmware: opts.firmware, log, permissive: opts.permissive, healthTimeoutMs: opts.healthTimeoutMs,
+        firmware: opts.firmware, log, healthTimeoutMs: opts.healthTimeoutMs,
         reconnect: opts.usbSwitch!.reconnect, release: opts.usbSwitch!.release,
       });
       opts.usbSwitch!.reconnected?.(dev);
@@ -233,9 +230,8 @@ export async function install(dev: Device, bundle: Bundle, sel: Selection, opts:
   if (!switched) {
     if (switching) { await retrying(dev, () => tgdOk(dev, "stop"), 4, log); opts.stopped?.(); }
     log("starting…");
-    // the session runs as at boot: enforcing again right after tgd is in the boot domain
-    await retrying(dev, () => start(dev, log, opts.permissive ? undefined : opts.firmware), 4, log);
-  } else if (!opts.permissive) await ensureEnforcing(dev, opts.firmware, log);
+    await retrying(dev, () => start(dev, opts.firmware, log), 4, log);
+  }
 
   opts.step?.("health");
   log(`waiting for the health check (${device.limits.health_check_s} s after the UI started)…`);
@@ -261,7 +257,6 @@ export async function install(dev: Device, bundle: Bundle, sel: Selection, opts:
       // arming resets the attempt ladder: say so when it had paused boot start
       if (plan.bootStart && before?.armed && before.attempts >= before.attempts_max)
         log(`boot start had paused after ${before.attempts} starts that never became healthy; this install arms it again`);
-      await ensurePermissive(dev, opts.firmware);   // /cache writes from the shell, as before the session
       // start at power-on may have been turned off while the check ran (turning it on waits for it)
       const arm = plan.bootStart && (opts.bootStartWanted?.() ?? true);
       if (plan.bootStart && !arm) log("start at power-on was turned off during the check: leaving it off");
@@ -270,15 +265,12 @@ export async function install(dev: Device, bundle: Bundle, sel: Selection, opts:
         ? arm ? "boot start armed: the next normal boot starts the platform" : "boot start off"
         : `boot start unchanged: ${r.error}`);
     }
-    await afterSession(dev, opts);
     return { ok: true, plan, status: await status(dev), rolledBack: false };
   }
 
   const who = suspect(after);
   const error = `the new version did not become healthy${who ? ` (suspect: ${who})` : ""}`;
   log(error);
-  await ensurePermissive(dev, opts.firmware, log).catch(() => {});
-  log("SELinux stays permissive after the failed start, so nothing more is refused while you look");
   let rolledBack = false;
   if (previous && !ram) {
     log(`rolling back to ${previous}…`);
@@ -286,7 +278,7 @@ export async function install(dev: Device, bundle: Bundle, sel: Selection, opts:
     const rb = await tgd(dev, "rollback");
     if (rb.ok) {
       rolledBack = true;
-      await retrying(dev, () => start(dev, log), 4, log).catch(() => {});
+      await retrying(dev, () => start(dev, opts.firmware, log), 4, log).catch(() => {});
     } else log(`rollback failed: ${rb.error}`);
   }
   return { ok: false, plan, status: await status(dev).catch(() => null), rolledBack, error, suspect: who };
@@ -319,21 +311,13 @@ async function requestSwitch(dev: Device, log: (s: string) => void): Promise<boo
   return false;
 }
 
-/** The end of every host operation: SELinux enforcing again, as after a boot, unless the
- * caller asked to keep it permissive. */
-async function afterSession(dev: Device, o: { firmware: FirmwareInfo; log: (s: string) => void; permissive?: boolean }) {
-  if (o.permissive) { o.log("SELinux stays permissive: nothing is refused, denials are only logged"); return; }
-  await ensureEnforcing(dev, o.firmware, o.log);
-}
-
-export async function uninstall(dev: Device, purge: boolean, fw: FirmwareInfo, log: (s: string) => void, permissive = false): Promise<void> {
+export async function uninstall(dev: Device, purge: boolean, fw: FirmwareInfo, log: (s: string) => void): Promise<void> {
   await ensurePermissive(dev, fw, log);
   const s = await status(dev);
   if (!s) { log("nothing installed"); return; }
   log(purge ? "removing tinkerglass, its settings and data…" : "removing tinkerglass (settings and data are kept)…");
   const r = await tgdOk(dev, `uninstall${purge ? " --purge" : ""}`);
   log(`removed${r.ram ? " (including the RAM try)" : ""}; the stock UI is running`);
-  await afterSession(dev, { firmware: fw, log, permissive });
 }
 
 export interface ConfigResult {
@@ -366,15 +350,10 @@ export async function writeData(dev: Device, mod: string, file: string, data: Ui
 }
 
 /** A tgd command the ADB shell may only run while SELinux is permissive: writes to /cache
- * (cache_file: boot start, kill switch) or a /vendor remount (rollback). Enforcing again
- * afterwards unless `permissive`. */
-export async function privileged(dev: Device, args: string, o: { firmware: FirmwareInfo; log: (s: string) => void; permissive?: boolean }) {
-  await ensurePermissive(dev, o.firmware);
-  try {
-    return await tgdOk(dev, args);
-  } finally {
-    if (!o.permissive) await ensureEnforcing(dev, o.firmware);
-  }
+ * (cache_file: boot start, kill switch) or a /vendor remount (rollback). */
+export async function privileged(dev: Device, args: string, o: { firmware: FirmwareInfo; log: (s: string) => void }) {
+  await ensurePermissive(dev, o.firmware, o.log);
+  return tgdOk(dev, args);
 }
 
 /** Boot start on (plant the trigger; also re-arms after boot start paused itself) or off. */
@@ -393,7 +372,7 @@ export async function setSafeMode(dev: Device, on: boolean, o: Omit<SessionOpts,
 export type BootMode = "on" | "off" | "never";
 export const BOOT_MODES: readonly BootMode[] = ["on", "off", "never"];
 
-/** Set the start at power-on (tgd: arm, disarm, safe on|off), in one permissive window. No step
+/** Set the start at power-on (tgd: arm, disarm, safe on|off), permissive. No step
  * in between opens anything: "off" disarms before the kill switch goes; "on" lifts it right
  * before arming (arm refuses while it is on) and puts it back if arming fails. */
 export async function setBootMode(dev: Device, mode: BootMode, o: Omit<SessionOpts, "healthTimeoutMs">) {
@@ -402,48 +381,42 @@ export async function setBootMode(dev: Device, mode: BootMode, o: Omit<SessionOp
   // a RAM try hides the installed boot rc: arming waits for the real install to be current again
   if (mode === "on" && s?.ram) throw new Error("a RAM try is running: end it first (restart the goggles, or tg dev push --undo), then turn start at power-on on");
   const never = s?.disabled !== false;   // unknown: lift it anyway (a no-op when it is off)
-  await ensurePermissive(dev, o.firmware);
-  try {
-    if (mode === "off") {
-      const r = await tgdOk(dev, "disarm");
-      if (never) await tgdOk(dev, "safe off");
-      return r;
-    }
+  await ensurePermissive(dev, o.firmware, o.log);
+  if (mode === "off") {
+    const r = await tgdOk(dev, "disarm");
     if (never) await tgdOk(dev, "safe off");
-    try {
-      return await tgdOk(dev, "arm");
-    } catch (e) {
-      if (s?.disabled) await tgd(dev, "safe on").catch(() => {});
-      throw e;
-    }
-  } finally {
-    if (!o.permissive) await ensureEnforcing(dev, o.firmware);
+    return r;
+  }
+  if (never) await tgdOk(dev, "safe off");
+  try {
+    return await tgdOk(dev, "arm");
+  } catch (e) {
+    if (s?.disabled) await tgd(dev, "safe on").catch(() => {});
+    throw e;
   }
 }
 
-/** `status`, also for an install from before the data tree was relabelled for enforcing (its
- * files then can't be read from the ADB shell): one retry under permissive. */
+/** `status`, also for an install from before the data tree was relabelled for enforcing on a
+ * stock-booted unit (its files then can't be read from the ADB shell): one retry under
+ * permissive. */
 export async function readStatus(dev: Device, fw: FirmwareInfo, log: (s: string) => void): Promise<TgdStatus | null> {
   try { return await status(dev); } catch (e) {
     if (!(await ensurePermissive(dev, fw).catch(() => false))) throw e;
-    log("could not read tinkerglass's state under enforcing (an older install?); SELinux is permissive now, the next start relabels and switches back");
+    log("could not read tinkerglass's state under enforcing (an older install?); SELinux is permissive now, the next start relabels");
     return status(dev);
   }
 }
 
-/** (Re)start the session as at boot: tgd in the stock UI's domain, SELinux enforcing again
- * right after the switch into it (unless `permissive`); wait for health and list the boot
- * domain's denials. */
+/** (Re)start the session as at boot: tgd in the stock UI's domain, SELinux permissive; wait for
+ * health and list the boot domain's denials. */
 export async function startSession(dev: Device, o: SessionOpts): Promise<SessionResult> {
   const { log } = o;
-  if (o.permissive) await ensurePermissive(dev, o.firmware, log);
   log("starting the mods…");
   await retrying(dev, () => tgdOk(dev, "stop"), 4, log).catch(() => {});
   const t0 = await uptime(dev).catch(() => 0);
-  await retrying(dev, () => start(dev, log, o.permissive ? undefined : o.firmware), 4, log);
+  await retrying(dev, () => start(dev, o.firmware, log), 4, log);
   const s = await waitHealthy(dev, { log, timeoutMs: o.healthTimeoutMs, progress: o.session, running: o.running });
   const denials = await reportBootDenials(dev, o.firmware, t0, log);
-  if (o.permissive) log("SELinux stays permissive: nothing is refused, denials are only logged");
   return { ok: isHealthy(s), status: s, denials };
 }
 

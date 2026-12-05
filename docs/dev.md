@@ -67,10 +67,10 @@ old top-level names (`tg build`, `tg push`, …) still work but are no longer li
 | `./tg web --pr=<n>` | serve the site CI built for pull request n on `localhost:2xxxx` (its own origin) |
 | `./tg adb [--scan]` | enable ADB over USB (only the firmware's known command; `--scan` also tries unknown ones); SELinux stays as it is |
 | `./tg status` / `./tg doctor` | what is installed and running / read-only checks of this machine's tools and the goggles |
-| `./tg dev push [mod...] [--pr=<n>] [--permissive] [--verbose]` | install the working tree (or a PR's CI bundle) to RAM (a reboot undoes it), wait for health, list SELinux denials, then enforcing as after a boot. A running session switches to the new version in place (no stock UI, no settle wait) unless tgd itself changed. Progress lines carry the seconds since the command started; `--verbose` lists every built file |
+| `./tg dev push [mod...] [--pr=<n>] [--verbose]` | install the working tree (or a PR's CI bundle) to RAM (a reboot undoes it), wait for health, list SELinux denials. A running session switches to the new version in place (no stock UI, no settle wait) unless tgd itself changed. Progress lines carry the seconds since the command started; `--verbose` lists every built file |
 | `./tg dev push --undo` | end the RAM try now, as a restart would: stock UI back, the version on `/vendor` current again |
-| `./tg install [--mods=a,b] [--boot-start] [--pr=<n>] [--permissive] [--replace-natartos]` | real install on `/vendor`; `--replace-natartos`: the one-time migration from natartos (removes it and its leftovers; the web app always does it) |
-| `./tg start [--full] [--permissive]` / `./tg stop` | session control (exactly as at boot); `start` reloads a running session's UI (`--full`: stop and start anew) |
+| `./tg install [--mods=a,b] [--boot-start] [--pr=<n>] [--replace-natartos]` | real install on `/vendor`; `--replace-natartos`: the one-time migration from natartos (removes it and its leftovers; the web app always does it) |
+| `./tg start [--full]` / `./tg stop` | session control (exactly as at boot); `start` reloads a running session's UI (`--full`: stop and start anew) |
 | `./tg dev open <entry\|mod> [--args="..."] [--snap=ui.png]` | start a mod's app as a tap in the goggles' menu does (core.menu's launch request: the UI's SELinux domain, so e.g. PC Display gets the hub) |
 | `./tg reboot` | reboot the goggles: the running session stops its hub, link and apps and sets `sys.powerctl reboot` (refused to the ADB shell). The mods come back as they were, without a RAM try. The web app asks the same session over the control link (`power`) |
 | `./tg shutdown` | switch the goggles off as the power button does: the running session stops its hub, link and apps and asks DJI's SysMode for level 6, which tells the power MCU. Never a kernel power-off (`sys.powerctl shutdown`): the MCU then ignores the button until a 30 s press |
@@ -79,9 +79,9 @@ old top-level names (`tg build`, `tg push`, …) still work but are no longer li
 | `./tg rollback` | swap back to the previous version |
 | `./tg logs [-f] [--mod=<id>] [--since=90s\|5m\|session\|<date>] [--grep=<regex>] [--all] [--bridge] [--report=file.json]` | the goggles' log; `--all`: one timeline in wall time with the PC Display bridge (`B`) and kernel (`K`, periodic chatter left out) logs; `--since=session`: from the running session's start; `--report`: every log, whole, as JSON (what the app's "Download report" saves) |
 | `./tg config <mod> [k=v...]` | show or change settings |
-| `./tg dev snap [file.png] [--scale=2]` / `./tg dev shell [--permissive] [cmd]` | screenshot of the UI (GUI plane; refused when the UI has drawn nothing since it started, never a stale picture) / root shell, stdout and stderr together, the exit code shown; `--permissive`: in a short permissive window, for what the shell may not do under enforcing (kill a session process, read or remove files with other labels) |
+| `./tg dev snap [file.png] [--scale=2]` / `./tg dev shell [cmd]` | screenshot of the UI (GUI plane; refused when the UI has drawn nothing since it started, never a stale picture) / root shell, stdout and stderr together, the exit code shown (SELinux permissive first, as for every host operation) |
 | `./tg dev key DOWN DOWN OK [--snap=ui.png]` | press buttons (BACK, OK, UP, DOWN, LEFT, RIGHT), optionally screenshot afterwards |
-| `./tg uninstall [--purge] [--permissive]` | remove everything (settings kept unless `--purge`) |
+| `./tg uninstall [--purge]` | remove everything (settings kept unless `--purge`) |
 
 ## Testing a branch or a PR
 
@@ -193,24 +193,16 @@ session the host starts (`push`, `install`, `start`, `config`, the app) runs `tg
 mods and the apps in the stock UI's SELinux domain (`dji_services`), the domain they get at boot:
 the shell switches with `runcon` (falls back to the shell's `su` with a warning if refused).
 
-SELinux is enforcing as after a boot, with short permissive windows only where the ADB shell
-(`su`) needs one:
-
-- the switch into `dji_services` itself (`runcon`; under enforcing `su` may not transition).
-  The host switches back to enforcing as soon as `tgd` has detached; `tgd` first stops the stock
-  UI (a second or more), so the modded UI and the mods start enforcing;
-- an install's commit (`/vendor` remount, labels, the RAM tmpfs) and arming;
-- `/cache` writes (`tg boot on|off|never`: the trigger is `cache_file`) and
-  `tg rollback` (`/vendor` remount).
-
-Status, logs, snap, key and stop work from the ADB shell under enforcing (the data tree and its
-files are `system_data_file`; status shows the trigger as unknown, since the shell may not read
-`/cache`). After the health check every start lists the boot domain's SELinux denials since the
-start, including any from the short window (logged with `permissive=1`). `--permissive` leaves the kernel
-permissive, so nothing is refused and denials are only logged: for finding all of them at
-once (in the app: the Developer section's "Leave SELinux permissive"). A failed install stays
-permissive for debugging. Connecting changes nothing. Only the boot path itself (trigger, init,
-charger boots, timing) still needs a power-cycle.
+SELinux is permissive whenever tinkerglass runs: `tgd boot` switches the kernel after its boot
+gates, and a host operation switches goggles that booted stock (BACK bypass, boot start off) the
+same way before it needs to (`runcon`, which `su` may not do under enforcing; an install's commit;
+`/cache` writes for `tg boot`; `tg rollback`; `tg dev shell`; the kernel log). Nothing switches
+back: a reboot does. Until then a stock boot is enforcing, and status, logs, snap, key and stop
+work from the ADB shell (the data tree and its files are `system_data_file`; status shows the
+trigger as unknown, since the shell may not read `/cache`). After the health check every start
+lists the boot domain's SELinux denials since the start (logged with `permissive=1`: what an
+enforcing kernel would have refused). Connecting changes nothing. Only the boot path itself
+(trigger, init, charger boots, timing) still needs a power-cycle.
 
 With a session running (`./tg dev push`):
 

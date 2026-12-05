@@ -11,7 +11,7 @@ import { fakeEnv } from "../../../device/runtime/tgd/test/hostbuild.ts";
 export class FakeGoggles implements Device {
   readonly label = "fake";
   readonly commands: string[] = [];
-  /** the kernel's SELinux mode; a booted device is enforcing, the devmem switch changes it */
+  /** the kernel's SELinux mode; a stock boot is enforcing, the devmem switch makes it permissive */
   selinux: "Enforcing" | "Permissive" = "Enforcing";
   /** the mode at each `runcon` (the switch into the boot domain is denied under enforcing) */
   readonly runconModes: string[] = [];
@@ -34,7 +34,7 @@ export class FakeGoggles implements Device {
       return this.selinux === "Enforcing" ? { out: "TG_KLOG_DENIED\n", code: 0 } : { out: "", code: 0 };
     }
     if (/busybox devmem/.test(cmd)) {
-      this.selinux = / 8 0x01;/.test(cmd) ? "Enforcing" : "Permissive";
+      this.selinux = "Permissive";
       return { out: "", code: 0 };
     }
     if (/^getprop ro\.dji\.build\.version/.test(cmd)) return { out: "10.00.67.17\n", code: 0 };
