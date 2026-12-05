@@ -286,7 +286,7 @@ export class ControlLink {
     await this.ok({ $case: "power", value: { action: off ? PowerAction.OFF : PowerAction.REBOOT } }, off ? "the power-off" : "the reboot");
   }
 
-    /** Start an app as a menu tap does; resolves with its pid once it reported ready. */
+  /** Start an app as a menu tap does; resolves with its pid once it reported ready. */
   async launch(l: Pick<Launch, "entry"> & Partial<Launch>): Promise<Launched & { code: Code }> {
     const value: Launch = { args: [], replace: false, readyTimeoutMs: 0, ...l };
     const r = await this.request({ $case: "launch", value }, value.readyTimeoutMs + 6000);
