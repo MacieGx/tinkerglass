@@ -9,7 +9,7 @@
   import { connection } from "#web/connection.svelte.ts";
   import { firmwareWarning } from "#web/firmware.ts";
   import { COLORS, DARK } from "#web/pwa.ts";
-  import { PREVIEW_PR, PREVIEW_TITLE, PREVIEW_URL, SOURCE } from "#web/site.ts";
+  import { DISCORD_URL, PREVIEW_PR, PREVIEW_TITLE, PREVIEW_URL, REPO_URL, SOURCE } from "#web/site.ts";
   import { updates } from "#web/update.svelte.ts";
   let { children } = $props();
 
@@ -89,8 +89,15 @@
       <div class="col">
         <h3>Source</h3>
         <ul>
-          <li><a href="https://github.com/tinkerglass-org/tinkerglass">tinkerglass <span class="muted">· mods, app, CLI</span></a></li>
+          <li><a href={REPO_URL}>tinkerglass <span class="muted">· mods, app, CLI</span></a></li>
           <li><a href="https://github.com/tinkerglass-org/eyepiece-pc">eyepiece-pc <span class="muted">· the PC side of PC Display</span></a></li>
+        </ul>
+      </div>
+      <div class="col">
+        <h3>Community</h3>
+        <ul>
+          <li><a class="ext" href={DISCORD_URL}><Icon name="discord" size={16} /> Discord <span class="muted">· chat and help</span></a></li>
+          <li><a class="ext" href="{REPO_URL}/issues"><Icon name="github" size={16} /> Issues <span class="muted">· report a problem</span></a></li>
         </ul>
       </div>
     </div>
@@ -153,6 +160,7 @@
   .col a { text-decoration: none; font-weight: 580; }
   .col a:hover { text-decoration: underline; }
   .col .muted { font-weight: 400; }
+  .col .ext { display: inline-flex; align-items: center; gap: 7px; }
   .fine a.plain { color: inherit; text-decoration: underline; }
   .fine { font-size: 12.5px; max-width: 90ch; padding-top: 16px; border-top: 1px solid var(--line); }
   @media (max-width: 600px) {
