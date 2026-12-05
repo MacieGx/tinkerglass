@@ -634,8 +634,15 @@ int cmd_session(int boot, int detach) {
         }
         runf(p, sizeof p, TG_FILE_POWER_REQ);
         char action[16] = "";
-        int power = tgc_read(p, action, sizeof action) > 0;   /* "reboot" or "off" */
-        if (power) unlink(p);
+        long action_len = tgc_read(p, action, sizeof action);
+        int power = action_len > 0 &&
+                    (!strcmp(action, "reboot\n") || !strcmp(action, "off\n"));
+        int power_off = power && !strcmp(action, "off\n");
+        if (action_len >= 0) {
+            if (action_len > 0 && !power)
+                tgc_log('W', "tgd", "ignoring invalid power request");
+            unlink(p);
+        }
         runf(p, sizeof p, TG_FILE_STOP_REQ);
         if (g_term || power || tgc_exists(p)) {
             unlink(p);
@@ -656,7 +663,7 @@ int cmd_session(int boot, int detach) {
             }
             /* Init kills a host-started session without SIGTERM (measured), so our part stops
              * above; the UI stays and takes the shutdown like the stock one. */
-            if (power && (strncmp(action, "off", 3) ? tgd_power_reboot() : tgd_power_off()) == 0) break;
+            if (power && (power_off ? tgd_power_off() : tgd_power_reboot()) == 0) break;
             kill_child(child);
             restore_stock("session stopped");
             break;

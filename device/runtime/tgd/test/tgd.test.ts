@@ -690,6 +690,21 @@ describe("start", () => {
     });
   }
 
+  test("an invalid power request is ignored", async () => {
+    const r = makeRoot();
+    tgd(r, "commit", stage(r));
+    const c = session(r, "start");
+    await until(() => read(r, "ui.log").includes("start"));
+    const req = join(r.dir, "data/vendor/tinkerglass/run/power.req");
+    writeFileSync(req, "off-anyway\n");
+    await until(() => read(r, "data/vendor/tinkerglass/log/tinkerglass.log").includes("ignoring invalid power request"));
+    assert.equal((tgd(r, "status") as unknown as { session: { running: boolean } }).session.running, true);
+    assert.ok(!existsSync(req), "the invalid request is removed");
+    assert.doesNotMatch(read(r, "data/vendor/tinkerglass/log/tinkerglass.log"), /powering the goggles off|rebooting the goggles/);
+    assert.equal(tgd(r, "stop").ok, true);
+    await exited(c);
+  });
+
   test("a stop request written before the session took its lock is stale", async () => {
     const r = makeRoot();
     tgd(r, "commit", stage(r));
