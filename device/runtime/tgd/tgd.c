@@ -457,9 +457,7 @@ static int cmd_power(const char *what) {
         return tgd_fail("no session runs: the session %s the goggles (init refuses sys.powerctl to this "
                         "shell), so the mods have to be running",
                         off ? "switches off" : "reboots");
-    char p[TGC_PATH_MAX];
-    PJ(p, TG_PATH_RUN, TG_FILE_POWER_REQ);
-    if (tgc_write_str(p, off ? "off\n" : "reboot\n") < 0) return tgd_fail("cannot write %s: %s", p, strerror(errno));
+    if (tgc_power_request(off) < 0) return tgd_fail("cannot ask the session: %s", strerror(errno));
     return ok();
 }
 

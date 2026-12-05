@@ -174,6 +174,12 @@ int tgc_copy_file(const char *src, const char *dst, mode_t mode) {
     return rc;
 }
 
+int tgc_power_request(int off) {
+    char p[TGC_PATH_MAX];
+    tgc_join(p, sizeof p, TG_PATH_RUN, TG_FILE_POWER_REQ);
+    return tgc_write_str(p, off ? "off\n" : "reboot\n") < 0 ? -1 : 0;
+}
+
 /* ---- time ----------------------------------------------------------------- */
 
 int64_t tgc_now_ms(void) {
