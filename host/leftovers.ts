@@ -1,15 +1,23 @@
 // Test processes that outlive their test. Every temp directory a test creates goes through
 // `tmpDir`, under one per-process base, so "belongs to this run" is a path prefix: a process counts
-// when its command line or its environment (TG_ROOT and friends) mentions the base. The process
-// check reads /proc, so it runs on Linux only; elsewhere only the temp directories are removed.
+// when its command line or its environment (TG_ROOT and friends, or TG_TEST_RUN, which every child
+// inherits) mentions the base. The process check reads /proc, so it runs on Linux only; elsewhere
+// only the temp directories are removed.
 import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 let base: string | undefined;
-// Canonical, because processes see the resolved path when TMPDIR is a symlink. The short name keeps
-// unix socket paths under test roots inside sun_path.
-const runBase = () => (base ??= realpathSync(mkdtempSync(join(tmpdir(), "tgt-"))));
+function runBase(): string {
+  if (base !== undefined) return base;
+  // Canonical, because processes see the resolved path when TMPDIR is a symlink. The short name
+  // keeps unix socket paths under test roots inside sun_path.
+  base = realpathSync(mkdtempSync(join(tmpdir(), "tgt-")));
+  // Inherited through exec, so a descendant whose arguments name no test path (the command that
+  // `flock` runs) still counts as this run's.
+  process.env.TG_TEST_RUN = base;
+  return base;
+}
 
 /** A fresh temp directory inside this process's base (`prefix` plus random suffix). */
 export function tmpDir(prefix: string): string {
