@@ -104,4 +104,15 @@ test("firmware from the build: the control link's 'version|display id' resolves 
   assert.equal(firmwareFromBuild("10.00.67.17"), "01.00.1600");
   assert.equal(firmwareFromBuild("10.00.67.17|anything"), "01.00.1600");
   assert.equal(firmwareFromBuild("10.00.67.99|anything"), null);
+  assert.equal(firmwareFromBuild(""), null, "the entries without a known build match nothing");
+});
+
+test("the reported firmware versions are untested: the 1600 ADB values, no boot start", () => {
+  for (const v of ["01.00.0900", "01.00.1500"]) {
+    const fw = firmwareInfo(v);
+    assert.equal(fw.status, "untested");
+    assert.equal(fw.adbCmdId, 100);
+    assert.deepEqual(fw.selinuxState, ["0x17b6648", "0x17e6888"]);
+    assert.equal(fw.bootStart, false);
+  }
 });

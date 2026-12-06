@@ -1,5 +1,5 @@
 {
-  "$comment": "Firmware support matrix. Keys are the formal versions the goggles report in the DUML handshake. Values come from a live device, never from a dump.",
+  "$comment": "Firmware support matrix. Keys are the formal versions the goggles report in the DUML handshake. Values come from a live device, never from a dump; the untested entries are reported working elsewhere (ADB root only), their build is not known.",
   "latest": "01.00.1600",
   "$comment_selinux": "selinux_state: physical addresses of the kernel's selinux_state per build; tgd boot and the host write the enforce byte (address + selinux_enforce_offset) only where the 32-bit word there is one of selinux_signature (initialized, not disabled; enforcing or permissive).",
   "selinux_signature": ["0x01000100", "0x01000000"],
@@ -12,6 +12,22 @@
       "selinux_enforce_offset": 1,
       "boot_start": true,
       "boot_start_note": "init never reads an rc from writable storage, but upgrade_test's saved-command hook runs a fixed line from /cache/upgrade_test on every normal boot; that line sets ctl.loadrc, which makes init parse /vendor/tinkerglass/boot.rc in RAM. Boot start stays off until `tg boot on`."
+    },
+    "01.00.1500": {
+      "status": "untested",
+      "adb_cmd_id": 100,
+      "selinux_state": ["0x17b6648", "0x17e6888"],
+      "selinux_enforce_offset": 1,
+      "boot_start": false,
+      "boot_start_note": "the boot hook is verified on 01.00.1600 only"
+    },
+    "01.00.0900": {
+      "status": "untested",
+      "adb_cmd_id": 100,
+      "selinux_state": ["0x17b6648", "0x17e6888"],
+      "selinux_enforce_offset": 1,
+      "boot_start": false,
+      "boot_start_note": "the boot hook is verified on 01.00.1600 only"
     }
   },
   "unknown": {
