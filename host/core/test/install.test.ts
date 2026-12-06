@@ -236,6 +236,22 @@ test("RAM try: tgd mounts it, nothing persistent on /vendor; data dirs get the c
   assert.ok(!existsSync(join(dev.root, "mounts/vendor/tinkerglass.tmpfs")));
 });
 
+test("RAM try over an installed version does not remount vendor or change boot start", async () => {
+  const dev = goggles();
+  const first = await install(dev, await bundle("0.1.0"), { mods: ["background"], bootStart: true }, { firmware: fw, target: "vendor", log: quiet });
+  assert.equal(first.ok, true, first.error);
+  const before = await status(dev);
+  const remounts = readFileSync(join(dev.root, "mounts/remount.log"), "utf8");
+  const result = await install(dev, await bundle("0.2.0"), { mods: ["background"], bootStart: false }, { firmware: fw, target: "ram", log: quiet });
+  assert.equal(result.ok, true, result.error);
+  const after = await status(dev);
+  assert.equal(after?.ram, true);
+  assert.equal(after?.version, "0.2.0");
+  assert.equal(after?.armed, before?.armed);
+  assert.equal(after?.boot_trigger, before?.boot_trigger);
+  assert.equal(readFileSync(join(dev.root, "mounts/remount.log"), "utf8"), remounts);
+});
+
 test("natartos files: a RAM try leaves them, a real install removes them", async () => {
   const dev = goggles();
   mkdirSync(join(dev.root, "vendor/natartos"), { recursive: true });

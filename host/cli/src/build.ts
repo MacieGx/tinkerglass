@@ -119,9 +119,8 @@ export function modsForBuild<T extends { manifest: Manifest }>(
     (!opts.only || isCore(manifest.id) || opts.only.includes(manifest.id)));
 }
 
-/** The version a build gets: package.json's, plus TG_VERSION_SUFFIX when set (CI sets
- * `pr-<n>-<commit>` for pull requests, so a PR build never shares a version with a release or
- * with another push of the same PR). */
+/** The version a build gets: package.json's, plus TG_VERSION_SUFFIX when set (CI uses
+ * `pr-<n>-<commit>` and `dev-<commit>` to distinguish builds from releases and each other). */
 export function buildVersion(root: string): string {
   const base = (JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { version: string }).version;
   const suffix = process.env.TG_VERSION_SUFFIX?.trim();

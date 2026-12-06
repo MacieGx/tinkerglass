@@ -5,8 +5,9 @@ import packageInfo from "../../../../package.json";
 
 export const VERSION = packageInfo.version;
 
-/** "official" on the production site, "preview" on PR previews (set at build time). */
+/** "official" on the production site, "preview" on PR and main development builds. */
 export const SOURCE: Source = import.meta.env.VITE_TG_SOURCE === "preview" ? "preview" : "official";
+export const IS_DEV = SOURCE === "preview" && import.meta.env.VITE_TG_DEV === "1";
 export const PREVIEW_PR: string | undefined = import.meta.env.VITE_TG_PR || undefined;
 /** the pull request's title when the preview was built (shown in the preview banner) */
 export const PREVIEW_TITLE: string | undefined = import.meta.env.VITE_TG_PR_TITLE?.trim() || undefined;

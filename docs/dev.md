@@ -99,9 +99,9 @@ old top-level names (`tg build`, `tg push`, …) still work but are no longer li
 
 - [ci.yml](../.github/workflows/ci.yml): checks, tests, device build, static site; artifacts
   `bundle` and `site`. It runs once per push to a pull request and on main; a branch without a PR
-  runs by hand (`gh workflow run ci.yml --ref <branch>`). PR builds are versioned
-  `<version>-pr-<n>-<commit>` (`TG_VERSION_SUFFIX`; locally `./tg dev build` leaves it off), so the
-  goggles, the logs and the app's update check never mix them up with a release or another push.
+  runs by hand (`gh workflow run ci.yml --ref <branch>`). PR and main push builds are versioned
+  `<version>-pr-<n>-<commit>` and `<version>-dev-<commit>` respectively (`TG_VERSION_SUFFIX`;
+  locally `./tg dev build` leaves it off), so they differ from releases and other pushes.
 - Release: bump `version` in `package.json`, tag `v<version>`, push the tag →
   [release.yml](../.github/workflows/release.yml). Every release file gets a build-provenance attestation: `gh attestation verify tinkerglass-<v>.zip -R
   tinkerglass-org/tinkerglass` shows the commit and workflow run that built it (no signing keys involved).
@@ -111,6 +111,12 @@ old top-level names (`tg build`, `tg push`, …) still work but are no longer li
   Cloudflare Workers (static assets only, [host/web/wrangler.jsonc](../host/web/wrangler.jsonc)): worker
   `tinkerglass` at `https://tinkerglass.org/`. It needs the secrets `CLOUDFLARE_API_TOKEN` and
   `CLOUDFLARE_ACCOUNT_ID` and skips with a notice without them.
+- Development site: [dev-site.yml](../.github/workflows/dev-site.yml) deploys the latest successful
+  main push's CI site to `https://dev.tinkerglass.org/`, with a warning and "Try" first.
+  The separate worker `tinkerglass-dev` and custom domain are configured in Cloudflare;
+  [wrangler.dev.jsonc](../host/web/wrangler.dev.jsonc) records the domain. The workflow reuses
+  `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` from production, skips stale builds when
+  main has moved on, and leaves the previous deployment in place if CI fails.
 - PR previews: `./tg web --pr=<n>` always works (local, CI's `site` artifact). Hosted previews
   on Cloudflare Workers: [preview.yml](../.github/workflows/preview.yml) deploys every
   successful PR build with `wrangler preview` to the worker `tinkerglass-previews`, at
@@ -152,6 +158,7 @@ Where the service worker runs:
 |---|---|
 | `./tg web` (vite dev) | none; it also removes one left on `localhost:5173` from a static build |
 | `./tg web --build`, the production site, releases | yes |
+| Development site (`dev.tinkerglass.org`) | yes, isolated from production and PR previews. Its installed app is named "tinkerglass development (unstable)" and uses the warning colour |
 | PR previews (Cloudflare) and `./tg web --pr=<n>` | yes, as in production. Each has an origin of its own (`pr-<n>.pr-previews.tinkerglass.org`, `localhost:2xxxx`), so its caches, its installed app, the USB permission and the ADB key never mix with production's. An installed preview is named "tinkerglass preview #n (unchecked code)", with an icon in the warning colour. Running `tg web --pr=<n>` again after a new push shows the update notice like production |
 
 The manifest and the icons are generated at build time
