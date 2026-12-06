@@ -4,6 +4,7 @@
 // last status because the health poll never counted a failure.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { ServerMessage } from "../src/gen/tinkerglass-control.ts";
 import { ControlLink, Role, frame, type Pipe } from "../src/link.ts";
 
 const never = () => new Promise<never>(() => {});
@@ -34,17 +35,25 @@ test("a status request gives up when nothing answers after the write", async () 
 
 // After the hello, a request is bounded the same way: a write that never completes, or a link
 // that is lost while the request waits, must not leave the caller hanging.
-const welcome = frame(Uint8Array.of(0x0a, 0x00));
+const welcomeOf = (protocol: number) => frame(ServerMessage.encode({
+  body: { $case: "welcome", value: { protocol, version: "0.2.0-pr-41-ea0ed64", interface: 0, capabilities: [] } },
+}).finish());
 
-function linkWith(send: Pipe["send"], recvAfterWelcome: () => Promise<Uint8Array>) {
+function linkWith(send: Pipe["send"], recvAfterWelcome: () => Promise<Uint8Array>, protocol = 1) {
   let first = true;
   const pipe: Pipe = {
     send,
-    recv: () => (first ? ((first = false), Promise.resolve(welcome)) : recvAfterWelcome()),
+    recv: () => (first ? ((first = false), Promise.resolve(welcomeOf(protocol))) : recvAfterWelcome()),
     close: async () => {},
   };
   return new ControlLink(pipe);
 }
+
+test("hello fails when the goggles speak another control protocol", async () => {
+  const link = linkWith(async () => {}, never, 2);
+  await assert.rejects(link.hello(Role.WEB_APP, "test", 200),
+    /tinkerglass 0\.2\.0-pr-41-ea0ed64 with control protocol 2; this app speaks 1/);
+});
 
 test("a request gives up when its write never completes", async () => {
   let sends = 0;
