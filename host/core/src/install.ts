@@ -336,9 +336,10 @@ export async function setBootStart(dev: Device, on: boolean) {
   return tgdOk(dev, on ? "arm" : "disarm");
 }
 
-/** Kill switch: on stops the session first; off plants the trigger again if armed. */
+/** Kill switch: on stops the session first; off plants the trigger again if armed. "on" only
+ *  writes our state file, so it is tried also where SELinux stays enforcing. */
 export async function setSafeMode(dev: Device, on: boolean) {
-  requirePermissive(dev);
+  if (!on) requirePermissive(dev);
   if (on) await tgd(dev, "stop");
   return tgdOk(dev, `safe ${on ? "on" : "off"}`);
 }
@@ -353,8 +354,8 @@ export const BOOT_MODES: readonly BootMode[] = ["on", "off", "never"];
  * anything: "off" disarms before the kill switch goes; "on" lifts it right
  * before arming (arm refuses while it is on) and puts it back if arming fails. */
 export async function setBootMode(dev: Device, mode: BootMode) {
-  requirePermissive(dev);
   if (mode === "never") return setSafeMode(dev, true);
+  requirePermissive(dev);
   const s = await status(dev).catch(() => null);
   // a RAM try hides the installed boot rc: arming waits for the real install to be current again
   if (mode === "on" && s?.ram) throw new Error("a RAM try is running: end it first (restart the goggles, or tg dev push --undo), then turn start at power-on on");

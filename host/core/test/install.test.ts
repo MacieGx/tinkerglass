@@ -345,4 +345,7 @@ test("SELinux stays enforcing (no known address): the connection opens, status w
   await assert.rejects(uninstall(dev, false, quiet), why);
   assert.deepEqual(dev.runconModes, [], "no runcon");
   assert.ok(!dev.commands.some((c) => /\bcommit\b|tgd (arm|disarm|safe|uninstall)/.test(c)), "no commit, no boot start change");
+  // the kill switch is only a state file: tried, not refused (here tgd fails: nothing installed)
+  await assert.rejects(setBootMode(dev, "never"), (e: Error) => !why.test(e.message));
+  assert.ok(dev.commands.some((c) => /safe on/.test(c)));
 });
