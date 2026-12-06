@@ -25,6 +25,7 @@ export type Icon = (typeof ICONS)[number];
 export interface SiteKind {
   preview: boolean;
   pr?: string;
+  dev?: boolean;
 }
 
 export interface WebManifest {
@@ -45,8 +46,8 @@ export interface WebManifest {
 export function webManifest(site: SiteKind): WebManifest {
   const pr = site.pr ? ` #${site.pr}` : "";
   return {
-    name: site.preview ? `tinkerglass preview${pr} (unchecked code)` : "tinkerglass",
-    short_name: site.preview ? `tg preview${pr}` : "tinkerglass",
+    name: site.preview ? site.dev ? "tinkerglass development (unstable)" : `tinkerglass preview${pr} (unchecked code)` : "tinkerglass",
+    short_name: site.preview ? site.dev ? "tg dev" : `tg preview${pr}` : "tinkerglass",
     description: "Install and manage mods on DJI Goggles 3 over USB.",
     start_url: "app/",
     scope: "./",

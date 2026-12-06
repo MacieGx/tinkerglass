@@ -40,6 +40,15 @@ test("a preview's manifest can't be taken for the real app", () => {
   assert.notEqual(p.theme_color, webManifest({ preview: false }).theme_color);
 });
 
+test("the development manifest is distinct from production and PR previews", () => {
+  const dev = webManifest({ preview: true, dev: true });
+  checkManifest({ ...dev }, "https://dev.example.test/manifest.webmanifest");
+  assert.match(dev.name, /development/);
+  assert.notEqual(dev.name, webManifest({ preview: false }).name);
+  assert.notEqual(dev.name, webManifest({ preview: true, pr: "42" }).name);
+  assert.equal(dev.theme_color, COLORS.warnSoft);
+});
+
 test("icons: valid PNGs of the listed sizes; the two-lens mark is white on the accent colour", () => {
   const hex = (c: string) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
   for (const icon of ICONS) {

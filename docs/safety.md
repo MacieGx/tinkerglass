@@ -124,6 +124,7 @@ working there; nothing of tinkerglass is validated on them and boot start is off
 | SELinux mode detection and the host's permissive switch (busybox `devmem`) | **validated on hardware** (while enforcing, reading the mode is denied: that denial is what "enforcing" looks like) |
 | `tgd boot`'s permissive switch (I8) | host-tested (`device/runtime/tgd/test`, against a fake `/dev/mem`); **not yet validated** on hardware |
 | RAM install: tgd mounts the tmpfs, labels on tmpfs files, empty mount point created once | **validated on hardware** |
+| Development-site update tried over an existing install | host-tested for RAM target, boot state and no `/vendor` remount; restored install after reboot and web UI **not yet validated** on hardware |
 | Sessions: health, stop, restart, crash fallback | **validated on hardware** |
 | Real install on `/vendor`: atomic swap, labels, `/vendor` read-only afterwards, natartos removed, `/vendor` otherwise byte-identical to stock | **validated on hardware** |
 | Mods and host sessions in `dji_services` | **validated on hardware**, under enforcing (before sessions became permissive) |
