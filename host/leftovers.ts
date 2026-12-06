@@ -24,7 +24,8 @@ export function tmpDir(prefix: string): string {
   return mkdtempSync(join(runBase(), prefix));
 }
 
-export interface Leftover { pid: number; cmd: string }
+/** `alive`: still running after `reap` (it could not signal it, or it did not die). */
+export interface Leftover { pid: number; cmd: string; alive?: true }
 
 const text = (pid: number, file: string) => {
   try { return readFileSync(`/proc/${pid}/${file}`, "utf8"); } catch { return ""; }
@@ -47,29 +48,34 @@ export function leftovers(under: string = runBase()): Leftover[] {
 
 const wait = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
-/** Kill what `leftovers(under)` finds: SIGTERM, up to 1 s, then SIGKILL until none is left.
- *  Returns what was found first. */
+/** Kill what `leftovers(under)` finds: SIGTERM, up to 1 s, then SIGKILL for up to 1 s more.
+ *  Returns what was found first plus what appeared meanwhile; what is still running is `alive`. */
 export function reap(under: string = runBase()): Leftover[] {
   const first = leftovers(under);
   if (first.length === 0) return first;
   const signal = (sig: NodeJS.Signals, list: Leftover[]) => {
-    for (const p of list) { try { process.kill(p.pid, sig); } catch { /* gone */ } }
+    for (const p of list) { try { process.kill(p.pid, sig); } catch { /* gone, or not ours to signal */ } }
   };
   signal("SIGTERM", first);
   for (let t = 0; t < 1000 && leftovers(under).length > 0; t += 20) wait(20);
-  for (let i = 0; i < 50; i++) {
-    const rest = leftovers(under);
-    if (rest.length === 0) break;
+  let rest = leftovers(under);
+  for (let i = 0; i < 50 && rest.length > 0; i++) {
     signal("SIGKILL", rest);
     wait(20);
+    rest = leftovers(under);
   }
-  return first;
+  const alive = new Set(rest.map((p) => p.pid));
+  const found = new Set(first.map((p) => p.pid));
+  return [...first, ...rest.filter((p) => !found.has(p.pid))]
+    .map((p) => (alive.has(p.pid) ? { ...p, alive: true } : p));
 }
 
-export const describeLeftovers = (list: Leftover[]) => list.map((p) => `${p.pid} ${p.cmd}`).join("\n  ");
+export const describeLeftovers = (list: Leftover[]) =>
+  list.map((p) => `${p.pid}${p.alive ? " (still running)" : ""} ${p.cmd}`).join("\n  ");
 
 // At exit, anything of this run still alive fails the test file: the pids and command lines go to
-// stderr, the processes are killed and the exit code is 1.
+// stderr, the processes are killed and the exit code is 1. The base stays when something could not
+// be stopped: it may still be using it.
 process.on("exit", () => {
   if (base === undefined) return;
   const left = reap();
@@ -77,5 +83,6 @@ process.on("exit", () => {
     process.stderr.write(`\nprocesses left running by the tests (${left.length}):\n  ${describeLeftovers(left)}\n`);
     process.exitCode = 1;
   }
-  rmSync(base, { recursive: true, force: true });
+  if (left.some((p) => p.alive)) process.stderr.write(`could not stop all of them; kept ${base}\n`);
+  else rmSync(base, { recursive: true, force: true });
 });
