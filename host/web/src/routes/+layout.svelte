@@ -106,7 +106,7 @@
     <p class="fine muted">
       <span>
         tinkerglass {VERSION} is <a class="plain" href="{REPO_URL}/blob/main/LICENSE">free software</a>, based on
-        <a class="plain" href="https://toolya.dev/">toolya</a>, <a class="plain" href="https://github.com/grom-labs/natartos">natartos</a>,
+        toolya - <a class="plain" href="https://toolya.dev">https://toolya.dev</a> and <a class="plain" href="https://github.com/grom-labs/natartos">natartos</a>,
         not affiliated with, authorized, or endorsed by DJI.
       </span>
     </p>
@@ -165,7 +165,8 @@
   .col a:hover { text-decoration: underline; }
   .col .muted { font-weight: 400; }
   .col .ext { display: inline-flex; align-items: center; gap: 7px; }
-  .fine a.plain { text-decoration: none; }
+  .fine a.plain { color: inherit; text-decoration: none; }
+  .fine a.plain:hover { text-decoration: underline; }
   .fine { width: 100%; max-width: none; font-size: 12.5px; padding-top: 16px; border-top: 1px solid var(--line); }
   .fine > span { display: block; max-width: 90ch; margin-inline: auto; text-align: center; }
   @media (max-width: 600px) {
