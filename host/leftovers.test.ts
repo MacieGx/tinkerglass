@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -22,7 +22,7 @@ test("finds and reaps a process whose path has non-ASCII characters", { skip: pr
 });
 
 test("the run base is canonical when TMPDIR is a symlink", { skip: process.platform !== "linux" }, () => {
-  const real = mkdtempSync(join(tmpdir(), "tg-real-"));
+  const real = realpathSync(mkdtempSync(join(tmpdir(), "tg-real-")));
   const link = join(tmpdir(), `tg-link-${process.pid}`);
   symlinkSync(real, link);
   try {
