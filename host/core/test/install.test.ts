@@ -64,12 +64,17 @@ async function bundle(version: string) {
   return readBundle(writeBundle(meta, files), "official");
 }
 
-/** Stock-booted fake goggles, connected as tg and the app connect (permissive from then on). */
-async function goggles() {
+/** Stock-booted fake goggles (enforcing), not yet connected. */
+function stock() {
   const root = mkdtempSync(join(TMP, "root-"));
   makeFakeRoot(root);
   roots.push(root);
-  const dev = new FakeGoggles(root);
+  return new FakeGoggles(root);
+}
+
+/** Connected as tg and the app connect (permissive from then on). */
+async function goggles() {
+  const dev = stock();
   await connected(dev);
   return dev;
 }
@@ -88,11 +93,7 @@ test("fresh install: staged, committed, started, healthy; no config written (the
 });
 
 test("SELinux: switched once, when the connection opens; no operation probes or switches it again", async () => {
-  const root = mkdtempSync(join(TMP, "root-"));
-  makeFakeRoot(root);
-  roots.push(root);
-  const dev = new FakeGoggles(root);
-  await connected(dev);
+  const dev = await goggles();
   assert.equal(dev.firmware?.version, "01.00.1600");
   assert.equal(dev.selinux, "Permissive");
   assert.equal(dev.permissive, true);
@@ -328,10 +329,7 @@ test("settings: a running session reloads its UI, without the stock UI in betwee
 });
 
 test("SELinux stays enforcing (no known address): the connection opens, status works, what needs permissive refuses", async () => {
-  const root = mkdtempSync(join(TMP, "root-"));
-  makeFakeRoot(root);
-  roots.push(root);
-  const dev = new FakeGoggles(root);
+  const dev = stock();
   dev.switchable = false;
   await connected(dev);   // polls the mode for ~6 s before giving up, as on the goggles
   assert.equal(dev.permissive, false);

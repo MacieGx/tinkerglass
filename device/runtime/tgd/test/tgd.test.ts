@@ -573,31 +573,23 @@ describe("boot", () => {
     assert.ok(log.indexOf("SELinux permissive") < log.indexOf("starting dji_glasses"), "before the modded session");
   });
 
-  test("no address with the signature: no session, stock UI, not an attempt", async () => {
-    const r = makeRoot();
-    installArmed(r);
-    fakeMem(r.dir, { [MEM_A]: 0x01000101, [MEM_B]: 0 });
-    assert.equal(await exited(session(r, "boot")), 0);
-    assert.equal(memWord(r, MEM_A), 0x01000101);
-    assert.equal(memWord(r, MEM_B), 0);
-    assert.equal(read(r, "ui.log"), "", "no modded UI");
-    assert.doesNotMatch(ctl(r), /ctl\.stop dji_glasses/, "the stock UI was never stopped");
-    assert.equal(read(r, "data/vendor/tinkerglass/state/attempts").trim(), "0");
-    assert.match(read(r, "data/vendor/tinkerglass/state/last_boot"), /skipped: SELinux switch failed/);
-    assert.equal(triggerPresent(r), true, "the next boot tries again");
-    const log = read(r, "data/vendor/tinkerglass/log/tinkerglass.log");
-    assert.match(log, /no known selinux_state address matched/);
-    assert.match(log, /boot: SELinux switch failed, stock UI/);
-  });
-
-  test("no /dev/mem: no session either", async () => {
-    const r = makeRoot();
-    installArmed(r);
-    rmSync(join(r.dir, "dev/mem"));
-    await exited(session(r, "boot"));
-    assert.equal(read(r, "ui.log"), "");
-    assert.match(read(r, "data/vendor/tinkerglass/log/tinkerglass.log"), /cannot open \/dev\/mem/);
-    assert.match(read(r, "data/vendor/tinkerglass/state/last_boot"), /skipped: SELinux switch failed/);
+  test("a failed switch (no address with the signature, no /dev/mem): no session, stock UI, not an attempt", async () => {
+    for (const [mem, why] of [[true, /no known selinux_state address matched/], [false, /cannot open \/dev\/mem/]] as const) {
+      const r = makeRoot();
+      installArmed(r);
+      if (mem) fakeMem(r.dir, { [MEM_A]: 0x01000101, [MEM_B]: 0 });
+      else rmSync(join(r.dir, "dev/mem"));
+      assert.equal(await exited(session(r, "boot")), 0);
+      if (mem) assert.deepEqual([memWord(r, MEM_A), memWord(r, MEM_B)], [0x01000101, 0], "nothing written");
+      assert.equal(read(r, "ui.log"), "", "no modded UI");
+      assert.doesNotMatch(ctl(r), /ctl\.stop dji_glasses/, "the stock UI was never stopped");
+      assert.equal(read(r, "data/vendor/tinkerglass/state/attempts").trim(), "0");
+      assert.match(read(r, "data/vendor/tinkerglass/state/last_boot"), /skipped: SELinux switch failed/);
+      assert.equal(triggerPresent(r), true, "the next boot tries again");
+      const log = read(r, "data/vendor/tinkerglass/log/tinkerglass.log");
+      assert.match(log, why);
+      assert.match(log, /boot: SELinux switch failed, stock UI/);
+    }
   });
 
   test("a bypassed, skipped or manual start never writes kernel memory", async () => {

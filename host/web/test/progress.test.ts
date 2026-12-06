@@ -108,21 +108,13 @@ test("firmware from the build: the control link's 'version|display id' resolves 
   assert.equal(firmwareFromBuild(""), null, "the entries without a known build match nothing");
 });
 
-test("the reported firmware versions are untested: the 1600 ADB values, no boot start", () => {
-  for (const v of ["01.00.0900", "01.00.1500"]) {
+test("untested and unknown firmware: the 1600 ADB and SELinux values, no boot start", () => {
+  for (const [v, status] of [["01.00.0900", "untested"], ["01.00.1500", "untested"], ["01.00.9999", "unknown"]]) {
     const fw = firmwareInfo(v);
-    assert.equal(fw.status, "untested");
+    assert.equal(fw.status, status);
     assert.equal(fw.adbCmdId, 100);
     assert.deepEqual(fw.selinuxState, ["0x17b6648", "0x17e6888"]);
+    assert.equal(fw.selinuxEnforceOffset, 1);
     assert.equal(fw.bootStart, false);
   }
-});
-
-test("an unknown firmware gets the same ADB and SELinux values, no boot start", () => {
-  const fw = firmwareInfo("01.00.9999");
-  assert.equal(fw.status, "unknown");
-  assert.equal(fw.adbCmdId, 100);
-  assert.deepEqual(fw.selinuxState, ["0x17b6648", "0x17e6888"]);
-  assert.equal(fw.selinuxEnforceOffset, 1);
-  assert.equal(fw.bootStart, false);
 });
