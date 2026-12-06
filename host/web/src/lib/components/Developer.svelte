@@ -138,7 +138,7 @@
         <div><button class="danger" onclick={() => (rootOk = true)}>I understand the risk</button></div>
       </div>
     {:else}
-      <p class="small muted">Runs as root in the ADB shell's SELinux domain, permissive. <code>exit</code> ends it.</p>
+      <p class="small muted">Runs as root in the ADB shell's SELinux domain. <code>exit</code> ends it.</p>
       <div class="term" bind:this={termEl}></div>
       {#if !term || ended}<div><button class="danger" onclick={openTerminal}><Icon name="terminal" size={18} /> {ended ? "Open a new root terminal" : "Open root terminal"}</button></div>{/if}
     {/if}

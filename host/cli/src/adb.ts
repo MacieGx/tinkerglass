@@ -33,7 +33,7 @@ export async function adbDevices(): Promise<{ serial: string; state: string }[]>
 export class AdbDevice implements Device {
   readonly label: string;
   readonly serial: string | undefined;
-  /** set by connectDevice */
+  /** set by selinux.ts `connected` */
   firmware!: FirmwareInfo;
   permissive = true;
   private readonly sel: string[];
@@ -81,8 +81,8 @@ export class AdbDevice implements Device {
   }
 }
 
-/** The one connected goggle (or the one named by --serial / $ANDROID_SERIAL), permissive where
- *  the firmware allows it (the one place `tg` switches SELinux, see selinux.ts). */
+/** The one connected goggle (or the one named by --serial / $ANDROID_SERIAL), made permissive
+ *  where the firmware allows it (selinux.ts). */
 export async function connectDevice(serial?: string): Promise<AdbDevice> {
   if (!adbAvailable()) throw new Error("adb not found: install Android platform-tools (or set $ADB)");
   const want = serial ?? process.env.ANDROID_SERIAL;

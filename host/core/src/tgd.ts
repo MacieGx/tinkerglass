@@ -87,10 +87,9 @@ export async function journal(dev: Device, text: string): Promise<void> {
 }
 
 /** Start a session now, the way boot does: `tgd` (and with it the modded UI, the mods and
- * the apps) in the stock UI's domain, permissive like a boot session (`su` may `runcon` into it
- * because the connection made the goggles permissive). init only knows our
- * service after the boot trigger made it parse the rc, and `setprop` reports success either
- * way, so `ctl.start` is no path here. */
+ * the apps) in the stock UI's domain (`su` may `runcon` into it only while permissive). init only
+ * knows our service after the boot trigger made it parse the rc, and `setprop` reports success
+ * either way, so `ctl.start` is no path here. */
 export async function start(dev: Device): Promise<void> {
   await tgdOk(dev, "start --detach", `runcon ${device.init.session_domain} ${TGD}`);
 }

@@ -336,8 +336,8 @@ export async function setBootStart(dev: Device, on: boolean) {
   return tgdOk(dev, on ? "arm" : "disarm");
 }
 
-/** Kill switch: on stops the session first; off plants the trigger again if armed. "on" only
- *  writes our state file, so it is tried also where SELinux stays enforcing. */
+/** Kill switch: on stops the session first; off plants the trigger again if armed. "on" is only
+ *  our state file, so it is tried also under enforcing. */
 export async function setSafeMode(dev: Device, on: boolean) {
   if (!on) requirePermissive(dev);
   if (on) await tgd(dev, "stop");

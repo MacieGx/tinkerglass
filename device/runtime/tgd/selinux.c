@@ -1,17 +1,8 @@
 /*
- * SELinux permissive for the modded session: `tgd boot` clears the kernel's
- * enforce flag once every boot gate has passed (docs/safety.md, I8).
- *
- * No stock domain logs a denial on the goggles, so permissive changes nothing
- * for DJI's services; mods need it (e.g. ptrace of the camera service). DJI's
- * own `setenforce 0` is reachable only through its ADB-enable handler, so tgd
- * writes the flag the way the host does (selinux.ts): through /dev/mem, which
- * dji_services may map (labelled `device`, allowed for dji_domain), and only
- * at a firmware-matrix address whose word has the selinux_state signature.
- * Only the kernel's flag changes: the AVC keeps verdicts cached before the
- * switch until they are evicted, and init's property service keeps enforcing.
- * RAM only: the next boot is enforcing again. When the switch fails the boot
- * starts no session (session.c): a tinkerglass session is always permissive.
+ * `tgd boot`'s switch to SELinux permissive, after every boot gate (docs/safety.md,
+ * I8; why: docs/architecture.md). DJI's `setenforce 0` is reachable only through
+ * its ADB-enable handler, so this clears the enforce byte through /dev/mem, which
+ * dji_services may map, as the host does (selinux.ts). RAM only.
  *
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */

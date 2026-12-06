@@ -193,16 +193,15 @@ session the host starts (`push`, `install`, `start`, `config`, the app) runs `tg
 mods and the apps in the stock UI's SELinux domain (`dji_services`), the domain they get at boot:
 the shell switches with `runcon`.
 
-SELinux is permissive whenever tinkerglass runs: a tinkerglass boot is (`tgd boot` switches the
-kernel after its boot gates, and a boot whose switch fails stays stock), and the host switches goggles that booted stock (BACK bypass, boot
-start off) once, when its ADB connection opens (`tg`'s `connectDevice`, the app's ADB connect and
-reconnect). Everything after that assumes permissive (`runcon`, which `su` may not do under
-enforcing; commits; `/cache` writes; the kernel log); nothing switches back: a reboot does. On a
-firmware whose kernel has no known `selinux_state` address the connection still opens and stays
-enforcing: status, logs, the support report and the shell work, and what needs permissive (install,
-start, boot mode, uninstall, rollback, `--undo`, the USB switch) refuses with one sentence saying so. The
-control link needs no switch. Only the boot path itself (trigger, init, charger boots, timing)
-still needs a power-cycle.
+SELinux is permissive whenever tinkerglass runs ([safety.md](safety.md), I8): a tinkerglass boot
+is, and the host switches goggles that booted stock (BACK bypass, boot start off) once, when its
+ADB connection opens (`tg`'s `connectDevice`, the app's ADB connect and reconnect); only a reboot
+switches back. Everything after that assumes permissive (`runcon`, which `su` may not do under
+enforcing; commits; `/cache` writes; the kernel log). Where no known `selinux_state` address
+matches, the connection stays enforcing: status, logs, the support report and the shell work;
+install, start, boot mode, uninstall, rollback, `--undo` and the USB switch refuse. The control
+link needs no switch. Only the boot path itself (trigger, init, charger boots, timing) still needs
+a power-cycle.
 
 With a session running (`./tg dev push`):
 

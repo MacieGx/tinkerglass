@@ -5,9 +5,8 @@
  * Boot sessions (tgd boot) additionally require: armed, no kill switch,
  * firmware build unchanged since install, bypass key not held, and fewer than
  * TG_LIMIT_BOOT_ATTEMPTS_MAX starts that never became healthy. Every check
- * runs before any mod code; every "no" leaves the stock UI alone (and SELinux
- * enforcing: only a boot that passed them all switches it to permissive, and
- * a boot whose switch fails stays stock too).
+ * runs before any mod code; every "no" leaves the stock UI alone and SELinux
+ * enforcing. Then the switch to permissive (selinux.c), or no session at all.
  *
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
@@ -585,8 +584,7 @@ int cmd_session(int boot, int detach) {
         tgc_log('E', "tgd", "%s: cannot resolve %s", mode, TG_PATH_CURRENT);
         return boot ? 0 : tgd_fail("cannot resolve current version");
     }
-    /* every boot gate has passed: permissive from here (selinux.c), or no session at all. A
-     * boot that ends above stays stock and enforcing; so does one whose switch fails. */
+    /* every boot gate has passed: permissive from here, or no session */
     if (boot && selinux_boot_permissive() < 0) {
         tgc_log('W', "tgd", "boot: SELinux switch failed, stock UI");
         statef(p, sizeof p, TG_FILE_ATTEMPTS);

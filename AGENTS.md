@@ -42,7 +42,7 @@ pnpm typecheck               # host TypeScript
 cd host/web && npx svelte-kit sync && npx svelte-check --tsconfig ./tsconfig.json
 (cd host/web && ../../node_modules/.bin/tsc -p src/service-worker/tsconfig.json)  # the service worker
 # with goggles (these change the goggles' state: install, push, start, stop, key, config)
-./tg adb                     # root ADB over USB (DUML); every ADB connection makes SELinux permissive (where the firmware allows it)
+./tg adb                     # root ADB over USB (DUML); every ADB connection makes SELinux permissive
 ./tg status | ./tg doctor (tools + goggles) | ./tg dev snap [--scale=2]
 ./tg logs --all --since=session --grep=<regex>   # one timeline: tinkerglass, bridge (B), kernel (K)
 ./tg dev key DOWN OK --snap=ui.png   # press buttons, then screenshot (look at it to see the UI)
@@ -79,7 +79,7 @@ cd host/web && npx svelte-kit sync && npx svelte-check --tsconfig ./tsconfig.jso
 | `dji_glasses`' children inherit `LD_PRELOAD` | exported hooks must resolve the real function lazily (see `core.display`) |
 | Stopping the UI may re-enumerate USB | host code goes through `retrying()` / `reconnect()` |
 | Device-side formats | line-based only (`index`, `menu`, `config/*.conf`); `tgd` parses no JSON |
-| SELinux enforcing after a stock boot (BACK bypass, boot start off) | our tree (`system_data_file`) is readable from the ADB shell; `/dev/input`, other domains' `/proc` and `pidof`/`ps` of their processes are not. A tinkerglass boot is permissive; `tg` and the app make a stock-booted unit permissive when they connect over ADB, until the next reboot. Where no known `selinux_state` address matches (a newer firmware), they connect anyway and only refuse what needs permissive (`requirePermissive`: install, start, boot mode, uninstall, rollback, USB switch) |
+| SELinux enforcing after a stock boot (BACK bypass, boot start off) | `tg` and the app make it permissive when they connect over ADB, until the next reboot. Where no known `selinux_state` address matches (a newer firmware), the ADB shell reads our tree (`system_data_file`) but not `/dev/input`, other domains' `/proc` or their processes, and what needs permissive refuses (`requirePermissive`) |
 | ADB shell umask is 000 | never create directories from host code; `tgd` owns the tree (`contract/device.json` `tree`) |
 | `adb reboot` doesn't reboot the goggles | power-cycle them |
 | Joystick axes are mirrored | pushing up sends `KEY_DOWN`; use the contract key names, never raw codes |

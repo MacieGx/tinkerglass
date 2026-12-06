@@ -1,11 +1,6 @@
-// SELinux for host connections. tinkerglass runs permissive: `tgd boot` switches after its boot
-// gates, and a host switches goggles that booted stock (BACK bypass, boot start off) once, when
-// its ADB connection opens; everything after that assumes permissive. Where no known address
-// matches (typically a newer firmware), the connection opens anyway and stays enforcing: what needs
-// permissive refuses (`requirePermissive`), the rest works. `setenforce 0` is not
-// allowed on the goggles; toolya's method writes the enforce byte of the kernel's selinux_state
-// through busybox devmem, only at addresses from the firmware matrix and only when the word there
-// has the expected signature. RAM only: a reboot returns to enforcing.
+// SELinux for host connections: goggles that booted stock are made permissive once, when the ADB
+// connection opens (docs/safety.md, I8). `setenforce 0` is not allowed there; toolya's method
+// writes the enforce byte of the kernel's selinux_state through busybox devmem.
 import { firmware, firmwareFromBuild, firmwareInfo, type FirmwareInfo } from "./contract.ts";
 import type { Device } from "./device.ts";
 
@@ -38,9 +33,8 @@ export const stayedEnforcing = (fw: FirmwareInfo | undefined) =>
   `SELinux stays enforcing: firmware ${fw?.version ?? "unknown"} has no known selinux_state address; ` +
   "status, logs and the shell work, installing and starting the mods don't";
 
-/** Once per ADB connection, before anything else: records the goggles' firmware and makes SELinux
- *  permissive until the next reboot (a no-op after a tinkerglass boot). `dev.permissive` is false
- *  when the switch did not take. */
+/** Once per ADB connection: records the firmware and makes SELinux permissive until the next
+ *  reboot; `dev.permissive` is false when the switch did not take. */
 export async function connected(dev: Device): Promise<void> {
   dev.firmware = firmwareInfo(firmwareFromBuild((await dev.sh("getprop ro.dji.build.version")).out.trim()));
   if ((await selinuxMode(dev)) === "Permissive") { dev.permissive = true; return; }
@@ -49,8 +43,7 @@ export async function connected(dev: Device): Promise<void> {
 }
 
 /** Refuses on goggles that stayed enforcing (`su` may not `runcon` into the session's domain,
- *  remount /vendor or write /cache); a device that never went through `connected` counts as
- *  permissive. */
+ *  remount /vendor or write /cache). */
 export function requirePermissive(dev: Device): void {
   if (dev.permissive === false) throw new Error(stayedEnforcing(dev.firmware));
 }

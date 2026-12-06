@@ -86,23 +86,20 @@ started it. Which domain a part runs in depends on who started `tgd`:
 
 Consequences: everything of ours runs in `dji_services`, the stock UI's own domain, so the policy
 DJI wrote for its UI is what our code gets (see the label choices above and the known limits in
-[safety.md](safety.md)). SELinux is permissive for all of it: `tgd boot` clears the kernel's
-enforce flag after its boot gates, or starts no session if that fails (safety.md, I8), and a host switches goggles that booted stock
-once, when its ADB connection opens (`su` may not `runcon` into the domain under enforcing), and
-leaves them so (where no known address matches, the host connects anyway and refuses only installs,
-starts and other operations that need permissive); only the boot path up to `tgd boot`'s gates runs enforcing. No stock domain logs a denial on the
-goggles, so this changes nothing for DJI's services; mods need it (e.g. `ptrace` of the camera
-service). `core.display`
-and the other libraries never run as processes of their own: the menu patches EW objects and
-`core.display` changes the GUI plane's blending, both of which only the UI process can do.
+[safety.md](safety.md)). SELinux is permissive for all of it (safety.md, I8): `tgd boot` clears
+the kernel's enforce flag after its boot gates through `/dev/mem` (labelled `device`, which
+`dji_domain` may map), and a host switches goggles that booted stock when its ADB connection
+opens. No stock domain logs a denial on the goggles, so this changes nothing for DJI's services;
+mods need it (e.g. `ptrace` of the camera service). `core.display` and the other libraries
+never run as processes of their own: the menu patches EW objects and `core.display` changes the
+GUI plane's blending, both of which only the UI process can do.
 `dji_glasses`' own children (DJI's helpers) may inherit `LD_PRELOAD`; the loader and
 `core.display` stay inactive in any process where they were not initialised.
 
 The hub's socket: the policy lets `dji_domain` connect to its own Unix sockets and lets
 `dji_services` create socket files in `system_data_file` directories and execute its own
-binaries, so the hub can re-execute itself for its helper. The ADB shell's `su` may not connect
-to `dji_services` under enforcing; the hub only runs in a session, and sessions are permissive,
-so a hub client started from the shell gets through too.
+binaries, so the hub can re-execute itself for its helper. The ADB shell's `su` may connect to
+`dji_services` only while permissive, which a session always is.
 
 ## Decisions
 

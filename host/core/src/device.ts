@@ -16,8 +16,7 @@ export interface Device {
   sh(cmd: string): Promise<ShellResult>;
   push(path: string, data: Uint8Array, mode?: number): Promise<void>;
   pull(path: string): Promise<Uint8Array>;
-  /** The goggles' firmware and SELinux mode, recorded by selinux.ts `connected` when the ADB
-   *  connection opens; `permissive` absent (fakes, never connected) counts as permissive. */
+  /** Recorded by selinux.ts `connected`; `permissive` absent (never connected) counts as true. */
   firmware?: FirmwareInfo;
   permissive?: boolean;
   /** Re-open after the goggles re-enumerated (stopping the UI can do that). */

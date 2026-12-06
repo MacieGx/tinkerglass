@@ -46,8 +46,7 @@ export class WebAdbDevice implements Device {
   adb: Adb;
   /** the goggles' USBDevice (ya-webadb has claimed only the ADB interface of it) */
   usb: USBDevice;
-  /** read when the connection opened; SELinux is permissive from then on where the firmware
-   *  allows it (selinux.ts) */
+  /** set by selinux.ts `connected` */
   firmware!: FirmwareInfo;
   permissive = true;
 
@@ -103,8 +102,7 @@ export class WebAdbDevice implements Device {
     }
   }
 
-  /** After the goggles re-enumerated (or rebooted, maybe stock and enforcing): the device stays
-   *  granted, so no click. */
+  /** After the goggles re-enumerated or rebooted: the device stays granted, so no click. */
   async reconnect(): Promise<void> {
     try { await this.adb.close(); } catch { /* already gone */ }
     for (let i = 0; i < 10; i++) {
