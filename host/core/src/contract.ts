@@ -56,7 +56,9 @@ export const STAGE_TGD = `${device.paths.stage}/files/${device.files.tgd}`;
  *  ro.build.display.id as "a|b", so only the part before "|" counts), when ADB is
  *  already on and no DUML handshake told us the formal version. */
 export function firmwareFromBuild(build: string): string | null {
-  for (const [formal, e] of Object.entries(firmware.firmware as Record<string, { build: string }>))
-    if (e.build === build.split("|")[0].trim()) return formal;
+  const b = build.split("|")[0].trim();
+  // entries without a known build never match
+  for (const [formal, e] of Object.entries(firmware.firmware as Record<string, { build?: string }>))
+    if (e.build && e.build === b) return formal;
   return null;
 }
