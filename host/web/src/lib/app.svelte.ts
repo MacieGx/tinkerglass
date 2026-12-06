@@ -376,15 +376,18 @@ class App {
     this.stage = "reading";
     try {
       await this.openLink(d);
+      this.status = await this.g!.status();
     } catch (e) {
+      // also a link without a status: left open, its interfaces stay claimed and the next
+      // Connect hangs on them
       this.log(`control link: ${e instanceof Error ? e.message : String(e)}; using ADB`);
+      await this.link?.close().catch(() => {});
       this.link = null;
       this.g = null;
       return false;
     }
     connection.connected = true;
     this.startHealth();
-    this.status = await this.g!.status();
     if (!this.fw?.version && this.status?.build.current) this.setFw(firmwareInfo(firmwareFromBuild(this.status.build.current)));
     await this.loadBundle();
     this.screen = this.status?.installed ? "overview" : "install";
