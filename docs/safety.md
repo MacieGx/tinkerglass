@@ -120,6 +120,7 @@ Hardware results are on fw 01.00.1600.
 | ADB enable over DUML (`tg adb`) | **validated on hardware** |
 | SELinux mode detection and the permissive switch | **validated on hardware** (while enforcing, reading the mode is denied: that denial is what "enforcing" looks like) |
 | RAM install: tgd mounts the tmpfs, labels on tmpfs files, empty mount point created once | **validated on hardware** |
+| Development-site update tried over an existing install | host-tested for RAM target, boot state and no `/vendor` remount; restored install after reboot and web UI **not yet validated** on hardware |
 | Sessions: health, stop, restart, crash fallback | **validated on hardware** |
 | Real install on `/vendor`: atomic swap, labels, `/vendor` read-only afterwards, natartos removed, `/vendor` otherwise byte-identical to stock | **validated on hardware** |
 | Mods and host sessions under SELinux enforcing, in `dji_services` | **validated on hardware** (host sessions open a short permissive window for `runcon` only) |
