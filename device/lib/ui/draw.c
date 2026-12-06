@@ -264,7 +264,18 @@ static void chrome(tg_ui *ui, const char *title, const char *subtitle) {
     tg_ui_outline(ui, bx + 30, by + 4, 56, 56, 28, 9, C_ACCENT_BACK);
     tg_ui_outline(ui, bx, by + 4, 56, 56, 28, 9, C_ACCENT);
     tg_ui_rect(ui, bx + 19, by + 23, 18, 18, 9, C_ACCENT);
-    tg_ui_text(ui, TG_FONT_TITLE, bx + 114, by - 2, title, C_TEXT);
+    /* the note (tg_ui_note) at the right end of the title line; the title is cut short of it */
+    int title_end = PANEL_X + PANEL_W;
+    if (ui->note && *ui->note) {
+        int lh = tg_ui_line_height(ui, TG_FONT_STRONG);
+        int w = tg_ui_text_width(ui, TG_FONT_STRONG, ui->note) + 48, h = lh + 16;
+        int x = title_end - w, y = by + (64 - h) / 2;
+        tg_ui_rect(ui, x, y, w, h, h / 2, C_ACCENT);
+        tg_ui_text(ui, TG_FONT_STRONG, x + 24, y + 8, ui->note, C_ACCENT_INK);
+        title_end = x - 24;
+    }
+    ui->note = NULL;
+    text_fit(ui, TG_FONT_TITLE, bx + 114, by - 2, title, title_end - (bx + 114), C_TEXT);
     if (subtitle && *subtitle) tg_ui_text(ui, TG_FONT_BODY, bx + 114, by + 66, subtitle, C_MUTED);
 }
 
@@ -368,11 +379,4 @@ void tg_ui_message(tg_ui *ui, const char *title, const char *text) {
     if (text) tg_ui_text(ui, TG_FONT_BODY, PANEL_X, LIST_Y + 20, text, C_MUTED);
 }
 
-void tg_ui_note(tg_ui *ui, const char *text) {
-    if (!text || !*text) return;
-    int lh = tg_ui_line_height(ui, TG_FONT_STRONG);
-    int w = tg_ui_text_width(ui, TG_FONT_STRONG, text) + 48, h = lh + 16;
-    int x = PANEL_X + PANEL_W - w, y = 150 + (64 - h) / 2;     /* centred on the title line */
-    tg_ui_rect(ui, x, y, w, h, h / 2, C_ACCENT);
-    tg_ui_text(ui, TG_FONT_STRONG, x + 24, y + 8, text, C_ACCENT_INK);
-}
+void tg_ui_note(tg_ui *ui, const char *text) { ui->note = text; }

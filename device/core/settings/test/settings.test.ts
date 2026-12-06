@@ -120,6 +120,13 @@ test("a change shows Saved on the title line until the next key", () => {
   assert.equal(notePixels(join(dir, "f-04.ppm")), 0, "gone at the next key");
 });
 
+// a frame's pixel at x, y as [r, g, b]
+function pixels(ppm: string) {
+  const b = readFileSync(ppm);
+  const off = b.length - 1920 * 1080 * 3;
+  return (x: number, y: number) => [...b.subarray(off + (y * 1920 + x) * 3, off + (y * 1920 + x) * 3 + 3)];
+}
+
 test("the note goes when its time is up, without a key; page, selection and value stay", () => {
   const r = root();
   const dir = mkdtempSync(join(TMP, "frames-"));
@@ -131,6 +138,23 @@ test("the note goes when its time is up, without a key; page, selection and valu
   const before = readFileSync(join(dir, "f-03.ppm")), after = readFileSync(join(dir, "f-04.ppm"));
   const off = before.length - 1920 * 1080 * 3, row = 1920 * 3;
   assert.ok(before.subarray(off + 230 * row).equals(after.subarray(off + 230 * row)), "the same page below the title line");
+});
+
+test("a long title ends before the note and inside the panel", () => {
+  const long = validateManifest({ ...tones, name: "M".repeat(60) });
+  const r = root(undefined, bundle(long));
+  const dir = mkdtempSync(join(TMP, "frames-"));
+  run(r, "OK,RIGHT,TIMEOUT,BACK,BACK", join(dir, "f-%02d.ppm"));
+  const bright = ([red, green, blue]: number[]) => red >= 0xc0 && green >= 0xc0 && blue >= 0xc0;
+  const noted = pixels(join(dir, "f-03.ppm"));
+  let pill = 1520;
+  for (let x = 900; x < 1520; x++) if (noted(x, 182).join() === "95,212,196") { pill = x; break; }
+  assert.ok(pill < 1450, "the note is there");
+  for (let y = 140; y < 224; y++)
+    for (let x = pill - 20; x < pill; x++) assert.ok(!bright(noted(x, y)), `title at ${x},${y}, the note starts at ${pill}`);
+  const plain = pixels(join(dir, "f-04.ppm"));
+  for (let y = 140; y < 224; y++)
+    for (let x = 1520; x < 1920; x++) assert.ok(!bright(plain(x, y)), `title at ${x},${y}, past the panel`);
 });
 
 test("leaving without a change writes nothing and requests no reload", () => {

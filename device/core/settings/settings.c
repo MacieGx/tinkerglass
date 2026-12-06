@@ -196,9 +196,9 @@ int main(void) {
             }
             int live = 1;
             for (int i = 0; i < m->nf; i++) live &= m->f[i].live;
+            tg_ui_note(ui, note);
             tg_ui_list(ui, m->name, live ? "Changes apply at once" : "Changes apply when you leave", items, m->nf,
                        sel, HINT_FIELDS);
-            tg_ui_note(ui, note);
         }
         tg_ui_present(ui);
 
