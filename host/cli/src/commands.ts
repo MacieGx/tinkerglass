@@ -16,6 +16,7 @@ import { defaultSelection } from "../../core/src/plan.ts";
 import { encodePng } from "../../core/src/png.ts";
 import { collectReport } from "../../core/src/report.ts";
 import { screenshot } from "../../core/src/screen.ts";
+import { requirePermissive, stayedEnforcing } from "../../core/src/selinux.ts";
 import { sessionView } from "../../core/src/session.ts";
 import { adbAvailable, adbDevices, connectDevice, type AdbDevice } from "./adb.ts";
 import { build, findNdk, ndkMissing } from "./build.ts";
@@ -230,6 +231,7 @@ register(`${DEV}push`, {
   run: async (a, out) => {
     if (!a.flags.has("undo")) return installCmd(a, out, "ram");
     const dev = await connectDevice(serial(a));
+    requirePermissive(dev);   // unmounts the RAM try
     const r = await tgdOk(dev, "leave-ram");
     out(r.ram ? "RAM try ended: the stock UI is back; the version on /vendor (if any) is current again (./tg start runs it)"
       : "no RAM try was running", r);
@@ -286,6 +288,7 @@ register("rollback", {
   usage: "tg rollback",
   run: async (a, out) => {
     const dev = await connectDevice(serial(a));
+    requirePermissive(dev);   // remounts /vendor
     const r = await tgdOk(dev, "rollback");
     out("done", r);
     return 0;
@@ -456,13 +459,14 @@ register("doctor", {
         ? `DUML interface ${iface}: WinUSB`
         : `DUML interface ${iface}: ${duml.service || "none"}; tg adb and the browser need WinUSB (Zadig, see docs/dev.md)`);
     }
-    // connecting makes the goggles permissive (selinux.ts); it fails where that is not possible
+    // connecting makes the goggles permissive where the firmware allows it (selinux.ts)
     const dev = adbAvailable() && (await adbDevices()).some((d) => d.state === "device")
       ? await connectDevice(serial(a)).catch((e: Error) => { add("goggles", false, e.message); return null; })
       : (add("goggles", false, "no ADB device (./tg adb)"), null);
     if (dev) {
       const fw = deviceFirmware(dev);
       add("firmware", fw.status === "supported", `${fw.version ?? "unknown"} (${fw.status}; latest ${fw.latest})`);
+      add("selinux", dev.permissive, dev.permissive ? "permissive" : stayedEnforcing(fw));
       const ro = (await dev.sh("grep ' /vendor ' /proc/mounts")).out;
       add("/vendor read-only", /\sro[,\s]/.test(ro), ro.trim().split(" ").slice(3, 4).join("") || "?");
       const df = (await dev.sh("df /vendor /data 2>/dev/null | tail -n 2")).out.trim().replace(/\s+/g, " ");

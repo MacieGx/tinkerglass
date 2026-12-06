@@ -7,6 +7,7 @@ import { tgd, tgdOk, isHealthy, journal, log as tgdLog, start, status, suspect, 
 import { detectLegacy, removeLegacy } from "./legacy.ts";
 import { dirName } from "./manifest.ts";
 import { makePlan, type Plan, type Selection } from "./plan.ts";
+import { requirePermissive } from "./selinux.ts";
 import { kv, sessionView, waitHealthy, type SessionProgress } from "./session.ts";
 
 export type Step = "check" | "prepare" | "upload" | "commit" | "start" | "health" | "finish";
@@ -98,6 +99,7 @@ async function upload(dev: Device, plan: Plan, opts: InstallOpts): Promise<void>
  * a running one is started again here. Returns the new connection; when tgd refuses (mode off,
  * rc not loadable) the old one comes back unchanged. */
 export async function enterUsbMode(dev: Device, o: SessionOpts & { reconnect: () => Promise<Device>; release?: () => Promise<void> }): Promise<Device> {
+  requirePermissive(dev);
   const { log } = o;
   const wasRunning = !!(await status(dev).catch(() => null))?.session.running;
   try {
@@ -145,6 +147,7 @@ export async function maybeEnterUsbMode(dev: Device, o: SessionOpts & { reconnec
 }
 
 export async function install(dev: Device, bundle: Bundle, sel: Selection, opts: InstallOpts): Promise<InstallResult> {
+  requirePermissive(dev);
   const { log } = opts;
   const ram = opts.target === "ram";
   opts.step?.("check");
@@ -290,6 +293,7 @@ async function requestSwitch(dev: Device, log: (s: string) => void): Promise<boo
 }
 
 export async function uninstall(dev: Device, purge: boolean, log: (s: string) => void): Promise<void> {
+  requirePermissive(dev);
   const s = await status(dev);
   if (!s) { log("nothing installed"); return; }
   log(purge ? "removing tinkerglass, its settings and data…" : "removing tinkerglass (settings and data are kept)…");
@@ -327,10 +331,14 @@ export async function writeData(dev: Device, mod: string, file: string, data: Ui
 }
 
 /** Boot start on (plant the trigger; also re-arms after boot start paused itself) or off. */
-export const setBootStart = (dev: Device, on: boolean) => tgdOk(dev, on ? "arm" : "disarm");
+export async function setBootStart(dev: Device, on: boolean) {
+  requirePermissive(dev);
+  return tgdOk(dev, on ? "arm" : "disarm");
+}
 
 /** Kill switch: on stops the session first; off plants the trigger again if armed. */
 export async function setSafeMode(dev: Device, on: boolean) {
+  requirePermissive(dev);
   if (on) await tgd(dev, "stop");
   return tgdOk(dev, `safe ${on ? "on" : "off"}`);
 }
@@ -345,6 +353,7 @@ export const BOOT_MODES: readonly BootMode[] = ["on", "off", "never"];
  * anything: "off" disarms before the kill switch goes; "on" lifts it right
  * before arming (arm refuses while it is on) and puts it back if arming fails. */
 export async function setBootMode(dev: Device, mode: BootMode) {
+  requirePermissive(dev);
   if (mode === "never") return setSafeMode(dev, true);
   const s = await status(dev).catch(() => null);
   // a RAM try hides the installed boot rc: arming waits for the real install to be current again
@@ -367,6 +376,7 @@ export async function setBootMode(dev: Device, mode: BootMode) {
 /** (Re)start the session as at boot: tgd in the stock UI's domain, SELinux permissive; wait for
  * health. */
 export async function startSession(dev: Device, o: SessionOpts): Promise<SessionResult> {
+  requirePermissive(dev);
   const { log } = o;
   log("starting the mods…");
   await retrying(dev, () => tgdOk(dev, "stop"), 4, log).catch(() => {});

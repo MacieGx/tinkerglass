@@ -1,6 +1,8 @@
 // SELinux for host connections. tinkerglass runs permissive: `tgd boot` switches after its boot
 // gates, and a host switches goggles that booted stock (BACK bypass, boot start off) once, when
-// its ADB connection opens; everything after that assumes permissive. `setenforce 0` is not
+// its ADB connection opens; everything after that assumes permissive. Where no known address
+// matches (typically a newer firmware), the connection opens anyway and stays enforcing: what needs
+// permissive refuses (`requirePermissive`), the rest works. `setenforce 0` is not
 // allowed on the goggles; toolya's method writes the enforce byte of the kernel's selinux_state
 // through busybox devmem, only at addresses from the firmware matrix and only when the word there
 // has the expected signature. RAM only: a reboot returns to enforcing.
@@ -30,15 +32,27 @@ export function devmemScript(fw: FirmwareInfo): string {
     `case "$V" in ${firmware.selinux_signature.join("|")}) busybox devmem $(printf 0x%X $((A+${fw.selinuxEnforceOffset}))) 8 0x00; break;; esac; done`;
 }
 
-/** Once per ADB connection, before anything else: the goggles' firmware, and SELinux permissive
- *  until the next reboot (a no-op after a tinkerglass boot). */
-export async function connected(dev: Device): Promise<FirmwareInfo> {
-  const fw = firmwareInfo(firmwareFromBuild((await dev.sh("getprop ro.dji.build.version")).out.trim()));
-  if ((await selinuxMode(dev)) === "Permissive") return fw;
-  await dev.sh(devmemScript(fw));
-  if ((await settled(dev, "Permissive")) !== "Permissive")
-    throw new Error("could not make SELinux permissive (no known selinux_state address matched this kernel build)");
-  return fw;
+/** The one sentence for goggles that stayed enforcing: the warning when they connect and the
+ *  error of every operation that needs permissive. */
+export const stayedEnforcing = (fw: FirmwareInfo | undefined) =>
+  `SELinux stays enforcing: firmware ${fw?.version ?? "unknown"} has no known selinux_state address; ` +
+  "status, logs and the shell work, installing and starting the mods don't";
+
+/** Once per ADB connection, before anything else: records the goggles' firmware and makes SELinux
+ *  permissive until the next reboot (a no-op after a tinkerglass boot). `dev.permissive` is false
+ *  when the switch did not take. */
+export async function connected(dev: Device): Promise<void> {
+  dev.firmware = firmwareInfo(firmwareFromBuild((await dev.sh("getprop ro.dji.build.version")).out.trim()));
+  if ((await selinuxMode(dev)) === "Permissive") { dev.permissive = true; return; }
+  await dev.sh(devmemScript(dev.firmware));
+  dev.permissive = (await settled(dev, "Permissive")) === "Permissive";
+}
+
+/** Refuses on goggles that stayed enforcing (`su` may not `runcon` into the session's domain,
+ *  remount /vendor or write /cache); a device that never went through `connected` counts as
+ *  permissive. */
+export function requirePermissive(dev: Device): void {
+  if (dev.permissive === false) throw new Error(stayedEnforcing(dev.firmware));
 }
 
 /** The mode after a switch. Right after it the shell's answers can get lost for a few seconds

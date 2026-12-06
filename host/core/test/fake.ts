@@ -13,6 +13,8 @@ export class FakeGoggles implements Device {
   readonly commands: string[] = [];
   /** the kernel's SELinux mode; a stock boot is enforcing, the devmem switch makes it permissive */
   selinux: "Enforcing" | "Permissive" = "Enforcing";
+  /** false: a kernel without a known selinux_state address (the devmem switch changes nothing) */
+  switchable = true;
   /** the mode at each `runcon` (the switch into the boot domain is denied under enforcing) */
   readonly runconModes: string[] = [];
   constructor(readonly root: string) {}
@@ -34,7 +36,7 @@ export class FakeGoggles implements Device {
     }
     if (/^getenforce/.test(cmd)) return { out: `${this.selinux}\n`, code: 0 };
     if (/busybox devmem/.test(cmd)) {
-      this.selinux = "Permissive";
+      if (this.switchable) this.selinux = "Permissive";
       return { out: "", code: 0 };
     }
     if (/^getprop ro\.dji\.build\.version/.test(cmd)) return { out: "10.00.67.17\n", code: 0 };

@@ -92,9 +92,12 @@ test("SELinux: switched once, when the connection opens; no operation probes or 
   makeFakeRoot(root);
   roots.push(root);
   const dev = new FakeGoggles(root);
-  assert.equal((await connected(dev)).version, "01.00.1600");
+  await connected(dev);
+  assert.equal(dev.firmware?.version, "01.00.1600");
   assert.equal(dev.selinux, "Permissive");
-  assert.equal((await connected(dev)).version, "01.00.1600", "a tinkerglass boot or a second connection: no switch");
+  assert.equal(dev.permissive, true);
+  await connected(dev);
+  assert.equal(dev.permissive, true, "a tinkerglass boot or a second connection: no switch");
   const n = dev.commands.length;
   const res = await install(dev, await bundle("0.1.0"), { mods: [], bootStart: false }, { firmware: fw, target: "ram", log: quiet });
   assert.equal(res.ok, true, res.error);
@@ -322,4 +325,24 @@ test("settings: a running session reloads its UI, without the stock UI in betwee
   const after = sessionView(r.status);
   assert.ok(after.ui && after.ui !== before, "a new UI");
   assert.equal(stockStarts(), n, "the stock UI did not come back");
+});
+
+test("SELinux stays enforcing (no known address): the connection opens, status works, what needs permissive refuses", async () => {
+  const root = mkdtempSync(join(TMP, "root-"));
+  makeFakeRoot(root);
+  roots.push(root);
+  const dev = new FakeGoggles(root);
+  dev.switchable = false;
+  await connected(dev);   // polls the mode for ~6 s before giving up, as on the goggles
+  assert.equal(dev.permissive, false);
+  assert.equal(dev.selinux, "Enforcing");
+  assert.equal(await status(dev), null, "status works: nothing installed");
+  const why = /SELinux stays enforcing: firmware 01\.00\.1600 has no known selinux_state address; status, logs and the shell work, installing and starting the mods don't$/;
+  await assert.rejects(install(dev, await bundle("0.1.0"), { mods: [], bootStart: false }, { firmware: fw, target: "ram", log: quiet }), why);
+  await assert.rejects(startSession(dev, { log: quiet }), why);
+  await assert.rejects(reloadSession(dev, { log: quiet }), why);
+  await assert.rejects(setBootMode(dev, "on"), why);
+  await assert.rejects(uninstall(dev, false, quiet), why);
+  assert.deepEqual(dev.runconModes, [], "no runcon");
+  assert.ok(!dev.commands.some((c) => /\bcommit\b|tgd (arm|disarm|safe|uninstall)/.test(c)), "no commit, no boot start change");
 });
