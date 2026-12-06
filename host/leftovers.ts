@@ -2,12 +2,14 @@
 // `tmpDir`, under one per-process base, so "belongs to this run" is a path prefix: a process counts
 // when its command line or its environment (TG_ROOT and friends) mentions the base. The process
 // check reads /proc, so it runs on Linux only; elsewhere only the temp directories are removed.
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 let base: string | undefined;
-const runBase = () => (base ??= mkdtempSync(join(tmpdir(), "tg-test-")));
+// Canonical, because processes see the resolved path when TMPDIR is a symlink. The short name keeps
+// unix socket paths under test roots inside sun_path.
+const runBase = () => (base ??= realpathSync(mkdtempSync(join(tmpdir(), "tgt-"))));
 
 /** A fresh temp directory inside this process's base (`prefix` plus random suffix). */
 export function tmpDir(prefix: string): string {
@@ -17,7 +19,7 @@ export function tmpDir(prefix: string): string {
 export interface Leftover { pid: number; cmd: string }
 
 const text = (pid: number, file: string) => {
-  try { return readFileSync(`/proc/${pid}/${file}`, "latin1"); } catch { return ""; }
+  try { return readFileSync(`/proc/${pid}/${file}`, "utf8"); } catch { return ""; }
 };
 
 /** Live processes (zombies excepted) other than this one that mention `under`. */
