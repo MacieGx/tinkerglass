@@ -74,8 +74,9 @@ export const describeLeftovers = (list: Leftover[]) =>
   list.map((p) => `${p.pid}${p.alive ? " (still running)" : ""} ${p.cmd}`).join("\n  ");
 
 // At exit, anything of this run still alive fails the test file: the pids and command lines go to
-// stderr, the processes are killed and the exit code is 1. The base stays when something could not
-// be stopped: it may still be using it.
+// stderr, the processes are killed and the exit code is 1. A forgotten child keeps Node's event
+// loop alive, so the test script runs with --test-force-exit to get here once the tests are done.
+// The base stays when something could not be stopped: it may still be using it.
 process.on("exit", () => {
   if (base === undefined) return;
   const left = reap();
