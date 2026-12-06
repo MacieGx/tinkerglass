@@ -1,6 +1,9 @@
 // What this build of the site is, fixed at build time: where it comes from (CI sets the VITE_TG_*
 // variables) and which mod bundle belongs to it (vite.config.ts hashes static/bundle/).
 import type { Source } from "#core/bundle.ts";
+import packageInfo from "../../../../package.json";
+
+export const VERSION = packageInfo.version;
 
 /** "official" on the production site, "preview" on PR previews (set at build time). */
 export const SOURCE: Source = import.meta.env.VITE_TG_SOURCE === "preview" ? "preview" : "official";

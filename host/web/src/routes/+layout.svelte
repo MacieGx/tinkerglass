@@ -9,7 +9,7 @@
   import { connection } from "#web/connection.svelte.ts";
   import { firmwareWarning } from "#web/firmware.ts";
   import { COLORS, DARK } from "#web/pwa.ts";
-  import { DISCORD_URL, PREVIEW_PR, PREVIEW_TITLE, PREVIEW_URL, REPO_URL, SOURCE } from "#web/site.ts";
+  import { DISCORD_URL, PREVIEW_PR, PREVIEW_TITLE, PREVIEW_URL, REPO_URL, SOURCE, VERSION } from "#web/site.ts";
   import { updates } from "#web/update.svelte.ts";
   let { children } = $props();
 
@@ -104,8 +104,11 @@
     </div>
     <!-- toolya's attribution must stay in the footer (its AGPL section 7(b) term, see NOTICE) -->
     <p class="fine muted">
-      tinkerglass is free software (AGPL-3.0), based on toolya — <a class="plain" href="https://toolya.dev">https://toolya.dev</a> — and natartos by grom-labs.
-      Not affiliated with, authorized, or endorsed by DJI. No tracking, no third-party requests.
+      <span>
+        tinkerglass {VERSION} is <a class="plain" href="{REPO_URL}/blob/main/LICENSE">free software</a>, based on
+        <a class="plain" href="https://toolya.dev/">toolya</a>, <a class="plain" href="https://github.com/grom-labs/natartos">natartos</a>,
+        not affiliated with, authorized, or endorsed by DJI.
+      </span>
     </p>
   </div>
 </footer>
@@ -162,8 +165,9 @@
   .col a:hover { text-decoration: underline; }
   .col .muted { font-weight: 400; }
   .col .ext { display: inline-flex; align-items: center; gap: 7px; }
-  .fine a.plain { color: inherit; text-decoration: underline; }
-  .fine { font-size: 12.5px; max-width: 90ch; padding-top: 16px; border-top: 1px solid var(--line); }
+  .fine a.plain { text-decoration: none; }
+  .fine { width: 100%; max-width: none; font-size: 12.5px; padding-top: 16px; border-top: 1px solid var(--line); }
+  .fine > span { display: block; max-width: 90ch; margin-inline: auto; text-align: center; }
   @media (max-width: 600px) {
     .preview { font-size: 14px; padding-block: 4px; }
     .fw { padding-block: 10px; }
