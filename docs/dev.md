@@ -197,7 +197,10 @@ SELinux is permissive whenever tinkerglass runs: a tinkerglass boot is (`tgd boo
 kernel after its boot gates, and a boot whose switch fails stays stock), and the host switches goggles that booted stock (BACK bypass, boot
 start off) once, when its ADB connection opens (`tg`'s `connectDevice`, the app's ADB connect and
 reconnect). Everything after that assumes permissive (`runcon`, which `su` may not do under
-enforcing; commits; `/cache` writes; the kernel log); nothing switches back: a reboot does. The
+enforcing; commits; `/cache` writes; the kernel log); nothing switches back: a reboot does. On a
+firmware whose kernel has no known `selinux_state` address the connection still opens and stays
+enforcing: status, logs, the support report and the shell work, and what needs permissive (install,
+start, boot mode, uninstall, rollback, `--undo`, the USB switch) refuses with one sentence saying so. The
 control link needs no switch. Only the boot path itself (trigger, init, charger boots, timing)
 still needs a power-cycle.
 
