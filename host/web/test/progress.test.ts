@@ -117,3 +117,12 @@ test("the reported firmware versions are untested: the 1600 ADB values, no boot 
     assert.equal(fw.bootStart, false);
   }
 });
+
+test("an unknown firmware gets the same ADB and SELinux values, no boot start", () => {
+  const fw = firmwareInfo("01.00.9999");
+  assert.equal(fw.status, "unknown");
+  assert.equal(fw.adbCmdId, 100);
+  assert.deepEqual(fw.selinuxState, ["0x17b6648", "0x17e6888"]);
+  assert.equal(fw.selinuxEnforceOffset, 1);
+  assert.equal(fw.bootStart, false);
+});

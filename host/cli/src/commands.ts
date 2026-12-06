@@ -453,7 +453,7 @@ register("doctor", {
       : rt ? `${rt}: ./tg dev test runs them in host/dev/Dockerfile's container`
       : `only for ./tg dev test: ${noRuntimeReason()} (until then, what needs Linux and a C compiler is skipped)`);
     if (process.platform === "win32") {
-      const iface = enablePlan(firmware.unknown.adb_cmd_id, []).ports[0].iface;
+      const iface = enablePlan(firmware.adb_cmd_id, []).ports[0].iface;
       const duml = windowsDrivers(device.usb.vid, device.usb.pid).find((d) => d.iface === iface);
       if (duml) add("usb driver", /^winusb$/i.test(duml.service), /^winusb$/i.test(duml.service)
         ? `DUML interface ${iface}: WinUSB`
@@ -542,7 +542,7 @@ function unopenedReason(usbMod: UsbModule): string {
   if (!raw) return "no DJI device on USB (check the cable and that the goggles are switched on)";
   let err = "unknown error";
   try { raw.open(); raw.close(); } catch (e) { err = (e as Error).message; }
-  const iface = enablePlan(firmware.unknown.adb_cmd_id, []).ports[0].iface;
+  const iface = enablePlan(firmware.adb_cmd_id, []).ports[0].iface;
   return explainUnopenable(device.usb.vid, raw.deviceDescriptor.idProduct, iface, err);
 }
 

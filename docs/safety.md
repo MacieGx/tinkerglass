@@ -113,8 +113,8 @@ stay short and verified.
 ## Validated vs. not yet validated
 
 Hardware results are on fw 01.00.1600. `contract/firmware.json` also lists 01.00.0900 and
-01.00.1500 as untested, with the ADB and SELinux values reported working there; nothing of
-tinkerglass is validated on them and boot start is off.
+01.00.1500 as untested: the ADB and SELinux values (one set for every firmware) are reported
+working there; nothing of tinkerglass is validated on them and boot start is off.
 
 | Item | Status |
 |---|---|

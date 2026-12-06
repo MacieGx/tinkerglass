@@ -78,20 +78,17 @@ export function genHeader(): string {
   return L.join("\n");
 }
 
-/** The union of every firmware's selinux_state addresses, as the host uses for an unknown
- *  firmware: tgd boot writes only where the signature matches, so a flat list is safe. */
+/** The selinux_state addresses tgd boot tries on every firmware: it writes only where the
+ *  signature matches, so a flat list is safe. */
 function selinuxDefines(): string[] {
-  const fw = Object.values(firmware.firmware as Record<string, { selinux_state: string[]; selinux_enforce_offset: number }>);
-  const addrs = [...new Set(fw.flatMap((f) => f.selinux_state))];
-  const offsets = new Set(fw.map((f) => f.selinux_enforce_offset));
-  if (offsets.size !== 1) throw new Error("contract firmware: one selinux_enforce_offset for every build (tgd boot uses a flat address list)");
+  const addrs = firmware.selinux_state;
   const hex = (v: string) => { if (!/^0x[0-9a-f]+$/i.test(v)) throw new Error(`contract firmware: bad address ${v}`); return `${v}u`; };
   return [
     "/* SELinux: physical addresses of the kernel's selinux_state (every known build), the",
     " * enforce byte's offset and the words that identify the struct */",
     `#define TG_SELINUX_STATE_COUNT ${addrs.length}`,
     `#define TG_SELINUX_STATE { ${addrs.map(hex).join(", ")} }`,
-    `#define TG_SELINUX_ENFORCE_OFFSET ${[...offsets][0]}`,
+    `#define TG_SELINUX_ENFORCE_OFFSET ${firmware.selinux_enforce_offset}`,
     `#define TG_SELINUX_SIGNATURE_COUNT ${firmware.selinux_signature.length}`,
     `#define TG_SELINUX_SIGNATURE { ${firmware.selinux_signature.map(hex).join(", ")} }`,
   ];
