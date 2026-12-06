@@ -120,6 +120,19 @@ test("a change shows Saved on the title line until the next key", () => {
   assert.equal(notePixels(join(dir, "f-04.ppm")), 0, "gone at the next key");
 });
 
+test("the note goes when its time is up, without a key; page, selection and value stay", () => {
+  const r = root();
+  const dir = mkdtempSync(join(TMP, "frames-"));
+  // frames: opening, the list, Background's page, after the change, after the timeout
+  run(r, "OK,RIGHT,TIMEOUT,BACK,BACK", join(dir, "f-%02d.ppm"));
+  assert.equal(conf(r), "picture=Aurora\n");
+  assert.ok(notePixels(join(dir, "f-03.ppm")) > 1000, "the note after the change");
+  assert.equal(notePixels(join(dir, "f-04.ppm")), 0, "gone after the timeout");
+  const before = readFileSync(join(dir, "f-03.ppm")), after = readFileSync(join(dir, "f-04.ppm"));
+  const off = before.length - 1920 * 1080 * 3, row = 1920 * 3;
+  assert.ok(before.subarray(off + 230 * row).equals(after.subarray(off + 230 * row)), "the same page below the title line");
+});
+
 test("leaving without a change writes nothing and requests no reload", () => {
   const r = root();
   run(r, "OK,DOWN,BACK,BACK");
