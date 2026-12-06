@@ -21,7 +21,7 @@ export interface FirmwareInfo {
 export function firmwareInfo(version: string | null): FirmwareInfo {
   const fw = firmware.firmware as Record<string, { status: string; boot_start?: boolean; boot_start_note?: string }>;
   const e = version ? fw[version] : undefined;
-  // the kernel and DUML values are the same on every firmware; each SELinux address is signature-checked
+  // the kernel and DUML values are one set for every firmware
   return {
     version, status: e ? (e.status === "supported" ? "supported" : "untested") : "unknown", latest: firmware.latest,
     adbCmdId: firmware.adb_cmd_id, selinuxState: firmware.selinux_state, selinuxEnforceOffset: firmware.selinux_enforce_offset,
@@ -46,9 +46,7 @@ export const STAGE_TGD = `${device.paths.stage}/files/${device.files.tgd}`;
  *  ro.build.display.id as "a|b", so only the part before "|" counts), when ADB is
  *  already on and no DUML handshake told us the formal version. */
 export function firmwareFromBuild(build: string): string | null {
-  const b = build.split("|")[0].trim();
-  // entries without a known build never match
   for (const [formal, e] of Object.entries(firmware.firmware as Record<string, { build?: string }>))
-    if (e.build && e.build === b) return formal;
+    if (e.build === build.split("|")[0].trim()) return formal;
   return null;
 }
