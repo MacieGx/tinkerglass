@@ -16,3 +16,7 @@ export const PREVIEW_URL: string | undefined = PREVIEW_PR && SOURCE_URL ? `${SOU
 export const BUNDLE_PATH = "bundle/tinkerglass.zip";
 /** sha256 of the bundle this build was made with; null when it was built without one */
 export const BUNDLE_SHA256: string | null = import.meta.env.VITE_TG_BUNDLE_SHA256 || null;
+
+/** the project's home on GitHub and its community chat (linked, never embedded: no third-party requests) */
+export const REPO_URL = "https://github.com/tinkerglass-org/tinkerglass";
+export const DISCORD_URL = "https://discord.gg/AVrSBjYd9y";
