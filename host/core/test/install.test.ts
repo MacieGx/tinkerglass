@@ -246,7 +246,7 @@ test("RAM try: tgd mounts it, nothing persistent on /vendor; data dirs get the c
 });
 
 test("RAM try over an installed version does not remount vendor or change boot start", async () => {
-  const dev = goggles();
+  const dev = await goggles();
   const first = await install(dev, await bundle("0.1.0"), { mods: ["background"], bootStart: true }, { firmware: fw, target: "vendor", log: quiet });
   assert.equal(first.ok, true, first.error);
   const before = await status(dev);
