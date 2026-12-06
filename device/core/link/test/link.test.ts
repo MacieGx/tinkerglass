@@ -301,9 +301,10 @@ describe("core.link", { timeout: 60_000 }, () => {
     await l.hello(Role.WEB_APP, "test", 4000);
     await assert.rejects(l.power(false), (e: LinkError) => e.code === Code.NO_UI && /no session runs/.test(e.message));
     assert.ok(!existsSync(req), "nobody would take it");
-    // the session's lock, held as tgd start holds it
+    // the session's lock, held as tgd start holds it; one process (flock's command would be a
+    // child that killing flock leaves running)
     const lock = join(r.run, "session.lock");
-    const holder = spawn("flock", ["-x", lock, "sleep", "30"], { stdio: "ignore" });
+    const holder = spawn("sh", ["-c", 'exec 9>"$1" && flock -x 9 && exec sleep 30', "sh", lock], { stdio: "ignore" });
     procs.push(holder);
     const held = () => { try { execFileSync("flock", ["-xn", lock, "true"]); return false; } catch { return true; } };
     await until(held, 2000, "the session lock");
