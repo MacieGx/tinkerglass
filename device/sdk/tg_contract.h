@@ -159,7 +159,7 @@
 #define TG_USB_PROTOCOLS_CONTROL1 2
 #define TG_USB_PROTOCOLS_VIDEO 3
 
-/* SELinux: physical addresses of the kernel's selinux_state (every known build), the
+/* SELinux: physical addresses of the kernel's selinux_state (tried on any firmware), the
  * enforce byte's offset and the words that identify the struct */
 #define TG_SELINUX_STATE_COUNT 2
 #define TG_SELINUX_STATE { 0x17b6648u, 0x17e6888u }

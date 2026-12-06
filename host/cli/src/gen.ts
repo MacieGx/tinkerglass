@@ -84,7 +84,7 @@ function selinuxDefines(): string[] {
   const addrs = firmware.selinux_state;
   const hex = (v: string) => { if (!/^0x[0-9a-f]+$/i.test(v)) throw new Error(`contract firmware: bad address ${v}`); return `${v}u`; };
   return [
-    "/* SELinux: physical addresses of the kernel's selinux_state (every known build), the",
+    "/* SELinux: physical addresses of the kernel's selinux_state (tried on any firmware), the",
     " * enforce byte's offset and the words that identify the struct */",
     `#define TG_SELINUX_STATE_COUNT ${addrs.length}`,
     `#define TG_SELINUX_STATE { ${addrs.map(hex).join(", ")} }`,
