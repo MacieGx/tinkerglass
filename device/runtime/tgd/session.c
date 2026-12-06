@@ -588,7 +588,8 @@ int cmd_session(int boot, int detach) {
     if (boot && selinux_boot_permissive() < 0) {
         tgc_log('W', "tgd", "boot: SELinux switch failed, stock UI");
         statef(p, sizeof p, TG_FILE_ATTEMPTS);
-        tgc_write_long(p, boot_attempts);    /* nothing ran: not an attempt */
+        if (tgc_write_long(p, boot_attempts) < 0)    /* nothing ran: not an attempt */
+            tgc_log('E', "tgd", "boot: cannot give the attempt back; this boot counts as one");
         set_last_boot("skipped: SELinux switch failed");
         free(preload);
         close(lock);
@@ -610,7 +611,8 @@ int cmd_session(int boot, int detach) {
         tgc_log('I', "tgd", "%s: stop requested before the stock UI was stopped; it stays", mode);
         if (boot && boot_attempts >= 0) {
             statef(p, sizeof p, TG_FILE_ATTEMPTS);
-            tgc_write_long(p, boot_attempts);    /* nothing ran: not an attempt */
+            if (tgc_write_long(p, boot_attempts) < 0)    /* nothing ran: not an attempt */
+                tgc_log('E', "tgd", "boot: cannot give the attempt back; this boot counts as one");
             set_last_boot("stopped before the start");
         }
         if (boot && !g_term) usb_mode_start();   /* the USB mode does not depend on the mods */
