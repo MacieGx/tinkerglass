@@ -46,8 +46,10 @@ export class WebAdbDevice implements Device {
   adb: Adb;
   /** the goggles' USBDevice (ya-webadb has claimed only the ADB interface of it) */
   usb: USBDevice;
-  /** read when the connection opened; SELinux is permissive from then on (selinux.ts) */
+  /** read when the connection opened; SELinux is permissive from then on where the firmware
+   *  allows it (selinux.ts) */
   firmware!: FirmwareInfo;
+  permissive = true;
 
   private constructor(adb: Adb, serial: string, usb: USBDevice) {
     this.adb = adb;
@@ -61,7 +63,7 @@ export class WebAdbDevice implements Device {
     if (!d && pick) d = await manager().requestDevice({ filters });
     if (!d) throw new Error("no goggles in ADB mode");
     const dev = new WebAdbDevice(await open(d), d.serial, d.raw);
-    dev.firmware = await connected(dev);
+    await connected(dev);
     return dev;
   }
 
@@ -109,7 +111,7 @@ export class WebAdbDevice implements Device {
       const d = await grantedAdbDevice();
       if (d) {
         try { this.adb = await open(d); this.usb = d.raw; } catch { await sleep(1000); continue; /* still settling */ }
-        this.firmware = await connected(this);
+        await connected(this);
         return;
       }
       await sleep(1000);

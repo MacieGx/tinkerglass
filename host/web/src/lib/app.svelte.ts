@@ -19,6 +19,7 @@ import { Capability, Role, Topic, USB_CLASS, USB_PROTOCOL, USB_SUBCLASS, connect
 import { isCore } from "#core/manifest.ts";
 import { detectLegacy, type LegacyInstall } from "#core/legacy.ts";
 import { defaultSelection, updateFor, type Update } from "#core/plan.ts";
+import { stayedEnforcing } from "#core/selinux.ts";
 import { isRunning } from "#core/session.ts";
 import { enableAdb, UsbClaimError } from "#core/usb.ts";
 import { connection } from "./connection.svelte.ts";
@@ -223,6 +224,7 @@ class App {
     this.usb = d;
     this.link = link;
     this.g = new LinkGoggles(link);
+    connection.enforcing = null;   // the mods run: permissive
     link.onEvent((e) => this.onLinkEvent(link, e));
     if (link.can(Capability.EVENTS)) await link.subscribe([Topic.STATUS, Topic.CONFIG]);
     this.log(`control link: tinkerglass ${link.welcome?.version ?? "?"} on control 0`);
@@ -394,6 +396,7 @@ class App {
     this.usb = dev.usb;
     this.stage = "reading";
     this.log(`connected (${dev.label})`);
+    this.noteSelinux(dev);
     connection.connected = true;
     this.startHealth();
     if (!this.fw?.version) this.setFw(dev.firmware);
@@ -679,6 +682,13 @@ class App {
     this.dev = d;
     this.usb = d.usb;
     this.g = new AdbGoggles(d);
+    this.noteSelinux(d);
+  }
+
+  /** Goggles that stayed enforcing: said once per connection, and in the firmware warning. */
+  private noteSelinux(d: WebAdbDevice) {
+    connection.enforcing = d.permissive ? null : stayedEnforcing(d.firmware);
+    if (connection.enforcing) this.log(connection.enforcing);
   }
 
   switchUsb = () => this.guard("Switching USB", async () => {
@@ -781,6 +791,7 @@ class App {
     this.status = null;
     this.fwAccepted = false;
     connection.connected = false;
+    connection.enforcing = null;
     this.setFw(null);
     this.screen = "start";
   };
