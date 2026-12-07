@@ -3,6 +3,8 @@
 // when its command line or its environment (TG_ROOT and friends, or TG_TEST_RUN, which every child
 // inherits) mentions the base. The process check reads /proc, so it runs on Linux only; elsewhere
 // only the temp directories are removed.
+import type { ChildProcess } from "node:child_process";
+import { once } from "node:events";
 import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -49,29 +51,43 @@ export function leftovers(under: string = runBase()): Leftover[] {
 const wait = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
 /** Kill what `leftovers(under)` finds: SIGTERM, up to 1 s, then SIGKILL for up to 1 s more.
- *  Returns what was found first plus what appeared meanwhile; what is still running is `alive`. */
+ *  Returns everything any scan found; what is still running is `alive`. */
 export function reap(under: string = runBase()): Leftover[] {
-  const first = leftovers(under);
+  const seen = new Map<number, Leftover>();
+  const scan = () => {
+    const now = leftovers(under);
+    for (const p of now) if (!seen.has(p.pid)) seen.set(p.pid, p);
+    return now;
+  };
+  const first = scan();
   if (first.length === 0) return first;
   const signal = (sig: NodeJS.Signals, list: Leftover[]) => {
     for (const p of list) { try { process.kill(p.pid, sig); } catch { /* gone, or not ours to signal */ } }
   };
   signal("SIGTERM", first);
-  for (let t = 0; t < 1000 && leftovers(under).length > 0; t += 20) wait(20);
-  let rest = leftovers(under);
+  for (let t = 0; t < 1000 && scan().length > 0; t += 20) wait(20);
+  let rest = scan();
   for (let i = 0; i < 50 && rest.length > 0; i++) {
     signal("SIGKILL", rest);
     wait(20);
-    rest = leftovers(under);
+    rest = scan();
   }
   const alive = new Set(rest.map((p) => p.pid));
-  const found = new Set(first.map((p) => p.pid));
-  return [...first, ...rest.filter((p) => !found.has(p.pid))]
-    .map((p) => (alive.has(p.pid) ? { ...p, alive: true } : p));
+  return [...seen.values()].map((p) => (alive.has(p.pid) ? { ...p, alive: true } : p));
 }
 
 export const describeLeftovers = (list: Leftover[]) =>
   list.map((p) => `${p.pid}${p.alive ? " (still running)" : ""} ${p.cmd}`).join("\n  ");
+
+/** SIGKILL each child and wait for its exit, so the check at exit does not find it still dying. */
+export async function killAll(children: Iterable<ChildProcess | undefined>): Promise<void> {
+  await Promise.all([...children].map((c) => {
+    if (c?.pid === undefined || c.exitCode !== null || c.signalCode !== null) return;
+    const gone = once(c, "exit");
+    c.kill("SIGKILL");
+    return gone;
+  }));
+}
 
 // At exit, anything of this run still alive fails the test file: the pids and command lines go to
 // stderr, the processes are killed and the exit code is 1. A forgotten child keeps Node's event

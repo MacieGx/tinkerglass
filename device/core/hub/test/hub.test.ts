@@ -10,7 +10,7 @@ import { dirname, join, resolve } from "node:path";
 import { linuxC } from "../../../../host/testing.ts";
 import { fileURLToPath } from "node:url";
 import { buildHostTgd, buildHostHub, fakeEnv, makeFakeRoot } from "../../../runtime/tgd/test/hostbuild.ts";
-import { tmpDir } from "../../../../host/leftovers.ts";
+import { killAll, tmpDir } from "../../../../host/leftovers.ts";
 
 const { after, before, describe, test } = linuxC;
 
@@ -27,8 +27,8 @@ before(() => {
   execFileSync("cc", ["-O1", "-g", "-Wall", "-Wextra", "-Werror", "-std=gnu11", "-I", join(REPO, "device/sdk"),
     "-o", CLIENT, join(REPO, "device/core/hub/test/client.c"), "-lm"], { stdio: "inherit" });
 });
-after(() => {
-  for (const p of procs) p.kill("SIGKILL");
+after(async () => {
+  await killAll(procs);
   rmSync(BIN, { recursive: true, force: true });
 });
 
@@ -38,7 +38,8 @@ function makeRoot(env: NodeJS.ProcessEnv = {}): Root {
   const dir = tmpDir("hub-");
   for (const d of ["run/hub", "log"]) mkdirSync(join(dir, "data/vendor/tinkerglass", d), { recursive: true });
   const run = join(dir, "data/vendor/tinkerglass/run");
-  assert.ok(join(run, "hub/hub.sock").length < 108, "socket path fits sun_path");
+  const sock = join(run, "hub/hub.sock");
+  assert.ok(sock.length < 108, `socket path too long for sun_path (${sock.length} bytes): ${sock}`);
   return { dir, env: { ...process.env, TG_ROOT: dir, TG_RUN_ROOT: run, ...env } };
 }
 

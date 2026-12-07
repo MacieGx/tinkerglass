@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import { buildHostLink } from "../../../runtime/tgd/test/hostbuild.ts";
 import { ClientMessage, Code, ControlLink, FILE_CHUNK, FRAME_HEADER, LinkError, PowerAction, Role, ServerMessage, Topic, frame, settings, type LinkEvent, type Pipe } from "../../../../host/core/src/link.ts";
 import { LinkGoggles } from "../../../../host/core/src/goggles.ts";
-import { tmpDir } from "../../../../host/leftovers.ts";
+import { killAll, tmpDir } from "../../../../host/leftovers.ts";
 
 const { after, before, describe, test } = linuxC;
 
@@ -41,8 +41,8 @@ before(() => {
     execFileSync("cc", ["-O1", "-o", out, `${out}.c`], { stdio: "inherit" });
   }
 });
-after(() => {
-  for (const p of procs) p.kill("SIGKILL");
+after(async () => {
+  await killAll(procs);
   rmSync(BIN, { recursive: true, force: true });
 });
 
