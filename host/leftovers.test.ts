@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { once } from "node:events";
 import { join } from "node:path";
@@ -38,8 +38,8 @@ test("the run base is canonical when TMPDIR is a symlink", { skip: process.platf
       out.on("exit", () => {
         try { assert.ok(got.trim().startsWith(real + "/"), `${got.trim()} under ${real}`); ok(); } catch (e) { bad(e); }
       }).on("error", bad);
-    }).finally(() => { rmSync(link); rmSync(real, { recursive: true, force: true }); });
-  } catch (e) { rmSync(link); throw e; }
+    }).finally(() => { unlinkSync(link); rmSync(real, { recursive: true, force: true }); });
+  } catch (e) { unlinkSync(link); throw e; }
 });
 
 test("a descendant that names no test path still counts: flock's command", { skip: process.platform !== "linux" }, async () => {
