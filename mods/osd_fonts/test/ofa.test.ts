@@ -45,7 +45,7 @@ test("the bundled atlases are valid, sorted and cover what their settings promis
 
 test("every bundled goggles_font choice has its atlas, and the manifest is valid", () => {
   const m = validateManifest(JSON.parse(readFileSync(resolve(HERE, "../mod.json"), "utf8")));
-  assert.ok(!m.experimental);
+  assert.ok(m.schema === 3 && m.maturity === "stable");
   const choices = m.config?.goggles_font?.options ?? [];
   assert.deepEqual(choices, ["dji", "inav", "atkinson", "uploaded"]);
   for (const c of choices.filter((c) => c !== "dji" && c !== "uploaded")) assert.ok(existsSync(join(ASSETS, `goggles-${c}.ofa`)), c);
