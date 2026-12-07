@@ -655,6 +655,18 @@ describe("boot", () => {
     assert.match(read(r, "data/vendor/tinkerglass/state/last_boot"), /crash loop/);
     assert.equal(read(r, "data/vendor/tinkerglass/state/attempts").trim(), "1");
   });
+
+  test("a crash loop after the boot was healthy falls back to stock but is not counted", async () => {
+    const r = makeRoot();
+    installArmed(r);
+    r.env.TG_TEST_HEALTH_MS = "300";
+    writeFileSync(join(r.dir, "ui.mode"), "late-crash");   // healthy, then dies, three times
+    const c = session(r, "boot");
+    assert.equal(await exited(c), 1);
+    assert.match(ctl(r), /ctl\.start dji_glasses\n$/);
+    assert.match(read(r, "data/vendor/tinkerglass/state/last_boot"), / ok\n$/);
+    assert.equal(read(r, "data/vendor/tinkerglass/state/attempts").trim(), "0");
+  });
 });
 
 describe("start", () => {

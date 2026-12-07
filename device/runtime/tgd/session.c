@@ -72,6 +72,14 @@ static void boot_failed(const char *what) {
     }
 }
 
+/* A good boot start: the attempt it counted is given back. */
+static void boot_ok(const char *what) {
+    char p[TGC_PATH_MAX];
+    statef(p, sizeof p, TG_FILE_ATTEMPTS);
+    tgc_write_long(p, 0);
+    set_last_boot(what);
+}
+
 static int acquire_lock(void) {
     char p[TGC_PATH_MAX];
     runf(p, sizeof p, "session.lock");
@@ -621,6 +629,10 @@ int cmd_session(int boot, int detach) {
     pid_t self = getpid();
     int64_t window_start = tgc_mono_ms(), started;
     int crashes = 0, healthy = 0, rc = 0;
+    /* boot: the attempt stays open until the first healthy UI or a host's stop or update. A
+     * failure after that falls back to stock but does not count: a panic, a hang or a power cut
+     * then no longer pauses boot start, but each boot runs long enough to turn tinkerglass off. */
+    int attempt = boot;
     pid_t child = spawn_ui(preload, expected);
     started = tgc_mono_ms();
     write_session(mode, self, child, tgc_now_ms(), 0);
@@ -651,11 +663,7 @@ int cmd_session(int boot, int detach) {
             if (!g_term && !power) let_ui_settle(proc_age_ms(child), "the modded UI");
             /* A host's request before the health check is not a failed start (someone is in
              * control); init's SIGTERM then still counts as one. */
-            if (boot && !g_term && !healthy) {
-                statef(p, sizeof p, TG_FILE_ATTEMPTS);
-                tgc_write_long(p, 0);
-                set_last_boot("ok (stopped from a host)");
-            }
+            if (attempt && !g_term) boot_ok("ok (stopped from a host)");
             /* Init kills a host-started session without SIGTERM (measured), so our part stops
              * above; the UI stays and takes the shutdown like the stock one. */
             if (power && (power_off ? tgd_power_off() : tgd_power_reboot()) == 0) break;
@@ -691,16 +699,10 @@ int cmd_session(int boot, int detach) {
             cores_term(&cores);
             kill_child(child);
             cores_finish(&cores);
-            if (boot) {
-                /* the boot itself went fine; what follows is a host's update */
-                if (!healthy) {
-                    statef(p, sizeof p, TG_FILE_ATTEMPTS);
-                    tgc_write_long(p, 0);
-                    set_last_boot("ok (updated from a host)");
-                }
-                boot = 0;
-                mode = "start";
-            }
+            /* the boot itself went fine; what follows is a host's update */
+            if (attempt) boot_ok("ok (updated from a host)");
+            attempt = 0;
+            mode = "start";
             free(preload);
             preload = npre;
             expected = nexp;
@@ -749,7 +751,7 @@ int cmd_session(int boot, int detach) {
                 if (++crashes >= TG_LIMIT_CRASH_MAX) {
                     cores_term(&cores);
                     restore_stock("crash loop");
-                    if (boot && !healthy) boot_failed("failed: crash loop");
+                    if (attempt) boot_failed("failed: crash loop");
                     rc = 1;
                     break;
                 }
@@ -772,14 +774,8 @@ int cmd_session(int boot, int detach) {
                 unlink(p);
                 write_session(mode, self, child, tgc_now_ms(), 1);
                 tgc_log('I', "tgd", "%s: healthy (%s)", mode, report);
-                /* the boot counts as good from here: what ends it later with none of our code
-                 * left to notice (a panic, a hang, a power cut) does not pause boot start, but
-                 * each boot runs long enough to turn tinkerglass off */
-                if (boot) {
-                    statef(p, sizeof p, TG_FILE_ATTEMPTS);
-                    tgc_write_long(p, 0);
-                    set_last_boot("ok");
-                }
+                if (attempt) boot_ok("ok");
+                attempt = 0;
             } else {
                 char why[400];
                 snprintf(why, sizeof why, "not healthy after %ld s (%s)", HEALTH_CHECK_MS / 1000, report);
@@ -789,7 +785,7 @@ int cmd_session(int boot, int detach) {
                 cores_term(&cores);
                 kill_child(child);
                 restore_stock("not healthy");
-                if (boot) boot_failed("failed: not healthy");
+                if (attempt) boot_failed("failed: not healthy");
                 rc = 1;
                 break;
             }
