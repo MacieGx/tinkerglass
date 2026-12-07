@@ -157,12 +157,6 @@ static void read_trim(const char *dir, const char *name, char *out, size_t n) {
 static int cmd_status(void) {
     char p[TGC_PATH_MAX], buf[512], cur[128];
     int first = 1;
-    /* Under SELinux enforcing the ADB root shell may not even look into
-     * /data/vendor: say so instead of reporting an empty state. */
-    P(p, TG_PATH_DATA_ROOT);
-    if (access(p, X_OK) < 0 && errno == EACCES)
-        return tgd_fail("cannot read %s (permission denied): SELinux is enforcing for this shell; "
-                        "the app and tg switch it to permissive for their session", TG_PATH_DATA_ROOT);
     printf("{\"ok\":true");
     first = 0;
     kv_str("tgd", TG_BUILD_VERSION, &first);
