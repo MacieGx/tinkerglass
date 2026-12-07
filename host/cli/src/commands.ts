@@ -7,7 +7,7 @@ import { readBundle, type Bundle } from "../../core/src/bundle.ts";
 import { device, devPath, firmware, INTERACTIVE_SHELL, type FirmwareInfo } from "../../core/src/contract.ts";
 import { shq, sleep, type Device } from "../../core/src/device.ts";
 import { tgd, tgdOk, isHealthy, log as tgdLog, status, suspect, type TgdStatus } from "../../core/src/tgd.ts";
-import { bootStartText } from "../../core/src/bootstart.ts";
+import { bootStartText, stateUnreadable } from "../../core/src/bootstart.ts";
 import { launchApp } from "../../core/src/apps.ts";
 import { BOOT_MODES, enterUsbMode, install, maybeEnterUsbMode, reloadSession, getConfig, setBootMode, setConfig, startSession, uninstall, type BootMode } from "../../core/src/install.ts";
 import { isKey, KEYS, pressKeys, type KeyName } from "../../core/src/input.ts";
@@ -63,6 +63,7 @@ function describe(s: TgdStatus | null): string {
   const lines = [
     `tinkerglass ${s.version ?? "?"} (${s.dir ?? "no current version"}), tgd ${s.tgd}`,
     `session: ${s.session.running ? (isHealthy(s) ? "running, healthy" : "running, not yet healthy") : "not running"}; stock UI ${s.stock_ui || "?"}`,
+    stateUnreadable(s) ? `boot start: unknown (${stateUnreadable(s)})` :
     s.disabled ? "boot start: NEVER (the kill switch: no session starts, at power-on or by hand, until ./tg boot on or off)" :
     `boot start: ${s.armed ? `armed (${s.attempts}/${s.attempts_max} failed starts)${s.boot_trigger === false ? ", but NO TRIGGER planted (./tg boot on)" : s.boot_trigger === null ? ", trigger not readable (access denied)" : ""}` : s.boot_start_installed ? "installed, not armed" : "off"}` +
       `${s.ram && s.armed ? " (from the /vendor install; the RAM try has no boot rc)" : ""}`,
@@ -70,7 +71,7 @@ function describe(s: TgdStatus | null): string {
     `/vendor: ${s.vendor_ro ? "read-only" : "READ-WRITE"}`,
   ];
   if (s.usb) lines.push(`USB mode: ${s.usb.enabled ? "on" : "off"} at boot start, ${s.usb.active ? "active now" : "not active now"}`);
-  if (s.tree) lines.push(`directories: ${s.tree} (repaired at the next start)`);
+  if (s.tree && !stateUnreadable(s)) lines.push(`directories: ${s.tree} (repaired at the next start)`);
   if (s.last_boot) lines.push(`last boot: ${s.last_boot}`);
   if (s.last_crash) lines.push(`last crash: ${s.last_crash}`);
   if (s.other_versions.length) lines.push(`other versions: ${s.other_versions.join(", ")}`);
