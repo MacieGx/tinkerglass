@@ -806,9 +806,10 @@ static void *worker(void *arg) {
         if (plane < 0 || !h) continue;          /* GUI has not pushed a frame yet */
         if (!bset) bset = (blending_set_fn)dlsym(RTLD_DEFAULT, "duss_hal_display_plane_blending_set");
         if (!bset) { TG_LOG(H, TG_ERROR, "gui_hide: no blending_set"); ts.tv_sec = 1; continue; }
-        /* stock GUI blending: per-pixel alpha, gfx0 order 2, gfx1 order 1; a lease adds a global
-         * alpha on top */
-        gui_blend_t b = { 1, (unsigned char)(held ? 1 : 0), 0, 0, held ? (unsigned)alpha : 255u, 0,
+        /* stock GUI blending: per-pixel alpha, gfx0 order 2, gfx1 order 1. A global alpha replaces
+         * the pixels' own, so at 255 the UI's empty areas would cover the app's picture in black:
+         * full opacity is the stock blending. */
+        gui_blend_t b = { 1, (unsigned char)(held && alpha < 255 ? 1 : 0), 0, 0, held ? (unsigned)alpha : 255u, 0,
                           (unsigned char)(plane == 6 ? 1 : 2), { 0, 0 }, 0, 0, 0 };
         int r = bset(h, (signed char)plane, &b);
         if (r != 0) { TG_LOG(H, TG_WARN, "gui_hide: blending_set failed (%d)", r); continue; }
