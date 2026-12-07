@@ -586,10 +586,9 @@ int cmd_session(int boot, int detach) {
     }
     /* every boot gate has passed: permissive from here, or no session */
     if (boot && selinux_boot_permissive() < 0) {
+        /* counts as a failed start: a switch that cannot succeed fails on every boot, and the
+         * ladder pauses boot start after that like after any other failed start */
         tgc_log('W', "tgd", "boot: SELinux switch failed, stock UI");
-        statef(p, sizeof p, TG_FILE_ATTEMPTS);
-        if (tgc_write_long(p, boot_attempts) < 0)    /* nothing ran: not an attempt */
-            tgc_log('E', "tgd", "boot: cannot give the attempt back; this boot counts as one");
         set_last_boot("skipped: SELinux switch failed");
         free(preload);
         close(lock);
