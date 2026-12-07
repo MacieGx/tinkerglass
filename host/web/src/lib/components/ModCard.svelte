@@ -185,7 +185,7 @@
       <div class="stack tight details-body">
         {#if manifest.description}<p>{manifest.description}</p>{/if}
         {#if manifest.capabilities?.length}<p>Does: {manifest.capabilities.join(" · ")}</p>{/if}
-        {#if manifest.firmware}<p>Tested on firmware {manifest.firmware.join(", ")}</p>{/if}
+        {#if manifest.schema === 2 && manifest.firmware}<p>Tested on firmware {manifest.firmware.join(", ")}</p>{/if}
         {#if manifest.links?.source}<p><a href={manifest.links.source}>Source code</a></p>{/if}
       </div>
     </details>

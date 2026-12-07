@@ -6,7 +6,7 @@ import { copyFileSync, existsSync, globSync, mkdirSync, readdirSync, readFileSyn
 import { homedir } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
 import { sha256Hex, writeBundle, type BundleMeta, type BundleMod, type FileEntry, type Label } from "../../core/src/bundle.ts";
-import { dirName, isCore, modRoot, preloadPath, validateManifest, type BuildUnit, type Manifest } from "../../core/src/manifest.ts";
+import { dirName, isCore, isExperimental, modRoot, preloadPath, validateManifest, type BuildUnit, type Manifest } from "../../core/src/manifest.ts";
 import device from "../../../contract/device.json" with { type: "json" };
 import { gen } from "./gen.ts";
 import { protoStatus } from "./genproto.ts";
@@ -115,7 +115,7 @@ export function modsForBuild<T extends { manifest: Manifest }>(
   opts: { only?: string[]; experimental?: boolean } = {},
 ): T[] {
   return mods.filter(({ manifest }) =>
-    (!manifest.experimental || !!opts.experimental || !!opts.only?.includes(manifest.id)) &&
+    (!isExperimental(manifest) || !!opts.experimental || !!opts.only?.includes(manifest.id)) &&
     (!opts.only || isCore(manifest.id) || opts.only.includes(manifest.id)));
 }
 

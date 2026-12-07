@@ -25,3 +25,10 @@ test("--only=<experimental id> implies it and drops the other optional mods", ()
 test("--only=<other mod> still leaves the experimental one out", () => {
   assert.deepEqual(ids(modsForBuild(mods, { only: ["background"] })), ["core.menu", "background"]);
 });
+
+test("schema-3 alpha and beta require opt-in; stable and end-of-life do not", () => {
+  const modern = ["stable", "alpha", "beta", "eol"].map((maturity) =>
+    ({ dir: maturity, manifest: { schema: 3, id: maturity, maturity } as Manifest }));
+  assert.deepEqual(ids(modsForBuild(modern)), ["stable", "eol"]);
+  assert.deepEqual(ids(modsForBuild(modern, { experimental: true })), ["stable", "alpha", "beta", "eol"]);
+});

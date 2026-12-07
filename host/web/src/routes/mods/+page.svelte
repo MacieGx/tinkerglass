@@ -1,9 +1,9 @@
 <script lang="ts">
   import { resolve } from "$app/paths";
-  import type { Manifest } from "#core/manifest.ts";
+  import { isExperimental, type Manifest } from "#core/manifest.ts";
 
   const found = import.meta.glob("../../../../../mods/*/mod.json", { eager: true, import: "default" }) as Record<string, Manifest>;
-  const mods = Object.values(found).filter((m) => !m.experimental).sort((a, b) => a.name.localeCompare(b.name));
+  const mods = Object.values(found).filter((m) => !isExperimental(m)).sort((a, b) => a.name.localeCompare(b.name));
 </script>
 
 <svelte:head><title>tinkerglass — mods</title></svelte:head>
@@ -18,7 +18,7 @@
         <p>{m.summary}</p>
         {#if m.description}<p class="small muted">{m.description}</p>{/if}
         {#if m.capabilities?.length}<p class="small">Does: {m.capabilities.join(" · ")}</p>{/if}
-        <p class="small muted">Version {m.version}{m.firmware ? ` · tested on firmware ${m.firmware.join(", ")}` : ""}</p>
+        <p class="small muted">Version {m.version}{m.schema === 2 && m.firmware ? ` · tested on firmware ${m.firmware.join(", ")}` : ""}</p>
         <div class="row small links">
           {#if m.links?.source}<a href={m.links.source}>Source</a>{/if}
           {#each m.links?.companions ?? [] as c (c.url)}<a href={c.url}>{c.label}</a>{/each}
