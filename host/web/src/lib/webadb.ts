@@ -112,7 +112,8 @@ export class WebAdbDevice implements Device {
       const d = await grantedAdbDevice();
       if (d) {
         try { this.adb = await open(d); this.usb = d.raw; } catch { await sleep(1000); continue; /* still settling */ }
-        await connected(this);
+        // a half-set-up connection would pass later status reads and never be set up again
+        try { await connected(this); } catch (e) { await this.close(); throw e; }
         return;
       }
       await sleep(1000);
