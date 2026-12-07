@@ -29,16 +29,18 @@ menu.
 |---|---|---|---|
 | 1 | `dji_glasses` crashes | nothing | restarted; 3 crashes in 120 s → stock menu |
 | 2 | the start never becomes healthy (35 s) | nothing | stock menu; the log names the suspected module |
-| 3 | 2 boots in a row that never ran stably: not healthy, a crash loop, a hang, power-cycling within 35 s, or anything that ends the boot within 2.5 min of a healthy start without an orderly shutdown (a kernel panic, a hard reset); a stop, reboot, power-off or update from a host never counts | nothing | boot start pauses until re-armed |
+| 3 | 2 boots in a row that never became healthy: not healthy, a crash loop, a hang, or anything that ends the boot within the 35 s before the health check (a power cut, a switch-off, a kernel panic); a stop, reboot, power-off or update from a host never counts | nothing | boot start pauses until re-armed |
 | 4 | tap BACK repeatedly from power-on until about 25 s in (the stock menu shows from ~10 s, `tgd boot` looks for BACK at ~17–20 s; under enforcing it sees key events, not a held key, since the policy blocks `EVIOCGKEY` and the keys have no autorepeat) | the goggles | stock menu for this boot |
 | 5 | the app: Stop, start at power-on off, Uninstall; `tg boot never` (the kill switch: no start at all, also refused from the host, until `tg boot on` or `off`) | PC/phone + USB | stock menu |
 
 **Health** = 35 s after start, the `dji_glasses` that `tgd` started is still running and the loader
 reports that every expected module initialised. Frames pushed by the UI are logged but not
-required: with the screens off (presence sensor) the UI may not render. A boot session stays counted as a boot attempt until it has run 150 s after the health check (2.5 min, shorter than DJI's 3-minute idle timeout; time asleep counts)
-(`boot_stable_s`), the unit shuts down in order (init's SIGTERM) or a host stops, reboots, switches off or updates it: a failure that shows only
-minutes later still moves the ladder (a kernel panic once followed a UI kill by about two
-minutes, see Known gaps).
+required: with the screens off (presence sensor) the UI may not render. A boot session counts
+as a boot attempt until it is healthy or a host stops, reboots, switches off or updates it. After
+the health check, everything `tgd` sees falls back by itself; what ends a boot with none of our
+code left to notice (a panic, a hang, a power cut) no longer moves the ladder. Such a failure
+(see Known gaps) would loop without pausing boot start, but each boot runs long enough to turn
+tinkerglass off on the goggles (the settings menu), from the app, or with BACK at power-on.
 
 **Suspect** = the module whose `tg_mod_init` was running when the process died (breadcrumb), else
 the library that contains the crash address (best effort, recorded by the loader's signal
@@ -98,10 +100,10 @@ until a host session (`tg arm`, `tg start`) plants it again. Safe, but boot star
 stops. Also: the unit once panicked (`hung_task`, the only panic in more than a hundred recorded
 boots) about two minutes after an install had restarted the UI twice within two seconds: DJI
 daemons hung in `optee_open_session` from 10 s after a stock `dji_glasses` was SIGKILLed 1.5 s
-into its start. Not reproduced, cause not proven. Hence the stable period above, and `tgd` never
-stops a `dji_glasses` (stock or ours) that started less than 15 s ago (`ui_settle_s`): it waits,
-except on an orderly power-off. In-process mods need the restart: `LD_PRELOAD` is read only at
-exec, and the trigger runs ~11 s after the stock UI started. If `tgd` itself dies after stopping
+into its start. Not reproduced, cause not proven. A panic that late in a boot does not pause
+boot start (see Health). `tgd` never stops a `dji_glasses` (stock or ours) that started less than
+15 s ago (`ui_settle_s`): it waits, except on an orderly power-off. In-process mods need the
+restart: `LD_PRELOAD` is read only at exec, and the trigger runs ~11 s after the stock UI started. If `tgd` itself dies after stopping
 the stock UI, nothing restarts the stock UI for that boot (the counter catches it on later
 boots); stop sessions with `tgd stop`, never `setprop ctl.stop tinkerglass` (init kills the whole
 process group and the UI stays down until a restart). An rc failure can't loop the unit: the
