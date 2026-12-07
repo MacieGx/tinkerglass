@@ -74,6 +74,7 @@ typedef struct {
                              slider: the value as text, next to the bar */
     int kind;
     int pos, min, max;    /* slider only: the bar shows pos within min..max */
+    int dim;              /* drawn dimmed: a weak row among strong ones (still selectable) */
 } tg_ui_item;
 /* Title, subtitle, a list with one selected row (scrolls as needed) and a hint
  * line at the bottom. Draws the whole canvas; call tg_ui_present() after. */

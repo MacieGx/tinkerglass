@@ -366,8 +366,9 @@ void tg_ui_list(tg_ui *ui, const char *title, const char *subtitle, const tg_ui_
                        it->value, C_MUTED);
         }
         int max_w = PANEL_W - 72 - value_w - 32;
-        text_fit(ui, sel ? TG_FONT_STRONG : TG_FONT_BODY, PANEL_X + 36, ty, it->label, max_w, C_TEXT);
-        if (it->detail) text_fit(ui, TG_FONT_SMALL, PANEL_X + 36, ty + lh + 2, it->detail, max_w, C_MUTED);
+        uint32_t ink = it->dim ? C_MUTED : C_TEXT;   /* a dimmed row reads as background */
+        text_fit(ui, sel ? TG_FONT_STRONG : TG_FONT_BODY, PANEL_X + 36, ty, it->label, max_w, ink);
+        if (it->detail) text_fit(ui, TG_FONT_SMALL, PANEL_X + 36, ty + lh + 2, it->detail, max_w, it->dim ? C_OFF : C_MUTED);
     }
     /* scroll marks */
     if (first > 0) tg_ui_text(ui, TG_FONT_SMALL, PANEL_X + PANEL_W / 2, LIST_Y - 40, "···", C_MUTED);
