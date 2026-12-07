@@ -24,7 +24,8 @@
     "input_dir": "/dev/input",
     "dev_mem": "/dev/mem",
     "legacy_natartos": "/vendor/natartos",
-    "dev_tmp": "/data/local/tmp/tinkerglass-dev"
+    "dev_tmp": "/data/local/tmp/tinkerglass-dev",
+    "analog_dir": "/data/local/tmp/analog"
   },
   "files": {
     "index": "index",

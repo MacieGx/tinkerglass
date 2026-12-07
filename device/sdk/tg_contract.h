@@ -27,6 +27,7 @@
 #define TG_PATH_DEV_MEM "/dev/mem"
 #define TG_PATH_LEGACY_NATARTOS "/vendor/natartos"
 #define TG_PATH_DEV_TMP "/data/local/tmp/tinkerglass-dev"
+#define TG_PATH_ANALOG_DIR "/data/local/tmp/analog"
 
 #define TG_FILE_INDEX "index"
 #define TG_FILE_MENU "menu"
