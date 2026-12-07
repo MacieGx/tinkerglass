@@ -22,24 +22,73 @@ several of these.
 A mod needs code inside the stock UI or a program (or both). Modules whose id starts with
 `core.` are first-party and always installed (display, menu, settings, hub); nothing else differs.
 
+## Version compatibility
+
+Schema 3 manifests specify the supported tinkerglass versions and may constrain other modules:
+
+```json
+{
+  "schema": 3,
+  "id": "my_mod",
+  "name": "My Mod",
+  "version": "1.0.0",
+  "summary": "Example mod",
+  "tinkerglass": ">=0.1.0 <0.3.0",
+  "platforms": { "zv902": "1.0.1600" },
+  "requires": { "core.menu": "^1.0.0", "other_mod": ">=1.0.0 <2.0.0" },
+  "conflicts": { "incompatible_mod": "<2.0.0" },
+  "build": { "preload": { "src": ["*.c"] } }
+}
+```
+
+Mod and tinkerglass versions and ranges use SemVer. The planner checks `tinkerglass` against the version being
+installed. Schema 3 requirements are versioned and must already be selected; the planner checks
+each selected required module against its range but does not add it automatically. A conflict
+prevents installation only when the selected module matches its range. Prerelease versions require
+a range that explicitly includes them. Schema 2 remains supported for existing bundles, with
+unversioned `requires` and `conflicts` arrays; schema 2 requirements are added automatically.
+
+A schema 3 mod is published as a release archive, `tinkerglass-mod.zip`: one archive carrying
+the release metadata (`release.json`) and every file. A mod with `web.panel` also carries its
+prebuilt panel, with `index.html` as entry point. The release tag is the mod's version,
+optionally prefixed with `v`.
+
+Mods with generated nanopb code can declare it in `build.protos`:
+
+```json
+{
+  "proto": "schema.proto",
+  "options": "bridge/nanopb.options",
+  "out": "bridge/gen",
+  "generated": ["schema.pb.h", "schema.pb.c"]
+}
+```
+
+Paths are relative to the mod checkout. The build checks that each generated file's schema
+and options hash is current. Regenerate with `./tg dev proto-mod --dir=<mod checkout>`; it
+requires the same nanopb generator as `./tg dev proto`.
+
+
 ## mod.json
 
 ```json
 {
-  "schema": 2,
+  "schema": 3,
   "id": "my_mod",                       // 2–32 chars, [a-z0-9_]; non-official mods: <owner>_<name>
   "name": "My Mod",
   "version": "1.0.0",
+  "tinkerglass": ">=0.3.0 <0.4.0",
   "summary": "One sentence for the install list.",
   "description": "Longer text for the details and the mods page.",
-  "authors": ["you"],
+  "authors": [{ "name": "you", "email": "you@example.org",
+                "github": "https://github.com/example", "website": "https://example.org" }],
   "license": "AGPL-3.0-or-later",
   "links": { "source": "…", "homepage": "…", "issues": "…",
              "companions": [{ "label": "PC app", "url": "…" }] },
-  "firmware": ["01.00.1600"],           // tested on; the app warns elsewhere
-  "requires": ["core.menu"], "conflicts": [],
+  "platforms": { "zv902": "1.0.1600" },
+  "requires": { "core.menu": "^1.0.0" }, "conflicts": {},
   "default": false,                     // preselected at install
-  "experimental": false,                // hidden unless Developer mode; not in release bundles
+  "maturity": "stable",
   "capabilities": ["what it does, in plain words"],
   "build": {
     "preload": { "src": ["*.c"], "libs": [], "cflags": [] },
@@ -57,6 +106,22 @@ A mod needs code inside the stock UI or a program (or both). Modules whose id st
 }
 ```
 
+- Authors have a required `name` and optional `email`, `github`, `x`, `mastodon`, `website`
+  and `discord`. Social fields are HTTP(S) URLs. Schema-3 readers also accept legacy author
+  strings.
+- Schema 3 requires a nonempty `platforms` object and rejects the old `firmware` field.
+  Each key is a DJI internal platform ID (`zv902` for Goggles 3); its value is a SemVer range
+  of the official firmware versions supported there, like `requires` and `conflicts`
+  (`"1.0.1600"`, `">=1.0.1600 <2.0.0"`). Firmware versions are compared without leading
+  zeros (`01.00.1600` is `1.0.1600`). Installation is blocked unless the platform is listed
+  and its range matches; an unknown firmware version also blocks installation. Offline
+  previews warn that compatibility is unchecked.
+  For now, platform matching uses this build's target in `contract/device.json`, not device detection.
+  Schema 2 retains its optional `firmware` array and warning-only behavior.
+- `maturity` is `stable` (default), `alpha`, `beta` or `eol`. Alpha and beta use the existing
+  experimental opt-in; end-of-life mods are not selected by default and trigger a warning.
+  Schema 3 rejects `experimental`; replace `true` with `maturity: "alpha"` and `false` with
+  `maturity: "stable"`. Schema 2 retains `experimental`.
 - `int` settings are sliders on the goggles and in the app (`min`, `max`, `step`, optional
   `unit` such as `"%"`).
 - `config` keys land in `/data/vendor/tinkerglass/config/<id>.conf` as `key=value` (`bool` →
