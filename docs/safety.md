@@ -18,7 +18,7 @@ menu.
 | I5 | `/vendor` is read-write only inside `tgd commit`/`finalize`/`rollback`/`uninstall`, and verified read-only afterwards. | `vendor_ro()`; tests |
 | I6 | State files are written atomically (tmp, fsync, rename, fsync dir). | `tgc_write_atomic` |
 | I7 | Bounded flash writes: ring log of 2 × 256 KiB, rate-limited; no per-frame files. | `tgc_log` |
-| I8 | No kernel-memory write at boot. The SELinux "permissive" switch (devmem) is used only by the app and CLI for an install's commit (and with `--permissive`); every host operation ends enforcing again, and a reboot resets it. | design; boot start runs in the stock UI domain |
+| I8 | One kernel-memory write per boot, only after every boot gate of `tgd boot` has passed (kill switch, boot mode, firmware build unchanged since install, BACK bypass, attempt ladder): it clears the enforce byte of `selinux_state` through `/dev/mem`, only at a firmware-matrix address whose word has the expected signature. A bypassed or skipped boot writes nothing. A failed switch (no address matches, `/dev/mem` not openable or mappable) starts no session, keeps the stock UI and counts as a failed start, so the attempt ladder pauses boot start after repeated failures (`last_boot`: "skipped: SELinux switch failed"). A host switches a stock-booted unit the same way (busybox `devmem`) once, when its ADB connection opens, independent of those gates (a BACK-bypassed unit is switched when a host connects); a reboot resets it. Where no address matches, the host writes nothing and refuses what needs permissive; the kill switch (`never`, a state file) is still tried (host-tested only). | `tgd` `selinux.c`, called once in `session.c` after the gates; addresses from `contract/firmware.json`; tests |
 | I9 | Every directory has the mode and label the contract gives it (`contract/device.json` `tree`), however it was created first. tgd creates and repairs them at commit and at every start, with umask 022; host code creates only the upload stage (with the same mode). Symlinks in the tree are refused, never followed. | `device/runtime/tgd/tree.c`; tests |
 | I11 | The USB mode changes the gadget only through init (`boot.rc` actions on `dji.tinkerglass.usb` and `sys.usb.config`), only in a boot session after every boot gate (BACK bypass included), and only once `tg-usbd`'s endpoints exist; if it does not bind, the previous mode comes back. DJI's functions are linked unchanged and never opened (no `ep0` of theirs, no `bulk4` access); our extra `none` action removes our links, so DJI's own modes come back clean. | `tgd` `usb.c`, `boot.rc`, `tg dev build`'s check of `boot.rc` against the contract; validated on hardware |
 | I10 | The MCU head-attitude stream is switched only by the hub's IMU helper and stopper, with only the two fixed payloads, and every way the stream ends sends the stop (a forgotten stop writes a router error per packet into `/blackbox`: unbounded flash writes). | `core.hub` (`mcu.h` has no other command; the helper stops on unsubscribe, hub exit and hub death; the hub's stopper after a helper death; the `run/hub/imu_on` marker checked at every hub start and by `tgd` at the end of a session); tests |
@@ -65,8 +65,9 @@ trigger files, missing rc, mislabeled binary) ends with init doing nothing: the 
 
 `tgd boot` leaves the stock UI alone unless: armed, kill switch off, `bootmode` 0 (a charger boot
 is not ours), `/data/dji/amt/state` not an aging mode, firmware build unchanged since the
-install, BACK not held, fewer than 2 failed starts. Every early exit decides what the *next* boot
-finds, because the boot that used the trigger consumed it: retry after a bypass or an early
+install, BACK not held, fewer than 2 failed starts, and then the switch to permissive SELinux
+succeeds (I8; after a failed one the next boot tries again). Every early exit decides what the
+*next* boot finds, because the boot that used the trigger consumed it: retry after a bypass or an early
 error; nothing after disarm, the kill switch, a firmware change or the attempt ladder.
 
 The two files are derived state: `/cache` is wiped by the stock clean-log path, by factory/aging
@@ -79,7 +80,7 @@ files), so the boot after that is plain stock. That lets the first boot on new h
 handoff without taking over the stock UI.
 
 `tg boot never` is that kill switch (`tgd safe on`, after stopping a running session); `tg boot
-on` and `tg boot off` end it, in one permissive window and in an order where no step in between
+on` and `tg boot off` end it, in an order where no step in between
 allows more than the end state: `off` disarms (removing the trigger) before the kill switch goes;
 `on` lifts it only right before arming (tgd refuses to arm while it is on) and puts it back if
 arming fails. tgd itself is unchanged: `arm`, `disarm` and `safe on|off` are its commands.
@@ -111,20 +112,23 @@ stay short and verified.
 
 ## Validated vs. not yet validated
 
-Hardware results are on fw 01.00.1600.
+Hardware results are on fw 01.00.1600. `contract/firmware.json` also lists 01.00.0900 and
+01.00.1500 as untested: the ADB and SELinux values (one set for every firmware) are reported
+working there; nothing of tinkerglass is validated on them and boot start is off.
 
 | Item | Status |
 |---|---|
 | tgd install transaction, boot decisions, supervisor, fallback, RAM installs, directory tree | host tests (`device/runtime/tgd/test`, `host/core/test`) |
 | TS planner ↔ C index parser | host test |
 | ADB enable over DUML (`tg adb`) | **validated on hardware** |
-| SELinux mode detection and the permissive switch | **validated on hardware** (while enforcing, reading the mode is denied: that denial is what "enforcing" looks like) |
+| SELinux mode detection and the host's permissive switch (busybox `devmem`) | **validated on hardware** (while enforcing, reading the mode is denied: that denial is what "enforcing" looks like) |
+| `tgd boot`'s permissive switch (I8) | **validated on hardware** (a normal boot switches before the modded UI; a charger boot and a BACK-bypassed boot write nothing and stay enforcing); host-tested against a fake `/dev/mem` |
 | RAM install: tgd mounts the tmpfs, labels on tmpfs files, empty mount point created once | **validated on hardware** |
 | Development-site update tried over an existing install | host-tested for RAM target, boot state and no `/vendor` remount; restored install after reboot and web UI **not yet validated** on hardware |
 | Sessions: health, stop, restart, crash fallback | **validated on hardware** |
 | Real install on `/vendor`: atomic swap, labels, `/vendor` read-only afterwards, natartos removed, `/vendor` otherwise byte-identical to stock | **validated on hardware** |
-| Mods and host sessions under SELinux enforcing, in `dji_services` | **validated on hardware** (host sessions open a short permissive window for `runcon` only) |
-| Boot start: `ctl.loadrc` of the runtime rc, its `on property:` action, `tgd boot` in `dji_services` | **validated on hardware** (kill-switch boot); a boot that takes over the UI is **not yet tested** |
+| Mods and host sessions in `dji_services` | **validated on hardware**, under enforcing (before sessions became permissive) |
+| Boot start: `ctl.loadrc` of the runtime rc, its `on property:` action, `tgd boot` in `dji_services` | **validated on hardware** (kill-switch boot; a boot that takes over the UI, 2026-12-06) |
 | `tg boot on\|off\|never` (the order of arm, disarm and the kill switch) | host-tested (`host/core/test/install.test.ts`, against the host `tgd`); **not yet validated** on hardware |
 | Labels persisting across a reboot, nothing starting by itself | **not yet tested** |
 | `tg reboot` / `tg shutdown` from a host session (hub, link and apps stop first; `sys.powerctl reboot`, or SysMode level 6 as the power button) | **validated on hardware** (2026-12-01): back on USB ~20 s after a reboot; switched off like the stock power-off (charger mode on USB), on again with a normal press. A kernel power-off (`sys.powerctl shutdown`) is not used: the power MCU then ignored the button until a 30 s press |
@@ -138,7 +142,7 @@ Hardware results are on fw 01.00.1600.
 | UI toolkit and settings app (self-drawn frames on the video plane, buttons, screenshots, save, reload) | **validated on hardware** |
 | Popup mode (the settings card drawn by the UI itself through core.display, live GUI around it, BACK closes it; each frame copies and redraws only what changed) | **validated on hardware** under enforcing; the frame protocol (`tg_popup.h`: changed area, seqlock) host-tested (`device/core/display/test`) |
 | Settings applied through `run/reload.req` from the web app | host-tested; **not yet validated** on hardware |
-| PC Display: bridge, hardware decode, display output, BACK exit, also under enforcing | **validated on hardware** with eyepiece-pc 0.3; streaming and head tracking under enforcing **not yet tested** |
+| PC Display: bridge, hardware decode, display output, BACK exit, also under enforcing | **validated on hardware** with eyepiece-pc 0.3 |
 | Background mod: uploaded picture | **validated on hardware** |
 | Background presets (shipped JPEGs served by the mod), live refresh | host-tested (`mods/background/test`); **not yet validated** on hardware |
 | OSD fonts (`osd_fonts`): own atlases for the Betaflight/INAV overlay (`font`, `icons`) | **validated on hardware** with an aircraft sending a Betaflight OSD: text and symbol layers composed on the goggles, the live switch between them and back to DJI's; the INAV canvas **not yet validated**; composition and damaged packs host-tested (`mods/osd_fonts/test`) |
@@ -146,9 +150,9 @@ Hardware results are on fw 01.00.1600.
 | Sounds mod (sets, live setting with preview, volume slider) | **validated on hardware**; loudness per volume step not yet judged by ear |
 | Screenshots (`tg dev snap`) and buttons (`tg dev key`) | **validated on hardware** |
 | Hub: lifecycle under `tgd`, IMU fan-out, the MCU stop on every exit path (I10) | host-tested with a fake MCU (`device/core/hub/test`); **not yet validated** on hardware |
-| Hub socket under enforcing | expected from the policy; **not yet validated** on hardware. Clients started from the ADB shell (`su`) can't connect under enforcing |
+| Hub socket from the ADB shell (`su`) in a permissive session | **validated on hardware** (under enforcing `su` may not connect) |
 | PC Display head tracking through the hub | host-tested (`mods/pcdisplay/test`); **not yet validated** on hardware |
 | Web app on hardware (connect, install, remote, PC Display panel) | **not yet tested** |
 | `tgd usb switch` in a host session (`ctl.loadrc` of `boot.rc` and the switch from the session's domain; the page reconnecting without a new device choice) | **validated on hardware** from an init service (`tinkerglass_usbswitch`): `ctl.loadrc` of `boot.rc` and the function setup work from the session's domain, the mode binds in about 0.2 s, ADB is back in it. A first try from a detached child of the ADB shell hung the goggles (init's `stop adbd` kills adbd's whole cgroup between `none` and `tinkerglass`: USB unbound, screen dark until a power-cycle, the unsynced boot trigger lost). A session started from the shell dies with adbd as well, so the host switches before it starts one or starts it again afterwards |
 | USB mode at boot start (control 0/1, video; ADB without DUML), BACK bypass leaves stock USB, `tg stop`/install keep USB, `tg-usbd` restart | **validated on hardware** under enforcing (fw 01.00.1600, Windows 11 host); Linux and macOS hosts **not yet tested** |
-| The session's permissive switch | covers the kernel's checks only: init's property service keeps enforcing, so the shell can't change the USB mode or other protected properties |
+| The permissive switch (`tgd boot` and the host) | covers the kernel's checks only: init's property service keeps enforcing, so the shell can't change the USB mode or other protected properties |

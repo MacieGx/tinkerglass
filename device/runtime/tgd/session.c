@@ -5,7 +5,8 @@
  * Boot sessions (tgd boot) additionally require: armed, no kill switch,
  * firmware build unchanged since install, bypass key not held, and fewer than
  * TG_LIMIT_BOOT_ATTEMPTS_MAX starts that never became healthy. Every check
- * runs before any mod code; every "no" leaves the stock UI alone.
+ * runs before any mod code; every "no" leaves the stock UI alone and SELinux
+ * enforcing. Then the switch to permissive (selinux.c), or no session at all.
  *
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
@@ -583,6 +584,16 @@ int cmd_session(int boot, int detach) {
         tgc_log('E', "tgd", "%s: cannot resolve %s", mode, TG_PATH_CURRENT);
         return boot ? 0 : tgd_fail("cannot resolve current version");
     }
+    /* every boot gate has passed: permissive from here, or no session */
+    if (boot && selinux_boot_permissive() < 0) {
+        /* counts as a failed start: a switch that cannot succeed fails on every boot, and the
+         * ladder pauses boot start after that like after any other failed start */
+        tgc_log('W', "tgd", "boot: SELinux switch failed, stock UI");
+        set_last_boot("skipped: SELinux switch failed");
+        free(preload);
+        close(lock);
+        return 0;
+    }
 
     if (!detach && !boot) {
         /* foreground start from a shell: report before blocking */
@@ -599,7 +610,8 @@ int cmd_session(int boot, int detach) {
         tgc_log('I', "tgd", "%s: stop requested before the stock UI was stopped; it stays", mode);
         if (boot && boot_attempts >= 0) {
             statef(p, sizeof p, TG_FILE_ATTEMPTS);
-            tgc_write_long(p, boot_attempts);    /* nothing ran: not an attempt */
+            if (tgc_write_long(p, boot_attempts) < 0)    /* nothing ran: not an attempt */
+                tgc_log('E', "tgd", "boot: cannot give the attempt back; this boot counts as one");
             set_last_boot("stopped before the start");
         }
         if (boot && !g_term) usb_mode_start();   /* the USB mode does not depend on the mods */
