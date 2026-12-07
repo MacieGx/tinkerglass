@@ -32,13 +32,11 @@ static long tmo(const char *env, long dflt) {
     return v ? atol(v) : dflt;
 }
 #define HEALTH_CHECK_MS tmo("TG_TEST_HEALTH_MS", TG_LIMIT_HEALTH_CHECK_S * 1000L)
-#define BOOT_STABLE_MS tmo("TG_TEST_BOOT_STABLE_MS", TG_LIMIT_BOOT_STABLE_S * 1000L)
 #define UI_SETTLE_MS tmo("TG_TEST_SETTLE_MS", TG_LIMIT_UI_SETTLE_S * 1000L)
 #define BYPASS_POLL_MS tmo("TG_TEST_BYPASS_MS", TG_LIMIT_BYPASS_POLL_MS)
 #define RESPAWN_MS tmo("TG_TEST_RESPAWN_MS", 2000)
 #else
 #define HEALTH_CHECK_MS (TG_LIMIT_HEALTH_CHECK_S * 1000L)
-#define BOOT_STABLE_MS (TG_LIMIT_BOOT_STABLE_S * 1000L)
 #define UI_SETTLE_MS (TG_LIMIT_UI_SETTLE_S * 1000L)
 #define BYPASS_POLL_MS TG_LIMIT_BYPASS_POLL_MS
 #define RESPAWN_MS 2000
@@ -623,11 +621,6 @@ int cmd_session(int boot, int detach) {
     pid_t self = getpid();
     int64_t window_start = tgc_mono_ms(), started;
     int crashes = 0, healthy = 0, rc = 0;
-    /* boot: a healthy start still counts as an attempt until it has run this
-     * long. A failure that only shows minutes later (a kernel panic from a
-     * wedged TEE call, ~2 min after the UI was killed) then still
-     * moves the ladder, so it cannot turn into a reboot loop. 0 = not pending. */
-    int64_t boot_ok_at = 0;
     pid_t child = spawn_ui(preload, expected);
     started = tgc_mono_ms();
     write_session(mode, self, child, tgc_now_ms(), 0);
@@ -637,13 +630,6 @@ int cmd_session(int boot, int detach) {
     for (;;) {
         tgc_sleep_ms(200);
         cores_poll(&cores);
-        if (boot_ok_at && tgc_mono_ms() >= boot_ok_at) {
-            boot_ok_at = 0;
-            statef(p, sizeof p, TG_FILE_ATTEMPTS);
-            tgc_write_long(p, 0);
-            set_last_boot("ok");
-            tgc_log('I', "tgd", "boot: stable for %ld s, attempts reset", BOOT_STABLE_MS / 1000);
-        }
         runf(p, sizeof p, TG_FILE_POWER_REQ);
         char action[16] = "";
         long action_len = tgc_read(p, action, sizeof action);
@@ -662,16 +648,13 @@ int cmd_session(int boot, int detach) {
             cores_term_link(&cores);  /* no app starts from a host from here on */
             stop_apps();       /* before the hub (they are its clients) and the UI */
             cores_term(&cores);    /* the hub stops its hardware while the UI is handed back */
-            /* Not a failed start: a host's request (someone is in control), or init's SIGTERM
-             * after a healthy start (switched off early). A panic or a hard reset sends nothing,
-             * so those stay counted. */
             if (!g_term && !power) let_ui_settle(proc_age_ms(child), "the modded UI");
-            int from_host = !g_term;
-            if (boot && (boot_ok_at || (from_host && !healthy))) {
-                boot_ok_at = 0;
+            /* A host's request before the health check is not a failed start (someone is in
+             * control); init's SIGTERM then still counts as one. */
+            if (boot && !g_term && !healthy) {
                 statef(p, sizeof p, TG_FILE_ATTEMPTS);
                 tgc_write_long(p, 0);
-                set_last_boot(from_host ? "ok (stopped from a host)" : "ok (shut down before the stable period)");
+                set_last_boot("ok (stopped from a host)");
             }
             /* Init kills a host-started session without SIGTERM (measured), so our part stops
              * above; the UI stays and takes the shutdown like the stock one. */
@@ -710,8 +693,7 @@ int cmd_session(int boot, int detach) {
             cores_finish(&cores);
             if (boot) {
                 /* the boot itself went fine; what follows is a host's update */
-                if (boot_ok_at || !healthy) {
-                    boot_ok_at = 0;
+                if (!healthy) {
                     statef(p, sizeof p, TG_FILE_ATTEMPTS);
                     tgc_write_long(p, 0);
                     set_last_boot("ok (updated from a host)");
@@ -767,7 +749,7 @@ int cmd_session(int boot, int detach) {
                 if (++crashes >= TG_LIMIT_CRASH_MAX) {
                     cores_term(&cores);
                     restore_stock("crash loop");
-                    if (boot && (!healthy || boot_ok_at)) boot_failed("failed: crash loop");
+                    if (boot && !healthy) boot_failed("failed: crash loop");
                     rc = 1;
                     break;
                 }
@@ -790,9 +772,13 @@ int cmd_session(int boot, int detach) {
                 unlink(p);
                 write_session(mode, self, child, tgc_now_ms(), 1);
                 tgc_log('I', "tgd", "%s: healthy (%s)", mode, report);
-                if (boot && !boot_ok_at) {
-                    boot_ok_at = tgc_mono_ms() + BOOT_STABLE_MS;
-                    set_last_boot("healthy, not yet stable (still counted as an attempt)");
+                /* the boot counts as good from here: what ends it later with none of our code
+                 * left to notice (a panic, a hang, a power cut) does not pause boot start, but
+                 * each boot runs long enough to turn tinkerglass off */
+                if (boot) {
+                    statef(p, sizeof p, TG_FILE_ATTEMPTS);
+                    tgc_write_long(p, 0);
+                    set_last_boot("ok");
                 }
             } else {
                 char why[400];

@@ -120,5 +120,5 @@ export function makeFakeRoot(dir: string): void {
 
 /** Short timers so sessions become healthy within ~1 s. */
 export function fakeEnv(dir: string): NodeJS.ProcessEnv {
-  return { ...process.env, TG_ROOT: dir, TG_TEST_HEALTH_MS: "1200", TG_TEST_BOOT_STABLE_MS: "600", TG_TEST_SETTLE_MS: "0", TG_TEST_BYPASS_MS: "200", TG_TEST_RESPAWN_MS: "50", TG_TEST_HUB_RESTART_MS: "100" };
+  return { ...process.env, TG_ROOT: dir, TG_TEST_HEALTH_MS: "1200", TG_TEST_SETTLE_MS: "0", TG_TEST_BYPASS_MS: "200", TG_TEST_RESPAWN_MS: "50", TG_TEST_HUB_RESTART_MS: "100" };
 }

@@ -511,23 +511,6 @@ describe("boot", () => {
     assert.match(ctl(r), /ctl\.start dji_glasses\n$/);
   });
 
-  test("a healthy boot stays counted until it has been stable", async () => {
-    const r = makeRoot();
-    installArmed(r);
-    r.env.TG_TEST_BOOT_STABLE_MS = "60000";
-    const c = session(r, "boot");
-    try {
-      await until(() => read(r, "data/vendor/tinkerglass/state/last_boot").includes("not yet stable"));
-      assert.equal(read(r, "data/vendor/tinkerglass/state/attempts").trim(), "1",
-        "a panic now (no code of ours runs) must still count on the next boot");
-    } finally {
-      tgd(r, "stop");
-      await exited(c);
-    }
-    assert.equal(read(r, "data/vendor/tinkerglass/state/attempts").trim(), "0", "a host's stop is not a failed start");
-    assert.match(read(r, "data/vendor/tinkerglass/state/last_boot"), /stopped from a host/);
-  });
-
   test("a host's stop before the boot is healthy resolves the attempt too", async () => {
     const r = makeRoot();
     installArmed(r);
@@ -540,19 +523,15 @@ describe("boot", () => {
     assert.equal(read(r, "data/vendor/tinkerglass/state/attempts").trim(), "0");
   });
 
-  test("an orderly shutdown (SIGTERM) after a healthy start resolves the attempt", async () => {
+  test("a shutdown (SIGTERM) before the boot is healthy stays counted", async () => {
     const r = makeRoot();
     installArmed(r);
-    r.env.TG_TEST_BOOT_STABLE_MS = "60000";
+    r.env.TG_TEST_HEALTH_MS = "60000";
     const c = session(r, "boot");
-    try {
-      await until(() => read(r, "data/vendor/tinkerglass/state/last_boot").includes("not yet stable"));
-    } finally {
-      c.kill("SIGTERM");
-      await exited(c);
-    }
-    assert.equal(read(r, "data/vendor/tinkerglass/state/attempts").trim(), "0");
-    assert.match(read(r, "data/vendor/tinkerglass/state/last_boot"), /shut down before the stable period/);
+    await until(() => read(r, "ui.log").includes("start"));
+    c.kill("SIGTERM");
+    await exited(c);
+    assert.equal(read(r, "data/vendor/tinkerglass/state/attempts").trim(), "1");
   });
 
   test("a boot past every gate makes SELinux permissive: one byte, at the address with the signature", async () => {
