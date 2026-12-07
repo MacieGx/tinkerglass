@@ -64,7 +64,7 @@ function describe(s: TgdStatus | null): string {
     `tinkerglass ${s.version ?? "?"} (${s.dir ?? "no current version"}), tgd ${s.tgd}`,
     `session: ${s.session.running ? (isHealthy(s) ? "running, healthy" : "running, not yet healthy") : "not running"}; stock UI ${s.stock_ui || "?"}`,
     s.disabled ? "boot start: NEVER (the kill switch: no session starts, at power-on or by hand, until ./tg boot on or off)" :
-    `boot start: ${s.armed ? `armed (${s.attempts}/${s.attempts_max} failed starts)${s.boot_trigger === false ? ", but NO TRIGGER planted (./tg boot on)" : s.boot_trigger === null ? ", trigger not readable (SELinux enforcing)" : ""}` : s.boot_start_installed ? "installed, not armed" : "off"}` +
+    `boot start: ${s.armed ? `armed (${s.attempts}/${s.attempts_max} failed starts)${s.boot_trigger === false ? ", but NO TRIGGER planted (./tg boot on)" : s.boot_trigger === null ? ", trigger not readable (access denied)" : ""}` : s.boot_start_installed ? "installed, not armed" : "off"}` +
       `${s.ram && s.armed ? " (from the /vendor install; the RAM try has no boot rc)" : ""}`,
     `mods: ${(s.mods ?? []).map((m) => `${m.id} ${m.version}`).join(", ") || "none"}${s.ram ? " (RAM try: a restart brings back what is on /vendor)" : ""}`,
     `/vendor: ${s.vendor_ro ? "read-only" : "READ-WRITE"}`,
