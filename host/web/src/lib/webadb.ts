@@ -102,23 +102,35 @@ export class WebAdbDevice implements Device {
     }
   }
 
-  /** After the goggles re-enumerated or rebooted: the device stays granted, so no click. */
-  async reconnect(): Promise<void> {
+  private reconnecting?: Promise<void>;
+
+  /** After the goggles re-enumerated or rebooted: the device stays granted, so no click.
+   *  One at a time: a second caller (the health poll, a refresh) waits for the running one
+   *  instead of closing the transport it is setting up. */
+  reconnect(): Promise<void> {
+    return this.reconnecting ??= this.reopen().finally(() => { this.reconnecting = undefined; });
+  }
+
+  private async reopen(): Promise<void> {
     // a new connection's SELinux mode is not known until connected() finished
     this.permissive = false;
     this.firmware = undefined;
     try { await this.adb.close(); } catch { /* already gone */ }
+    let last: unknown = new Error("the goggles did not come back over USB");
     for (let i = 0; i < 10; i++) {
       const d = await grantedAdbDevice();
       if (d) {
-        try { this.adb = await open(d); this.usb = d.raw; } catch { await sleep(1000); continue; /* still settling */ }
-        // a half-set-up connection would pass later status reads and never be set up again
-        try { await connected(this); } catch (e) { await this.close(); throw e; }
-        return;
+        try {
+          this.adb = await open(d);
+          this.usb = d.raw;
+        } catch (e) { last = e; await sleep(1000); continue; /* still settling */ }
+        // a half-set-up connection would pass later status reads and never be set up again:
+        // close it and set up a new one (adbd may still be settling)
+        try { await connected(this); return; } catch (e) { last = e; await this.close(); }
       }
       await sleep(1000);
     }
-    throw new Error("the goggles did not come back over USB");
+    throw last;
   }
 
   async close(): Promise<void> {
