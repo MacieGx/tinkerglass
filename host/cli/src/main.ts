@@ -5,7 +5,7 @@
 import { build } from "./build.ts";
 import "./commands.ts";
 import "./devtest.ts";
-import { generateProto, generateProtoTs } from "./genproto.ts";
+import { generateModProto, generateProto, generateProtoTs } from "./genproto.ts";
 import { alias, commands, DEV, register, ROOT, type Args, type Out } from "./registry.ts";
 import "./web.ts";
 
@@ -40,14 +40,27 @@ register(`${DEV}build`, {
 });
 
 register(`${DEV}proto`, {
-  summary: "regenerate the protobuf code; --ts-only generates only the host TypeScript, --from=<eyepiece-pc checkout> takes that repository's bridge schema first",
-  usage: "tg dev proto [--ts-only | --from=dir]",
+  summary: "regenerate the control link protobuf code; --ts-only generates only the host TypeScript",
+  usage: "tg dev proto [--ts-only]",
   run: async (a, out) => {
-    const from = a.flags.get("from");
-    if (from === true) { out("--from needs a directory: --from=../eyepiece-pc", { ok: false }); return 2; }
-    if (a.flags.has("ts-only") && from !== undefined) { out("--ts-only cannot be combined with --from", { ok: false }); return 2; }
-    const changed = a.flags.has("ts-only") ? generateProtoTs(ROOT) : generateProto(ROOT, from);
+    for (const flag of a.flags.keys())
+      if (!["ts-only", "json"].includes(flag)) throw new Error(`unknown proto option --${flag}`);
+    const changed = a.flags.has("ts-only") ? generateProtoTs(ROOT) : generateProto(ROOT);
     out(changed.length ? changed.map((c) => `updated ${c}`).join("\n") : "up to date", { ok: true, changed });
+    return 0;
+  },
+});
+
+register(`${DEV}proto-mod`, {
+  summary: "regenerate the protobuf code declared by a standalone mod",
+  usage: "tg dev proto-mod --dir=<mod checkout>",
+  run: (a, out) => {
+    for (const flag of a.flags.keys())
+      if (!["dir", "json"].includes(flag)) throw new Error(`unknown proto-mod option --${flag}`);
+    const dir = a.flags.get("dir");
+    if (typeof dir !== "string" || !dir) throw new Error("--dir needs a mod checkout");
+    const changed = generateModProto(dir);
+    out(changed.map((file) => `updated ${file}`).join("\n"), { ok: true, changed });
     return 0;
   },
 });

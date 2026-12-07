@@ -174,6 +174,8 @@ export function validateManifest(m: unknown, where = "mod.json"): Manifest {
         !proto.generated.includes(`${stem}.pb.c`) || !proto.generated.includes(`${stem}.pb.h`);
     }))
       fail("build.protos must declare relative schema, options, output and generated filenames");
+    // keep only the validated fields: anything else (e.g. a `ts` output) must stay inert
+    x.build.protos = x.build.protos.map(({ proto, options, out, generated }) => ({ proto, options, out, generated: [...generated] }));
     const outputs = new Set<string>();
     const inputs = new Set(x.build.protos.flatMap((proto) => [proto.proto, proto.options]));
     for (const proto of x.build.protos)

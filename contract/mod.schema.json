@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://tinkerglass.org/contract/mod.schema.json",
   "title": "Tinkerglass mod.json",
-  "description": "Authoring schema for external schema 3 mods and legacy schema 2 modules. Unknown properties remain allowed. Runtime validation additionally checks SemVer ranges, menu binary references and config relationships.",
+  "description": "Authoring schema for external schema 3 mods and legacy schema 2 modules. Unknown properties remain allowed. Runtime validation additionally checks SemVer ranges, menu binary references, config relationships and protobuf filenames and collisions.",
   "type": "object",
   "required": ["schema", "id", "name", "version", "summary", "build"],
   "properties": {
@@ -44,7 +44,8 @@
           "type": "object",
           "propertyNames": { "$ref": "#/$defs/key" },
           "additionalProperties": { "$ref": "#/$defs/buildUnit" }
-        }
+        },
+        "protos": { "type": "array", "items": { "$ref": "#/$defs/buildProto" } }
       },
       "anyOf": [
         { "required": ["preload"] },
@@ -160,6 +161,28 @@
         "cflags": { "$ref": "#/$defs/strings" },
         "include": { "$ref": "#/$defs/strings" },
         "use": { "type": "array", "items": { "enum": ["ui", "nanopb"] } }
+      }
+    },
+    "buildProto": {
+      "description": "Runtime requires generated filenames to match the proto basename and rejects overlapping outputs or overwritten inputs.",
+      "type": "object",
+      "required": ["proto", "options", "out", "generated"],
+      "properties": {
+        "proto": {
+          "allOf": [
+            { "$ref": "#/$defs/relativePath" },
+            { "pattern": "(^|/)[A-Za-z0-9._-]+\\.proto$" }
+          ]
+        },
+        "options": { "$ref": "#/$defs/relativePath" },
+        "out": { "$ref": "#/$defs/relativePath" },
+        "generated": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[A-Za-z0-9._-]+\\.pb\\.[ch]$" }
+        }
       }
     },
     "menuEntry": {

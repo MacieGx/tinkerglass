@@ -9,7 +9,7 @@ import { sha256Hex, writeBundle, type BundleMeta, type BundleMod, type FileEntry
 import { dirName, isCore, isExperimental, modRoot, preloadPath, validateManifest, type BuildUnit, type Manifest } from "../../core/src/manifest.ts";
 import device from "../../../contract/device.json" with { type: "json" };
 import { gen } from "./gen.ts";
-import { protoStatus } from "./genproto.ts";
+import { checkModProtos, protoStatus } from "./genproto.ts";
 
 const API = 28;
 const ALLOWED_NEEDED = new Set(["libc.so", "libdl.so", "libm.so", "liblog.so"]);
@@ -134,11 +134,12 @@ export async function build(
   opts: { out?: string; only?: string[]; experimental?: boolean; log?: (s: string) => void } = {},
 ): Promise<BuildResult> {
   const log = opts.log ?? (() => {});
-  // generated code: the contract header is always rewritten (committed for editors); the PC Display
-  // protocol's nanopb code needs other tools (./tg dev proto), so a stale copy stops the build
+  const mods = modsForBuild(discoverMods(root), opts);
+  // Generated contract header and platform protobuf code must be current.
   for (const g of gen(root, false)) if (g.changed) log(`updated ${g.path}`);
   const proto = protoStatus(root);
   if (!proto.current) throw new Error(`${proto.problem}: run ./tg dev proto`);
+  for (const mod of mods) checkModProtos(mod.dir, mod.manifest.build?.protos);
   const ndk = findNdk();
   if (!ndk) throw new Error(ndkMissing());
   const tc = toolchain(ndk);
@@ -211,7 +212,6 @@ export async function build(
   };
 
   // core modules and mods
-  const mods = modsForBuild(discoverMods(root), opts);
   const modFiles = new Map<string, string[]>();
   for (const { dir, manifest: m } of mods) {
     log(m.id);
