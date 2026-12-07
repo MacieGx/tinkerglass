@@ -105,7 +105,8 @@ boot start (see Health). `tgd` never stops a `dji_glasses` (stock or ours) that 
 15 s ago (`ui_settle_s`): it waits, except on an orderly power-off. In-process mods need the
 restart: `LD_PRELOAD` is read only at exec, and the trigger runs ~11 s after the stock UI started. If `tgd` itself dies after stopping
 the stock UI, nothing restarts the stock UI for that boot (the counter catches it on later
-boots); stop sessions with `tgd stop`, never `setprop ctl.stop tinkerglass` (init kills the whole
+boots when it happens before the health check; later, it is a failure none of our code is left to
+notice, see Health); stop sessions with `tgd stop`, never `setprop ctl.stop tinkerglass` (init kills the whole
 process group and the UI stays down until a restart). An rc failure can't loop the unit: the
 services are not `critical`, syntax errors are skipped, a missing or mislabeled `tgd` is simply
 not started. The one write that could stop a boot is damage to `/vendor` during an rw window
