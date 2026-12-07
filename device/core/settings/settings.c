@@ -177,10 +177,10 @@ int main(void) {
             int n = 0;
             for (int i = 0; i < g_nmods; i++, n++) {
                 snprintf(details[n], TXT, "%d setting%s", g_mods[i].nf, g_mods[i].nf == 1 ? "" : "s");
-                items[n] = (tg_ui_item){ g_mods[i].name, details[n], NULL, TG_ITEM_LINK, 0, 0, 0 };
+                items[n] = (tg_ui_item){ g_mods[i].name, details[n], NULL, TG_ITEM_LINK, 0, 0, 0, 0 };
             }
             for (int i = 0; i < ACTIONS; i++, n++)
-                items[n] = (tg_ui_item){ acts[i].label, acts[i].detail, NULL, TG_ITEM_LINK, 0, 0, 0 };
+                items[n] = (tg_ui_item){ acts[i].label, acts[i].detail, NULL, TG_ITEM_LINK, 0, 0, 0, 0 };
             tg_ui_list(ui, "Settings", "tinkerglass", items, n, sel_mod, HINT_MODS);
         } else {
             modset_t *m = &g_mods[page];
@@ -189,11 +189,11 @@ int main(void) {
                 if (!strcmp(f->type, "int")) {   /* a slider: the bar and the value with its unit */
                     snprintf(f->shown, sizeof f->shown, "%s%s%s", f->value, *f->unit && strcmp(f->unit, "%") ? " " : "", f->unit);
                     items[i] = (tg_ui_item){ f->label, NULL, f->shown, TG_ITEM_SLIDER,
-                                             atoi(f->value), f->min, f->max };
+                                             atoi(f->value), f->min, f->max, 0 };
                     continue;
                 }
                 int kind = !strcmp(f->type, "bool") ? TG_ITEM_TOGGLE : TG_ITEM_CHOICE;
-                items[i] = (tg_ui_item){ f->label, NULL, f->value, kind, 0, 0, 0 };
+                items[i] = (tg_ui_item){ f->label, NULL, f->value, kind, 0, 0, 0, 0 };
             }
             int live = 1;
             for (int i = 0; i < m->nf; i++) live &= m->f[i].live;
