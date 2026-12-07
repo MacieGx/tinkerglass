@@ -169,6 +169,7 @@ int main(void) {
     int page = -1;                 /* -1: the list (mods and the actions), else index of the mod */
     int sel_mod = 0, sel = 0, changed = 0, done = ACT_NONE;
     const char *note = NULL;       /* after a change: shown until the next key or NOTE_MS */
+    int note_failed = 0;
     for (;;) {
         tg_ui_item items[MAX_FIELDS > MAX_MODS + ACTIONS ? MAX_FIELDS : MAX_MODS + ACTIONS];
         char details[MAX_MODS + ACTIONS][TXT];
@@ -196,7 +197,7 @@ int main(void) {
             }
             int live = 1;
             for (int i = 0; i < m->nf; i++) live &= m->f[i].live;
-            tg_ui_note(ui, note);
+            tg_ui_note(ui, note, note_failed);
             tg_ui_list(ui, m->name, live ? "Changes apply at once" : "Changes apply when you leave", items, m->nf,
                        sel, HINT_FIELDS);
         }
@@ -245,10 +246,10 @@ int main(void) {
                 change(&m->f[sel], k == TG_UI_LEFT ? -1 : 1);
                 if (save_value(m, &m->f[sel]) == 0) {
                     if (!m->f[sel].live) changed = 1;
-                    note = "Saved";
+                    note = "Saved", note_failed = 0;
                     tgc_log('I', "settings", "%s: %s=%s", m->id, m->f[sel].key, m->f[sel].value);
                 } else {
-                    note = "Not saved";
+                    note = "Not saved", note_failed = 1;
                     tgc_log('E', "settings", "cannot save %s", m->id);
                 }
             }

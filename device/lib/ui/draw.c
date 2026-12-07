@@ -23,6 +23,7 @@
 #define C_ACCENT_INK 0xff062320u
 #define C_ACCENT_BACK 0x735fd4c4u   /* the accent at 45 %: the mark's back lens */
 #define C_OFF        0xff3a4b4eu
+#define C_FAIL       0xffe5534bu   /* the pill of a note that reports a failure */
 
 /* ---- fonts ------------------------------------------------------------- */
 
@@ -270,7 +271,7 @@ static void chrome(tg_ui *ui, const char *title, const char *subtitle) {
         int lh = tg_ui_line_height(ui, TG_FONT_STRONG);
         int w = tg_ui_text_width(ui, TG_FONT_STRONG, ui->note) + 48, h = lh + 16;
         int x = title_end - w, y = by + (64 - h) / 2;
-        tg_ui_rect(ui, x, y, w, h, h / 2, C_ACCENT);
+        tg_ui_rect(ui, x, y, w, h, h / 2, ui->note_failed ? C_FAIL : C_ACCENT);
         tg_ui_text(ui, TG_FONT_STRONG, x + 24, y + 8, ui->note, C_ACCENT_INK);
         title_end = x - 24;
     }
@@ -379,4 +380,7 @@ void tg_ui_message(tg_ui *ui, const char *title, const char *text) {
     if (text) tg_ui_text(ui, TG_FONT_BODY, PANEL_X, LIST_Y + 20, text, C_MUTED);
 }
 
-void tg_ui_note(tg_ui *ui, const char *text) { ui->note = text; }
+void tg_ui_note(tg_ui *ui, const char *text, int failed) {
+    ui->note = text;
+    ui->note_failed = failed;
+}

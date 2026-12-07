@@ -140,6 +140,19 @@ test("the note goes when its time is up, without a key; page, selection and valu
   assert.ok(before.subarray(off + 230 * row).equals(after.subarray(off + 230 * row)), "the same page below the title line");
 });
 
+test("a change that cannot be saved shows Not saved in red", () => {
+  const r = root();
+  // a directory where the file goes: the write fails, even for root (the container tests)
+  mkdirSync(join(r, "data/vendor/tinkerglass/config/background.conf"));
+  const dir = mkdtempSync(join(TMP, "frames-"));
+  run(r, "OK,RIGHT,TIMEOUT,BACK,BACK", join(dir, "f-%02d.ppm"));
+  assert.equal(notePixels(join(dir, "f-03.ppm")), 0, "not the accent");
+  const px = pixels(join(dir, "f-03.ppm"));
+  let red = 0;
+  for (let y = 150; y < 214; y++) for (let x = 1300; x < 1520; x++) if (px(x, y).join() === "229,83,75") red++;
+  assert.ok(red > 1000, "a red pill");
+});
+
 test("a long title ends before the note and inside the panel", () => {
   const long = validateManifest({ ...tones, name: "M".repeat(60) });
   const r = root(undefined, bundle(long));
