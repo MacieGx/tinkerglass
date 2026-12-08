@@ -130,8 +130,8 @@ function killUi(r: Root, why: string) {
   const pid = Number([...read(r, "ui.log").matchAll(/^start pid=(\d+)/gm)].at(-1)?.[1]);
   assert.ok(pid > 0, "the UI started");
   const left = leftovers(r.dir);
-  const ui = join(r.dir, "system/bin/dji_glasses");
-  assert.ok(left.some((p) => p.pid === pid && p.cmd.split(" ").includes(ui)), `${why}: pid ${pid} not among\n  ${describeLeftovers(left)}`);
+  const argv = (() => { try { return readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0"); } catch { return []; } })();
+  assert.ok(left.some((p) => p.pid === pid) && argv.includes(join(r.dir, "system/bin/dji_glasses")), `${why}: pid ${pid} not among\n  ${describeLeftovers(left)}`);
   process.kill(pid, "SIGKILL");
 }
 

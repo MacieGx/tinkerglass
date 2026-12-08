@@ -71,8 +71,9 @@ test("a descendant that names no test path still counts: flock's command", { ski
   }
 });
 
-/** Runs `body` as a test file the way `pnpm test` does (its own suite, not this file's); `body`
- *  leaves a `sleep 60` running and writes its pid to `pidFile`. The file must fail, naming it. */
+/** Runs `body` as a test file the way `pnpm test` does: its own suite, which inherits this file's
+ *  marker. `body` leaves a `sleep 60` running and writes its pid to `pidFile`; the file must fail,
+ *  naming it. */
 function failsLeaving(body: (dir: string, pidFile: string) => string) {
   const repo = join(import.meta.dirname, "..");
   const flags = (JSON.parse(readFileSync(join(repo, "package.json"), "utf8")).scripts.test as string)
@@ -83,7 +84,6 @@ function failsLeaving(body: (dir: string, pidFile: string) => string) {
   writeFileSync(fixture, body(dir, pidFile));
   const env: NodeJS.ProcessEnv = { ...process.env, TG_FIXTURE: dir };
   delete env.NODE_TEST_CONTEXT;
-  delete env.TG_TEST_RUN;
   const run = spawnSync(join(repo, "node_modules/.bin/tsx"), [...flags, fixture], { cwd: repo, env, encoding: "utf8", timeout: 20000 });
   const pid = Number(readFileSync(pidFile, "utf8"));
   try {
