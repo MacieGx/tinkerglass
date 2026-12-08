@@ -113,7 +113,7 @@ export async function killAll(children: Iterable<ChildProcess | undefined>): Pro
 if (inherited === undefined) process.on("exit", () => {
   const left = reap();
   if (left.length === 0) return rmSync(base, { recursive: true, force: true });
-  process.exitCode = 1;
+  if (!process.exitCode) process.exitCode = 1;
   let report = `\nprocesses left running by the tests (${left.length}):\n  ${describeLeftovers(left)}\n`;
   if (left.some((p) => p.alive)) report += `could not stop all of them; kept ${base}\n`;
   else rmSync(base, { recursive: true, force: true });
