@@ -39,9 +39,11 @@ test("the run base is canonical when TMPDIR is a symlink", { skip: process.platf
   const link = join(tmpdir(), `tg-link-${process.pid}`);
   symlinkSync(real, link);
   try {
+    const env: NodeJS.ProcessEnv = { ...process.env, TMPDIR: link };
+    delete env.TG_TEST_RUN;   // its own base, not this file's
     const out = spawnSync(process.execPath, ["--import", "tsx", "-e",
       `import("${join(import.meta.dirname, "leftovers.ts")}").then(m => { console.log(m.tmpDir("p-")); })`],
-      { env: { ...process.env, TMPDIR: link }, encoding: "utf8" });
+      { env, encoding: "utf8" });
     assert.equal(out.status, 0, out.stderr);
     assert.ok(out.stdout.trim().startsWith(real + "/"), `${out.stdout.trim()} under ${real}`);
   } finally {
@@ -69,23 +71,21 @@ test("a descendant that names no test path still counts: flock's command", { ski
   }
 });
 
-test("pnpm test fails a file that forgets a child at once, instead of waiting for the child", { skip: process.platform !== "linux" }, () => {
+/** Runs `body` as a test file the way `pnpm test` does (its own suite, not this file's); `body`
+ *  leaves a `sleep 60` running and writes its pid to `pidFile`. The file must fail, naming it. */
+function failsLeaving(body: (dir: string, pidFile: string) => string) {
   const repo = join(import.meta.dirname, "..");
   const flags = (JSON.parse(readFileSync(join(repo, "package.json"), "utf8")).scripts.test as string)
     .split(" ").filter((a) => a.startsWith("--"));
   const dir = tmpDir("forgets-");
+  const pidFile = join(dir, "pid");
   const fixture = join(dir, "forgets.test.ts");
-  writeFileSync(fixture, `import { spawn } from "node:child_process";
-import { writeFileSync } from "node:fs";
-import { test } from "node:test";
-test("forgets", () => {
-  writeFileSync(${JSON.stringify(join(dir, "pid"))}, String(spawn("sleep", ["60"], { stdio: "ignore" }).pid));
-});
-`);
-  const env = { ...process.env };
+  writeFileSync(fixture, body(dir, pidFile));
+  const env: NodeJS.ProcessEnv = { ...process.env, TG_FIXTURE: dir };
   delete env.NODE_TEST_CONTEXT;
+  delete env.TG_TEST_RUN;
   const run = spawnSync(join(repo, "node_modules/.bin/tsx"), [...flags, fixture], { cwd: repo, env, encoding: "utf8", timeout: 20000 });
-  const pid = Number(readFileSync(join(dir, "pid"), "utf8"));
+  const pid = Number(readFileSync(pidFile, "utf8"));
   try {
     assert.ok(Number.isInteger(pid) && pid > 0, `the fixture wrote its child's pid: ${run.stdout + run.stderr}`);
     assert.equal(run.status, 1, run.stdout + run.stderr);
@@ -93,6 +93,39 @@ test("forgets", () => {
     const stat = (() => { try { return readFileSync(`/proc/${pid}/stat`, "utf8"); } catch { return ""; } })();
     assert.ok(stat === "" || /^\d+ \(.*\) Z/s.test(stat), `sleep ${pid} killed`);
   } finally {
-    if (Number.isInteger(pid) && pid > 0) try { process.kill(pid, "SIGKILL"); } catch { /* gone */ }
+    // only the fixture's own sleep, should the check have failed to kill it (never a reused pid)
+    const environ = (() => { try { return readFileSync(`/proc/${pid}/environ`, "utf8"); } catch { return ""; } })();
+    if (environ.includes(`TG_FIXTURE=${dir}\0`)) process.kill(pid, "SIGKILL");
   }
+}
+
+test("pnpm test fails a file that forgets a child at once, instead of waiting for the child", { skip: process.platform !== "linux" }, () => {
+  failsLeaving((_, pidFile) => `import { spawn } from "node:child_process";
+import { writeFileSync } from "node:fs";
+import { test } from "node:test";
+test("forgets", () => {
+  writeFileSync(${JSON.stringify(pidFile)}, String(spawn("sleep", ["60"], { stdio: "ignore" }).pid));
+});
+`);
+});
+
+test("a child of a forked helper the test killed still counts, whatever the helper's cwd", { skip: process.platform !== "linux" }, () => {
+  failsLeaving((dir, pidFile) => {
+    const helper = join(dir, "helper.mjs");
+    writeFileSync(helper, `import { spawn } from "node:child_process";
+import { writeFileSync } from "node:fs";
+writeFileSync(${JSON.stringify(pidFile)}, String(spawn("sleep", ["60"], { stdio: "ignore" }).pid));
+process.send("up");
+`);
+    return `import { fork } from "node:child_process";
+import { once } from "node:events";
+import { test } from "node:test";
+test("forks", async () => {
+  const h = fork(${JSON.stringify(helper)}, { cwd: ${JSON.stringify(dir)}, stdio: ["ignore", "ignore", "inherit", "ipc"] });
+  await once(h, "message");
+  h.kill("SIGKILL");
+  await once(h, "exit");
+});
+`;
+  });
 });

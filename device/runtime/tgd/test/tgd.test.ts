@@ -124,11 +124,15 @@ function session(r: Root, mode: "boot" | "start"): ChildProcess {
   return c;
 }
 
-/** Kill the UI the root's last session started (its pid from ui.log); fails unless it still runs. */
+/** Kill the UI the root's last session started (its pid from ui.log); fails unless that pid is
+ *  still this root's fake UI. */
 function killUi(r: Root, why: string) {
   const pid = Number([...read(r, "ui.log").matchAll(/^start pid=(\d+)/gm)].at(-1)?.[1]);
   assert.ok(pid > 0, "the UI started");
-  assert.doesNotThrow(() => process.kill(pid, "SIGKILL"), why);
+  const left = leftovers(r.dir);
+  const ui = join(r.dir, "system/bin/dji_glasses");
+  assert.ok(left.some((p) => p.pid === pid && p.cmd.split(" ").includes(ui)), `${why}: pid ${pid} not among\n  ${describeLeftovers(left)}`);
+  process.kill(pid, "SIGKILL");
 }
 
 const exited = (c: ChildProcess) => new Promise<number | null>((res) => {

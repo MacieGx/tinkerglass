@@ -2,20 +2,26 @@
 // process (--import), which gives the process one temp base for everything `tmpDir` creates and
 // puts it in TG_TEST_RUN, which every child inherits. A process is this run's when its initial
 // environment holds that marker; a test root narrows that to the processes whose command line or
-// environment (TG_ROOT and friends) name the root. The process check reads /proc, so it runs on
-// Linux only; elsewhere only the temp directories are removed.
+// environment (TG_ROOT and friends) name the root. A process that inherits the marker (a forked
+// helper) shares the file's base and leaves the check to the file. The process check reads /proc,
+// so it runs on Linux only; elsewhere only the temp directories are removed.
 import type { ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
+const inherited = process.env.TG_TEST_RUN;
 // Canonical, because processes see the resolved path when TMPDIR is a symlink. The short name
 // keeps unix socket paths under test roots inside sun_path.
-const base = realpathSync(mkdtempSync(join(tmpdir(), "tgt-")));
+const base = inherited ?? realpathSync(mkdtempSync(join(tmpdir(), "tgt-")));
 process.env.TG_TEST_RUN = base;
 const marker = `\0TG_TEST_RUN=${base}\0`;
+// fork() passes execArgv on, and the cwd-relative --import fails in a child with another cwd; the
+// inherited marker is all a child needs
+const preload = process.execArgv.findIndex((a) => a.startsWith("--import=") && resolve(a.slice(9)) === import.meta.filename);
+if (preload >= 0) process.execArgv.splice(preload, 1);
 
 /** A fresh temp directory inside this process's base (`prefix` plus random suffix). */
 export function tmpDir(prefix: string): string {
@@ -44,7 +50,7 @@ export function leftovers(under: string = base): Leftover[] {
     const cmd = `${text(pid, "cmdline")}\0`;
     // tsx's esbuild service: the loader starts it when it first needs it, so it may inherit the
     // marker; it ends with this process
-    if (Number(stat[2]) === process.pid && /\/esbuild\0--service=/.test(cmd)) continue;
+    if (Number(stat[2]) === process.pid && /^[^\0]*\/@esbuild\/[^/\0]+\/bin\/esbuild\0--service=/.test(cmd)) continue;
     if (names(cmd) || names(env)) found.push({ pid, cmd: cmd.replace(/\0+/g, " ").trim() });
   }
   return found;
@@ -97,13 +103,15 @@ export async function killAll(children: Iterable<ChildProcess | undefined>): Pro
 // At exit, anything of this run still alive fails the test file: the pids and command lines go to
 // stderr, the processes are killed and the exit code is 1. A forgotten child keeps Node's event
 // loop alive, so the test script runs with --test-force-exit to get here once the tests are done.
-// The base stays when something could not be stopped: it may still be using it.
-process.on("exit", () => {
+// The base stays when something could not be stopped: it may still be using it. stderr is a pipe
+// to the test runner, and writes to pipes are asynchronous on POSIX: written directly, so nothing
+// is lost at exit.
+if (inherited === undefined) process.on("exit", () => {
   const left = reap();
   if (left.length > 0) {
-    process.stderr.write(`\nprocesses left running by the tests (${left.length}):\n  ${describeLeftovers(left)}\n`);
+    writeSync(2, `\nprocesses left running by the tests (${left.length}):\n  ${describeLeftovers(left)}\n`);
     process.exitCode = 1;
   }
-  if (left.some((p) => p.alive)) process.stderr.write(`could not stop all of them; kept ${base}\n`);
+  if (left.some((p) => p.alive)) writeSync(2, `could not stop all of them; kept ${base}\n`);
   else rmSync(base, { recursive: true, force: true });
 });
