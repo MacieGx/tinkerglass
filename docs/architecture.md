@@ -62,10 +62,11 @@ domain `dji_services` may not write `/data/local/tmp`, and on `vendor_data_file`
 but not directories. `dji_domain`, which contains `dji_services`, has full rights on
 `core_data_file_type`, the label of DJI's own `/data/dji` (`system_data_file`), so the data tree
 carries that label. That is also the `file_contexts` default for `/data/tinkerglass`, so a
-relabel leaves it alone. Versions up to 0.3.0 used `/data/vendor/tinkerglass`; init relabels
-everything under `/data/vendor` to `vendor_data_file` early in every boot (seen on 01.00.1600:
-the directories' change time is about a second after power-on), so `tgd boot` could not open its
-own tree and every boot start ended in the stock UI. A commit moves such a tree over (config,
+relabel leaves it alone. Versions up to 0.3.0 used `/data/vendor/tinkerglass`. On some units
+init relabels everything under `/data/vendor` to `vendor_data_file` early in the boot (seen on
+one 01.00.1600 unit at every boot: the directories' change time is about a second after
+power-on; on another 01.00.1600 unit the labels survived, cause unknown). There `tgd boot` could
+not open its own tree and every boot start ended in the stock UI. A commit moves such a tree over (config,
 data, state, log) and removes it. Libraries keep the default `/vendor` label (`vendor_file`),
 which `dji_services` may map and execute. Labels are set on our own files at install time; no
 policy or `file_contexts` file is edited. Nothing in the runtime uses `/data/local/tmp`.

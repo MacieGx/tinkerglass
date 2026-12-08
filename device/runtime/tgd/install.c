@@ -256,8 +256,9 @@ static void prune_versions(const char *keep1, const char *keep2) {
     closedir(d);
 }
 
-/* Earlier versions kept the data tree in /data/vendor, which init relabels to vendor_data_file
- * early in every boot (seen on 01.00.1600): `tgd boot` in dji_services then cannot open it.
+/* Earlier versions kept the data tree in /data/vendor. On some units init relabels it to
+ * vendor_data_file early in the boot (seen on one 01.00.1600 unit, not on another), and `tgd
+ * boot` in dji_services then cannot open it; /data/tinkerglass doesn't depend on that.
  * The tree a version before this one left there moves over once: config, data, state and log
  * (run and stage are rebuilt). An entry the new tree already has stays where it is and goes
  * with the old tree. */

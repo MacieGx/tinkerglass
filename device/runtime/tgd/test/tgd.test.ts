@@ -340,7 +340,7 @@ describe("commit", () => {
     assert.ok(!existsSync(join(r.dir, "data/tinkerglass")));
   });
 
-  test("commit moves a data tree left in /data/vendor (relabeled at every boot) and removes it", () => {
+  test("commit moves a data tree left in /data/vendor (relabeled at boot on some units) and removes it", () => {
     const r = makeRoot();
     const old = join(r.dir, "data/vendor/tinkerglass");
     for (const d of ["config", "data/demo", "state", "log", "run/hub"]) mkdirSync(join(old, d), { recursive: true });
