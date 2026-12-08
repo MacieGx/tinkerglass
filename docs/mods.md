@@ -70,7 +70,8 @@ existing bundles, with unversioned `requires` and `conflicts` arrays; its requir
 automatically.
 
 A schema 3 mod is published as a release archive, `tinkerglass-mod.zip`: one archive carrying
-the release metadata (`release.json`) and every file. A mod with `web.panel` also carries its
+the release metadata (`release.json`, described by [release.schema.json](../contract/release.schema.json))
+and every file. A mod with `web.panel` also carries its
 prebuilt panel, with `index.html` as entry point. The release tag is the mod's version,
 optionally prefixed with `v`.
 
