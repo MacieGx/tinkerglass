@@ -438,9 +438,10 @@ int cmd_commit(const char *stage_arg, int ram) {
         }
     } else {
         long long need = total + 4 * 1024 * 1024;
-        if (vendor_free() < need && plat_is_tmpfs(root) && leave_ram(err, sizeof err) < 0) {
+        if (vendor_free() < need && plat_is_tmpfs(root)) {
             idx_free(&x);
-            return tgd_fail("%s", err);
+            return tgd_fail("not enough space on /vendor (%lld KB needed): end the RAM try first "
+                            "(restart the goggles or tg dev push --undo), then retry", total / 1024);
         }
         if (vendor_free() < need && check_root() == 0) {
             char cur[96], rollback[96] = "";

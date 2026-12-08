@@ -269,8 +269,10 @@ A busy version takes `/vendor` space until its program ends (a restart at the la
 next install, finalize, rollback or uninstall. A commit short of space deletes idle leftovers;
 with a valid receipt it keeps `current` and its pending rollback target and deletes other idle
 versions. If a current install has no trustworthy receipt it keeps all published versions; with
-none current it can delete them. An uninstall holds the exclusive `/vendor` lock from before stopping
-the session until `current` and the run tree are removed. A starting supervisor holds a shared
+none current it can delete them. During a RAM try a real commit short of space is refused
+instead; it can retry once the try has ended (a restart or `tg dev push --undo`).
+
+An uninstall holds the exclusive `/vendor` lock from before stopping the session until `current` and the run tree are removed. A starting supervisor holds a shared
 lock until it holds `session.lock`, has cleared stale stop requests and resolved the version.
 Uninstall thus either sees a stoppable session or finishes before that start reads `current`.
 Boot never waits for this lock: on contention it leaves the stock UI running rather than
@@ -280,8 +282,8 @@ boot start explicitly. Manual session admission can wait.
 It deletes idle versions and reports how many busy ones remain, inert (no `current`, no boot
 rc); with none left it removes `/vendor/tinkerglass` itself. Without `current` the host finds no
 `tgd` to run, so only the next install removes such a version.
-In a RAM try the same rules apply inside its tmpfs; a busy version there goes when the try ends. Start and boot never remount `/vendor` for
-cleanup.
+In a RAM try the same rules apply inside its tmpfs; a busy version there goes when the try
+ends. Start and boot never remount `/vendor` for cleanup.
 
 ### USB mode
 

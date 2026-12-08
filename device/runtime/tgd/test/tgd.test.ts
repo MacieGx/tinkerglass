@@ -1542,6 +1542,18 @@ describe("ram", () => {
     assert.ok(vendorRo(r));
   });
 
+  test("a real install short of space during a RAM try is refused; the try keeps running", () => {
+    const r = withEnv(makeRoot(), { TG_TEST_VENDOR_BYTES: String(4 * 1024 * 1024 + 300_000) }), pad = { binaries: { menu: Buffer.alloc(200_000) } };
+    assert.equal(tgd(r, "commit", stage(r, { version: "0.1.0", ...pad })).ok, true);
+    const b = tgd(r, "commit", stage(r, { version: "0.2.0" }), "--ram").dir;
+    const before = remounts(r);
+    const res = tgd(r, "commit", stage(r, { version: "0.3.0", ...pad }));
+    assert.match(String(res.error), /end the RAM try first/);
+    assert.ok(tmpfs(r));
+    assert.equal(readlinkSync(join(r.dir, "vendor/tinkerglass/current")), b);
+    assert.equal(remounts(r), before, "/vendor untouched");
+  });
+
   test("leave-ram ends a RAM try at once, without touching /vendor; nothing to leave is fine", () => {
     const r = makeRoot();
     const a = tgd(r, "commit", stage(r, { version: "0.1.0" })).dir;
