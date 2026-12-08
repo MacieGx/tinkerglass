@@ -129,3 +129,20 @@ test("forks", async () => {
 `;
   });
 });
+
+test("a worker thread sharing the environment leaves the file's marker alone", { skip: process.platform !== "linux" }, () => {
+  failsLeaving((dir, pidFile) => {
+    const worker = join(dir, "worker.mjs");
+    writeFileSync(worker, "");
+    return `import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { writeFileSync } from "node:fs";
+import { test } from "node:test";
+import { SHARE_ENV, Worker } from "node:worker_threads";
+test("a worker, then a forgotten child", async () => {
+  await once(new Worker(${JSON.stringify(worker)}, { env: SHARE_ENV }), "exit");
+  writeFileSync(${JSON.stringify(pidFile)}, String(spawn("sleep", ["60"], { stdio: "ignore" }).pid));
+});
+`;
+  });
+});

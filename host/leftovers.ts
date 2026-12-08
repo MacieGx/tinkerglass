@@ -12,12 +12,14 @@ import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeSync
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { isMainThread } from "node:worker_threads";
 
 // fork() passes execArgv on, and the cwd-relative --import fails in a child with another cwd; the
-// inherited marker is all a child needs
+// inherited marker is all a child needs. A Worker gets the preload from Node itself, and with
+// SHARE_ENV would replace the file's marker: only the main thread owns.
 const preload = process.execArgv.findIndex((a) => a.startsWith("--import=") && resolve(a.slice(9)) === import.meta.filename);
 if (preload >= 0) process.execArgv.splice(preload, 1);
-const inherited = preload < 0 ? process.env.TG_TEST_RUN : undefined;
+const inherited = preload >= 0 && isMainThread ? undefined : process.env.TG_TEST_RUN;
 // Canonical, because processes see the resolved path when TMPDIR is a symlink. The short name
 // keeps unix socket paths under test roots inside sun_path.
 const base = inherited ?? realpathSync(mkdtempSync(join(tmpdir(), "tgt-")));
@@ -106,7 +108,8 @@ export async function killAll(children: Iterable<ChildProcess | undefined>): Pro
 // stderr, the processes are killed and the exit code is 1. A forgotten child keeps Node's event
 // loop alive, so the test script runs with --test-force-exit to get here once the tests are done.
 // The base stays when something could not be stopped: it may still be using it. stderr is a
-// non-blocking pipe to the test runner, so the report is written synchronously and to the end.
+// non-blocking pipe to the test runner, so the report is written synchronously and to the end,
+// unless the pipe takes nothing for 2 s.
 if (inherited === undefined) process.on("exit", () => {
   const left = reap();
   if (left.length === 0) return rmSync(base, { recursive: true, force: true });
@@ -115,7 +118,7 @@ if (inherited === undefined) process.on("exit", () => {
   if (left.some((p) => p.alive)) report += `could not stop all of them; kept ${base}\n`;
   else rmSync(base, { recursive: true, force: true });
   const bytes = Buffer.from(report);
-  for (let at = 0; at < bytes.length;) {
-    try { at += writeSync(2, bytes, at); } catch (e) { if ((e as NodeJS.ErrnoException).code !== "EAGAIN") throw e; wait(5); }
+  for (let at = 0, progress = Date.now(); at < bytes.length && Date.now() - progress < 2000;) {
+    try { at += writeSync(2, bytes, at); progress = Date.now(); } catch (e) { if ((e as NodeJS.ErrnoException).code !== "EAGAIN") throw e; wait(5); }
   }
 });
