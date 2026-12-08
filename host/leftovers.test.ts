@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { once } from "node:events";
 import { join } from "node:path";
@@ -35,10 +35,12 @@ test("a process without this run's marker is left alone, even when it names the 
 });
 
 test("the run base is canonical when TMPDIR is a symlink", { skip: process.platform !== "linux" }, () => {
-  const real = realpathSync(mkdtempSync(join(tmpdir(), "tg-real-")));
-  const link = join(tmpdir(), `tg-link-${process.pid}`);
-  symlinkSync(real, link);
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "tg-link-")));
+  const real = join(dir, "real");
+  const link = join(dir, "link");
   try {
+    mkdirSync(real);
+    symlinkSync(real, link);
     const env: NodeJS.ProcessEnv = { ...process.env, TMPDIR: link };
     delete env.TG_TEST_RUN;   // its own base, not this file's
     const out = spawnSync(process.execPath, ["--import", "tsx", "-e",
@@ -47,8 +49,8 @@ test("the run base is canonical when TMPDIR is a symlink", { skip: process.platf
     assert.equal(out.status, 0, out.stderr);
     assert.ok(out.stdout.trim().startsWith(real + "/"), `${out.stdout.trim()} under ${real}`);
   } finally {
-    unlinkSync(link);
-    rmSync(real, { recursive: true, force: true });
+    // recursive rm lstats what it finds: the link goes, not what it points to
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 
@@ -85,7 +87,8 @@ function failsLeaving(body: (dir: string, pidFile: string) => string) {
   const env: NodeJS.ProcessEnv = { ...process.env, TG_FIXTURE: dir };
   delete env.NODE_TEST_CONTEXT;
   const run = spawnSync(join(repo, "node_modules/.bin/tsx"), [...flags, fixture], { cwd: repo, env, encoding: "utf8", timeout: 20000 });
-  const pid = Number(readFileSync(pidFile, "utf8"));
+  // NaN when the fixture never wrote it: the assertion below shows the inner run's output
+  const pid = (() => { try { return Number(readFileSync(pidFile, "utf8")); } catch { return NaN; } })();
   try {
     assert.ok(Number.isInteger(pid) && pid > 0, `the fixture wrote its child's pid: ${run.stdout + run.stderr}`);
     assert.equal(run.status, 1, run.stdout + run.stderr);
