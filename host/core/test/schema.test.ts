@@ -127,3 +127,14 @@ test("release schema and semantic archive checks both apply", async () => {
   const unexpectedPanel = { ...meta, manifest };
   assert.throws(() => validateReleaseSchema(unexpectedPanel), /release\.json: \/panel is not allowed/);
 });
+
+test("release inflation enforces decoded size even when ZIP metadata lies", async () => {
+  const zip = zipSync({ "release.json": new Uint8Array(device.limits.ram_bytes + 1) });
+  const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
+  for (let offset = 0; offset <= zip.length - 4; offset++) {
+    const signature = view.getUint32(offset, true);
+    if (signature === 0x04034b50) view.setUint32(offset + 22, 0, true);
+    if (signature === 0x02014b50) view.setUint32(offset + 24, 0, true);
+  }
+  await assert.rejects(readModRelease(zip), /mod archive exceeds unpacked limits/);
+});

@@ -1,4 +1,4 @@
-import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
+import { strFromU8, strToU8, Unzip, UnzipInflate, UnzipPassThrough, zipSync } from "fflate";
 import { sha256Hex, type FileEntry } from "../bundle.ts";
 import { device } from "../contract.ts";
 import { validateManifest, type Manifest } from "./manifest.ts";
@@ -47,25 +47,68 @@ export function writeModRelease(meta: ModReleaseMeta, files: Map<string, Uint8Ar
   return zipSync(entries, { level: 6, mtime: new Date("2026-01-01T00:00:00Z") });
 }
 
+function unzipBounded(zip: Uint8Array, maxBytes: number): { raw: Record<string, Uint8Array>; names: Set<string> } {
+  const raw: Record<string, Uint8Array> = Object.create(null);
+  const names = new Set<string>();
+  let total = 0;
+  let declaredTotal = 0;
+  let failure: Error | undefined;
+  const fail = (error: Error): never => {
+    failure ??= error;
+    throw failure;
+  };
+  const stream = new Unzip((file) => {
+    if (!safePath(file.name) || names.has(file.name)) fail(new Error(`bad or duplicate archive entry ${file.name}`));
+    names.add(file.name);
+    if (names.size > device.limits.max_files || (file.compression !== 0 && file.compression !== 8) ||
+        (file.size !== undefined && (!Number.isSafeInteger(file.size) || file.size < 0 || file.size > zip.length)) ||
+        (file.originalSize !== undefined &&
+          (!Number.isSafeInteger(file.originalSize) || file.originalSize < 0 || file.originalSize > maxBytes)) ||
+        (file.size !== undefined && file.originalSize !== undefined &&
+          file.compression === 0 && file.size !== file.originalSize))
+      fail(new Error(`invalid archive entry sizes or compression: ${file.name}`));
+    if (file.originalSize !== undefined && (declaredTotal += file.originalSize) > maxBytes)
+      fail(new Error("mod archive exceeds unpacked limits"));
+
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    file.ondata = (error, data, final) => {
+      if (failure) throw failure;
+      if (error) fail(new Error(`invalid compressed archive entry ${file.name}`));
+      if (data.length) {
+        if (data.length > maxBytes - size || data.length > maxBytes - total)
+          fail(new Error("mod archive exceeds unpacked limits"));
+        size += data.length;
+        total += data.length;
+        chunks.push(data);
+      }
+      if (final) {
+        const output = new Uint8Array(size);
+        let offset = 0;
+        for (const chunk of chunks) {
+          output.set(chunk, offset);
+          offset += chunk.length;
+        }
+        raw[file.name] = output;
+      }
+    };
+    file.start();
+  });
+  stream.register(UnzipPassThrough);
+  stream.register(UnzipInflate);
+  const chunkSize = 64 * 1024;
+  for (let offset = 0; offset < zip.length; offset += chunkSize) {
+    stream.push(zip.subarray(offset, Math.min(offset + chunkSize, zip.length)), offset + chunkSize >= zip.length);
+  }
+  if (!zip.length) stream.push(zip, true);
+  return { raw, names };
+}
+
 /** Unpack untrusted release data with bounded sizes before validating every listed file. */
 export async function readModRelease(zip: Uint8Array, tag?: string): Promise<ModRelease> {
   const maxBytes = device.limits.ram_bytes;
   if (zip.length > maxBytes) throw new Error("mod archive exceeds size limit");
-  const names = new Set<string>();
-  let total = 0, compressed = 0;
-  const raw = unzipSync(zip, { filter: (file) => {
-    if (!safePath(file.name) || names.has(file.name)) throw new Error(`bad or duplicate archive entry ${file.name}`);
-    names.add(file.name);
-    if (!Number.isSafeInteger(file.size) || file.size < 0 || file.size > zip.length ||
-        !Number.isSafeInteger(file.originalSize) || file.originalSize < 0 ||
-        (file.compression !== 0 && file.compression !== 8) ||
-        (file.compression === 0 && file.size !== file.originalSize) ||
-        (compressed += file.size) > zip.length)
-      throw new Error(`invalid archive entry sizes or compression: ${file.name}`);
-    if (names.size > device.limits.max_files || file.originalSize > maxBytes ||
-        (total += file.originalSize) > maxBytes) throw new Error("mod archive exceeds unpacked limits");
-    return true;
-  } });
+  const { raw, names } = unzipBounded(zip, maxBytes);
   if (!raw["release.json"]) throw new Error("release.json missing");
   const value: unknown = JSON.parse(strFromU8(raw["release.json"]));
   validateReleaseSchema(value);
