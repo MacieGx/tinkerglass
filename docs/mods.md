@@ -174,6 +174,9 @@ requires the same nanopb generator as `./tg dev proto`.
   screen and the buttons while open, draws into a canvas, and gets keys by name. Preview its
   screens on the PC: build it with `-DTG_HOST` (see `device/core/settings/test`), run it with
   `TG_UI_KEYS=OK,DOWN,…` and `TG_UI_DUMP=/tmp/f-%02d.ppm`.
+- Other SDK libraries for `use`: `nanopb` (protobuf runtime) and `usbvideo` (the USB video
+  interface as a byte stream, one program at a time: `device/lib/usbvideo/tg_usbvideo.h`).
+  `use` is for programs (`build.bins`); a preload cannot have it.
 - `data` slots appear as uploads in the app and land in `/data/tinkerglass/data/<id>/<file>`.
 - The More menu shows only the core entries (Tinkerglass, and entries a preload adds with the
   menu service); the mods' `menu` entries are in the Tinkerglass console's Apps category, by

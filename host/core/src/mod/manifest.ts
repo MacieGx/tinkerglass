@@ -42,7 +42,7 @@ export interface BuildUnit {
   libs?: string[];        // -l<lib>
   cflags?: string[];
   include?: string[];     // -I directories relative to the mod directory
-  use?: ("ui" | "nanopb")[];   // SDK libraries compiled in (device/lib/<name>)
+  use?: ("ui" | "nanopb" | "usbvideo")[];   // SDK libraries compiled in (device/lib/<name>)
 }
 
 export interface BuildProto {
@@ -67,7 +67,7 @@ export interface HomeDecl {
 }
 
 /** SDK libraries a program can use (device/lib/<name>). */
-export const SDK_LIBS = ["ui", "nanopb"] as const;
+export const SDK_LIBS = ["ui", "nanopb", "usbvideo"] as const;
 
 export interface ModAuthor {
   name: string;
@@ -141,6 +141,8 @@ export function validateManifest(m: unknown, where = "mod.json"): Manifest {
     }
   }
   const bins = Object.keys(x.build?.bins ?? {});
+  // the preload is built without them: the libraries start threads, own the screen or the USB interface, all wrong inside the stock UI
+  if (x.build?.preload?.use?.length) fail("build.preload cannot use SDK libraries (they are for build.bins)");
   if (x.build?.protos !== undefined) {
     if (x.build.protos.some((proto) => {
       const name = proto.proto.split("/").pop()!;
