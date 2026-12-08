@@ -36,8 +36,8 @@ interface Root { dir: string; env: NodeJS.ProcessEnv }
 
 function makeRoot(env: NodeJS.ProcessEnv = {}): Root {
   const dir = tmpDir("hub-");
-  for (const d of ["run/hub", "log"]) mkdirSync(join(dir, "data/vendor/tinkerglass", d), { recursive: true });
-  const run = join(dir, "data/vendor/tinkerglass/run");
+  for (const d of ["run/hub", "log"]) mkdirSync(join(dir, "data/tinkerglass", d), { recursive: true });
+  const run = join(dir, "data/tinkerglass/run");
   const sock = join(run, "hub/hub.sock");
   const bytes = Buffer.byteLength(sock);
   assert.ok(bytes < 108, `socket path too long for sun_path (${bytes} bytes): ${sock}`);
@@ -55,8 +55,8 @@ const mcu = (r: Root) => read(r, "mcu").trim();                       // "on" | 
 const mcuLog = (r: Root) => read(r, "mcu.log").split("\n").filter(Boolean);
 const starts = (r: Root) => mcuLog(r).filter((l) => l.startsWith("start")).length;
 const stops = (r: Root) => mcuLog(r).filter((l) => l.startsWith("stop")).length;
-const marker = (r: Root) => existsSync(join(r.dir, "data/vendor/tinkerglass/run/hub/imu_on"));
-const log = (r: Root) => read(r, "data/vendor/tinkerglass/log/tinkerglass.log");
+const marker = (r: Root) => existsSync(join(r.dir, "data/tinkerglass/run/hub/imu_on"));
+const log = (r: Root) => read(r, "data/tinkerglass/log/tinkerglass.log");
 const exited = (c: ChildProcess) => new Promise<number | null>((res) => {
   if (c.exitCode !== null || c.signalCode !== null) res(c.exitCode); else c.on("exit", (code) => res(code));
 });
@@ -64,7 +64,7 @@ const exited = (c: ChildProcess) => new Promise<number | null>((res) => {
 async function startHub(r: Root): Promise<ChildProcess> {
   const h = spawn(HUB, [], { env: r.env, stdio: "ignore" });
   procs.push(h);
-  await until(() => existsSync(join(r.dir, "data/vendor/tinkerglass/run/hub/hub.sock")), 4000, "hub socket");
+  await until(() => existsSync(join(r.dir, "data/tinkerglass/run/hub/hub.sock")), 4000, "hub socket");
   return h;
 }
 
@@ -322,7 +322,7 @@ describe("hub under tgd", () => {
   function install(): Root {
     const dir = tmpDir("hub-tgd-");
     makeFakeRoot(dir);
-    const st = join(dir, "data/vendor/tinkerglass/stage");
+    const st = join(dir, "data/tinkerglass/stage");
     const files: [string, Buffer, string, string][] = [
       ["bin/tgd", Buffer.from("tgd"), "0755", "exec"],
       ["lib/loader.so", Buffer.from("loader"), "0644", "lib"],
@@ -339,8 +339,8 @@ describe("hub under tgd", () => {
     lines.push("preload lib/loader.so", "preload core/display.so", "mod core.display 1.0.0 core", "mod core.hub 1.0.0 core",
       "dir display", "dir hub");
     writeFileSync(join(st, "index"), lines.join("\n") + "\n");
-    const env = { ...fakeEnv(dir), TG_RUN_ROOT: join(dir, "data/vendor/tinkerglass/run") };
-    const c = spawnSync(TGD, ["commit", "/data/vendor/tinkerglass/stage"], { env, encoding: "utf8" });
+    const env = { ...fakeEnv(dir), TG_RUN_ROOT: join(dir, "data/tinkerglass/run") };
+    const c = spawnSync(TGD, ["commit", "/data/tinkerglass/stage"], { env, encoding: "utf8" });
     assert.match(c.stdout, /"ok":true/, c.stdout + c.stderr);
     return { dir, env };
   }
@@ -349,16 +349,16 @@ describe("hub under tgd", () => {
     const r = install();
     const s = spawn(TGD, ["start"], { env: r.env, stdio: "ignore" });
     procs.push(s);
-    await until(() => existsSync(join(r.dir, "data/vendor/tinkerglass/run/hub/hub.sock")), 6000, "hub socket");
+    await until(() => existsSync(join(r.dir, "data/tinkerglass/run/hub/hub.sock")), 6000, "hub socket");
     const a = client(r, "a", "hold");
     await until(() => held(a) >= 50, 6000, "streaming");
-    const hubPid = Number(read(r, "data/vendor/tinkerglass/run/hub/hub.lock").trim());
+    const hubPid = Number(read(r, "data/tinkerglass/run/hub/hub.lock").trim());
     process.kill(hubPid, "SIGKILL");                            // a hub crash
     await until(() => mcu(r) === "off", 3000, "the helper stopped the MCU");
     assert.equal(await exited(a.p), 1);
     await until(() => /hub killed by signal 9/.test(log(r)) && /hub started/.test(log(r).split("hub killed")[1] ?? ""),
       6000, "restart");
-    await until(() => existsSync(join(r.dir, "data/vendor/tinkerglass/run/hub/hub.sock")), 6000, "socket again");
+    await until(() => existsSync(join(r.dir, "data/tinkerglass/run/hub/hub.sock")), 6000, "socket again");
     const b = client(r, "b", "hold");
     await until(() => held(b) >= 50, 6000, "streaming from the new hub");
     assert.equal(mcu(r), "on");

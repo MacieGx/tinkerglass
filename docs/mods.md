@@ -155,7 +155,7 @@ requires the same nanopb generator as `./tg dev proto`.
   `maturity: "stable"`. Schema 2 retains `experimental`.
 - `int` settings are sliders on the goggles and in the app (`min`, `max`, `step`, optional
   `unit` such as `"%"`).
-- `config` keys land in `/data/vendor/tinkerglass/config/<id>.conf` as `key=value` (`bool` →
+- `config` keys land in `/data/tinkerglass/config/<id>.conf` as `key=value` (`bool` →
   `1`/`0`), only those someone set. Read them with `host->cfg_get()`: it returns the stored value
   checked against your `config` (an unknown choice or a bad number gives the default, numbers stay
   in range) or the default, so a mod needs no defaults or fallbacks of its own. It reads the file
@@ -170,7 +170,7 @@ requires the same nanopb generator as `./tg dev proto`.
   screen and the buttons while open, draws into a canvas, and gets keys by name. Preview its
   screens on the PC: build it with `-DTG_HOST` (see `device/core/settings/test`), run it with
   `TG_UI_KEYS=OK,DOWN,…` and `TG_UI_DUMP=/tmp/f-%02d.ppm`.
-- `data` slots appear as uploads in the app and land in `/data/vendor/tinkerglass/data/<id>/<file>`.
+- `data` slots appear as uploads in the app and land in `/data/tinkerglass/data/<id>/<file>`.
 - In the More menu the mods' entries come first, by `priority` (lower = higher up), and DJI's own entries (Wireless Streaming) after them.
 - Menu entries start `mods/<id>/bin/<run>` with fork/exec (no shell), in their own session,
   without `LD_PRELOAD`, with `TG_MOD_ID`, `TG_RUN_DIR`, `TG_DATA_DIR`, `TG_CONFIG_FILE` and
