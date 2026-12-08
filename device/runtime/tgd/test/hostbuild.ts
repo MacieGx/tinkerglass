@@ -111,10 +111,6 @@ export function makeFakeRoot(dir: string): void {
   writeFileSync(join(dir, "system/bin/dji_glasses"), FAKE_UI);
   chmodSync(join(dir, "system/bin/dji_glasses"), 0o755);
   mkdirSync(join(dir, "props"), { recursive: true });
-  // A boot session switches USB in a detached child that waits ~5 s for a tg-usbd no host test runs
-  // and would outlive the test; the USB mode is off unless a test turns it on.
-  mkdirSync(join(dir, "data/vendor/tinkerglass/state"), { recursive: true });
-  writeFileSync(join(dir, "data/vendor/tinkerglass/state/usb_mode"), "off\n");
   // boot gates: a normal boot; no /data/dji/amt/state (not an aging mode)
   const bootmode = join(dir, "sys/devices/platform/soc/soc:bootmode/bootmode");
   mkdirSync(dirname(bootmode), { recursive: true });

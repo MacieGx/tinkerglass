@@ -39,7 +39,8 @@ function makeRoot(env: NodeJS.ProcessEnv = {}): Root {
   for (const d of ["run/hub", "log"]) mkdirSync(join(dir, "data/vendor/tinkerglass", d), { recursive: true });
   const run = join(dir, "data/vendor/tinkerglass/run");
   const sock = join(run, "hub/hub.sock");
-  assert.ok(sock.length < 108, `socket path too long for sun_path (${sock.length} bytes): ${sock}`);
+  const bytes = Buffer.byteLength(sock);
+  assert.ok(bytes < 108, `socket path too long for sun_path (${bytes} bytes): ${sock}`);
   return { dir, env: { ...process.env, TG_ROOT: dir, TG_RUN_ROOT: run, ...env } };
 }
 
