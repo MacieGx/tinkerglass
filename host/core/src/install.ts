@@ -252,7 +252,7 @@ export async function install(dev: Device, bundle: Bundle, sel: Selection, opts:
       const arm = plan.bootStart && (opts.bootStartWanted?.() ?? true);
       if (plan.bootStart && !arm) log("start at power-on was turned off during the check: leaving it off");
       const st = await retrying(dev, () => tgd(dev, `settle ${receipt} ${arm ? "arm" : "disarm"}`), 4, log);
-      if ("cleanup" in st && st.cleanup) log(`version retirement: cleanup ${String(st.cleanup)}`);
+      if ("cleanup" in st && st.cleanup) log(`version cleanup ${String(st.cleanup)}`);
       if (!st.ok || st.boot !== (arm ? "armed" : "off")) {
         const why = st.ok ? `requested boot setting not confirmed (got ${String(st.boot)})` : st.error;
         const error = `${plan.dir} started healthy but was not settled: ${why}`;
@@ -261,8 +261,8 @@ export async function install(dev: Device, bundle: Bundle, sel: Selection, opts:
       }
       if (previous && !st.cleanup) {
         const left = await status(dev).catch(() => null);
-        log(left?.other_versions.includes(previous) ? `kept the previous version ${previous}: a program from it still runs`
-          : `retired the previous version ${previous}: an install after the goggles restart deletes it`);
+        log(left?.other_versions.includes(previous) ? `kept the previous version ${previous}: a program from it still runs (a later install removes it once idle)`
+          : `removed the previous version ${previous}`);
       }
       log(arm ? "boot start armed: the next normal boot starts the platform" : "boot start off");
     }
@@ -317,7 +317,7 @@ async function requestSwitch(dev: Device, log: (s: string) => void): Promise<boo
   return false;
 }
 
-/** `left` counts retained entries, including names tgd never deletes. Null means unknown. */
+/** `left` counts versions still in use, kept on /vendor; null means unknown. */
 export async function uninstall(dev: Device, purge: boolean, log: (s: string) => void): Promise<{ left: number | null }> {
   requirePermissive(dev);
   const s = await status(dev);
@@ -331,7 +331,7 @@ export async function uninstall(dev: Device, purge: boolean, log: (s: string) =>
   const r = await tgdOk(dev, `uninstall${purge ? " --purge" : ""}`);
   const left = typeof r.left === "number" ? r.left : null;
   log(`removed${r.ram ? " (including the RAM try)" : ""}; the stock UI is running`);
-  if (left) log(`${left} version(s) stay on /vendor without current or boot start; only recognized, retired entries can be deleted after a restart`);
+  if (left) log(`${left} version(s) still in use stay on /vendor, inert (no current, no boot start), until a restart; the next install removes them`);
   return { left };
 }
 

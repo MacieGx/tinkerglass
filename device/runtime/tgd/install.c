@@ -13,7 +13,6 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 #define _GNU_SOURCE
-#include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -320,65 +319,50 @@ static int busy_file(const char *path, const struct stat *st, int type, struct F
 
 static int busy(const char *path) { return nftw(path, busy_file, 16, FTW_PHYS) != 0; }
 
-/* An open or exec that resolved a path before a rename becomes a counted reader only later
- * (do_dentry_open), with no time bound. So an idle version on /vendor is only withdrawn to
- * `.retired-<boot id>-<n>-<dir>`, which nothing launches from, and unlinked in a later boot. */
-#define RETIRED ".retired-"
-/* a commit's unpublished copy; `.tmp-<dir>` was also a withdrawn version's name before */
+/* a commit's unpublished copy */
 #define BUILD ".build-"
-#define LEGACY ".tmp-"
+
+/* Names of trees no published version uses: an aborted commit's copy, and what earlier builds
+ * withdrew (`.tmp-<dir>`, `.retired-<boot id>-<n>-<dir>`). Deleted once idle, like a version. */
+static int leftover(const char *s) {
+    return !strncmp(s, BUILD, strlen(BUILD)) || !strncmp(s, ".tmp-", 5) || !strncmp(s, ".retired-", 9);
+}
 
 static int version_name(const char *s) { return s[0] == 'v' && tgc_valid_token(s, 95); }
 
-static int retire(const char *root, const char *boot, const char *name, const char *dir) {
-    char from[TGC_PATH_MAX], to[TGC_PATH_MAX];
-    struct stat st;
-    snprintf(from, sizeof from, "%s/%s", root, name);
-    errno = EEXIST;
-    for (int i = 0; i < 100; i++) {
-        snprintf(to, sizeof to, "%s/" RETIRED "%s-%d-%s", root, boot, i, dir);
-        if (lstat(to, &st) == 0) continue;
-        if (errno == ENOENT && rename(from, to) == 0) {
-            tgc_log('I', "tgd", "retired %s", name);
-            return 0;
-        }
-        break;
+/* Delete an idle tree at once: 0 removed, 1 kept (busy), -1 failed. The lease check cannot
+ * see an open or exec that resolved a path just before it (docs/architecture.md); under the
+ * vendor lock no session launch can, which leaves a stray external exec. */
+static int remove_idle(const char *root, const char *name) {
+    char p[TGC_PATH_MAX];
+    snprintf(p, sizeof p, "%s/%s", root, name);
+    if (busy(p)) {
+        tgc_log('I', "tgd", "kept %s: cannot prove all its files are idle", name);
+        return 1;
     }
-    tgc_log('E', "tgd", "cannot retire %s: %s", name, strerror(errno));
-    return -1;
-}
-
-/* 1 for a name exactly as retire() writes it from another boot, 0 from this one, -1 malformed. */
-static int retired_boot(const char *name, const char *boot) {
-    const char *id = name + strlen(RETIRED), *p = id;
-    for (; p < id + 32; p++)
-        if (!isdigit((unsigned char)*p) && (*p < 'a' || *p > 'f')) return -1;
-    if (*p++ != '-' || !isdigit((unsigned char)*p) || (*p == '0' && p[1] != '-')) return -1;
-    const char *n = p;
-    while (isdigit((unsigned char)*p)) p++;
-    if (p - n > 2 || *p++ != '-' || !version_name(p)) return -1;
-    return strncmp(id, boot, 32) != 0;
-}
-
-#define PRUNE_RETIRE 1   /* idle published versions other than keep1/keep2 */
-
-/* Always: deletes aborted commits' copies and, once idle, what an earlier boot retired; retires
- * ambiguous legacy names. A busy published version otherwise keeps its name: a session not yet
- * switched launches from it by absolute path. `waiting`: this boot retired trees that stay. */
-static int prune_versions(const char *keep1, const char *keep2, int flags, int *waiting) {
-    char root[TGC_PATH_MAX], boot[40], p[TGC_PATH_MAX];
-    vendor_root(root, sizeof root);
-    if (plat_boot_id(boot, sizeof boot) < 0) {
-        tgc_log('E', "tgd", "no boot id: no version retired or removed");
+    if (tgc_rm_rf(p) < 0) {
+        tgc_log('E', "tgd", "cannot remove %s: %s", name, strerror(errno));
         return -1;
     }
+    tgc_log('I', "tgd", "removed %s", name);
+    return 0;
+}
+
+#define PRUNE_VERSIONS 1   /* also idle published versions other than keep1/keep2 */
+
+/* Always deletes idle leftovers. A busy published version keeps its name: a session not yet
+ * switched launches from it by absolute path; a later prune deletes it once idle. `kept`
+ * counts the busy entries. */
+static int prune_versions(const char *keep1, const char *keep2, int flags, int *kept) {
+    char root[TGC_PATH_MAX];
+    vendor_root(root, sizeof root);
     DIR *d = opendir(root);
     if (!d) {
         if (errno == ENOENT) return 0;
         tgc_log('E', "tgd", "cannot list %s: %s", root, strerror(errno));
         return -1;
     }
-    int rc = 0, n = 0;
+    int rc = 0;
     for (;;) {
         errno = 0;
         struct dirent *e = readdir(d);
@@ -387,28 +371,15 @@ static int prune_versions(const char *keep1, const char *keep2, int flags, int *
             break;
         }
         const char *s = e->d_name;
-        snprintf(p, sizeof p, "%s/%s", root, s);
-        if (!strncmp(s, BUILD, strlen(BUILD))) {
-            if (tgc_rm_rf(p) < 0) { tgc_log('E', "tgd", "cannot remove %s: %s", s, strerror(errno)); rc = -1; }
-        } else if (!strncmp(s, RETIRED, strlen(RETIRED))) {
-            int r = retired_boot(s, boot);
-            if (r == 0) n++;
-            else if (r < 0) tgc_log('W', "tgd", "kept %s: not a name tgd writes", s);
-            else if (busy(p)) tgc_log('I', "tgd", "kept %s: cannot prove all its files are idle", s);
-            else if (tgc_rm_rf(p) < 0) { tgc_log('E', "tgd", "cannot remove %s: %s", s, strerror(errno)); rc = -1; }
-            else tgc_log('I', "tgd", "removed %s", s);
-        } else {
-            int legacy = !strncmp(s, LEGACY, strlen(LEGACY));
-            const char *dir = legacy ? s + strlen(LEGACY) : s;
-            if (!version_name(dir) || (keep1 && !strcmp(s, keep1)) || (keep2 && !strcmp(s, keep2))) continue;
-            if (!legacy && !(flags & PRUNE_RETIRE)) continue;
-            if (busy(p)) { tgc_log('I', "tgd", "kept %s: cannot prove all its files are idle", s); continue; }
-            if (retire(root, boot, s, dir) < 0) rc = -1;
-            else n++;
+        if (!leftover(s)) {
+            if (!(flags & PRUNE_VERSIONS) || !version_name(s)) continue;
+            if ((keep1 && !strcmp(s, keep1)) || (keep2 && !strcmp(s, keep2))) continue;
         }
+        int r = remove_idle(root, s);
+        if (r < 0) rc = -1;
+        else if (r > 0 && kept) (*kept)++;
     }
     closedir(d);
-    if (waiting) *waiting = n > 0;
     return rc;
 }
 
@@ -467,7 +438,6 @@ int cmd_commit(const char *stage_arg, int ram) {
         }
     } else {
         long long need = total + 4 * 1024 * 1024;
-        int waiting = 0;
         if (vendor_free() < need && plat_is_tmpfs(root) && leave_ram(err, sizeof err) < 0) {
             idx_free(&x);
             return tgd_fail("%s", err);
@@ -479,14 +449,11 @@ int cmd_commit(const char *stage_arg, int ram) {
                 return tgd_fail("cannot read %s: %s", TG_PATH_CURRENT, strerror(errno));
             }
             int known = !cur[0] || read_receipt(cur, NULL, rollback);
-            if (vendor_rw() == 0) prune_versions(cur, rollback, known ? PRUNE_RETIRE : 0, &waiting);
+            if (vendor_rw() == 0) prune_versions(cur, rollback, known ? PRUNE_VERSIONS : 0, NULL);
             if (vendor_ro() < 0) { idx_free(&x); return tgd_fail("/vendor is NOT read-only"); }
         }
         if (vendor_free() < need) {
             idx_free(&x);
-            if (waiting)
-                return tgd_fail("not enough space on /vendor (%lld KB needed): restart the goggles and retry "
-                                "(versions replaced since they started are deleted then)", total / 1024);
             return tgd_fail("not enough space on /vendor (%lld KB needed)", total / 1024);
         }
     }
@@ -548,7 +515,7 @@ int cmd_commit(const char *stage_arg, int ram) {
     /* the new version is current: a cleanup error is logged, it does not fail the commit */
     if (!fail) {
         if (discard_receipt(3 - slot) < 0) tgc_log('W', "tgd", "could not remove inactive install receipt");
-        prune_versions(dirname, prev, PRUNE_RETIRE, NULL);
+        prune_versions(dirname, prev, PRUNE_VERSIONS, NULL);
     }
     int ro_fail = vendor_ro() < 0;
 
@@ -599,7 +566,7 @@ int cmd_finalize(const char *expect, const char *id, int arm) {
     if (id && save_receipt(slot, id, cur, "") != 0) return tgd_fail("cannot mark the version healthy");
     if (!id && discard_receipt(slot) < 0) return tgd_fail("cannot clear the pending install");
     if (vendor_rw() < 0) { vendor_ro(); return tgd_fail("cannot remount /vendor read-write"); }
-    int clean = prune_versions(cur, NULL, PRUNE_RETIRE, NULL) == 0;
+    int clean = prune_versions(cur, NULL, PRUNE_VERSIONS, NULL) == 0;
     if (vendor_ro() < 0) return tgd_fail("%s/vendor is NOT read-only", clean ? "" : "cleanup failed (see the log); ");
     /* /vendor is read-only again: a cleanup failure is a warning, the install stands */
     char berr[300] = "";
@@ -664,7 +631,7 @@ int cmd_rollback(const char *from, const char *id, const char *to) {
     int sw = swap_current(other);
     if (sw == 0) {
         if (discard_receipt(slot) < 0) tgc_log('W', "tgd", "could not remove inactive install receipt");
-        prune_versions(other, NULL, PRUNE_RETIRE, NULL);
+        prune_versions(other, NULL, PRUNE_VERSIONS, NULL);
     }
     int ro_fail = vendor_ro() < 0;
     if (sw < 0) return rollback_result(0, cur, ro_fail ? "rollback failed; /vendor is NOT read-only" : "rollback failed");
@@ -676,18 +643,18 @@ int cmd_rollback(const char *from, const char *id, const char *to) {
     return rollback_result(1, other, NULL);
 }
 
+/* Everything but busy versions and leftovers; the root itself when nothing stays. */
 static int rm_vendor_tree(const char *root, int *left) {
     char cur[TGC_PATH_MAX];
     tgc_path(cur, sizeof cur, TG_PATH_CURRENT);
     int fail = unlink(cur) < 0 && errno != ENOENT;
-    if (prune_versions(NULL, NULL, PRUNE_RETIRE, NULL) < 0) fail = 1;
+    if (prune_versions(NULL, NULL, PRUNE_VERSIONS, left) < 0) fail = 1;
     DIR *d = opendir(root);
     if (!d) return -1;
     struct dirent *e;
     while ((e = readdir(d))) {
         const char *s = e->d_name;
-        if (!strcmp(s, ".") || !strcmp(s, "..")) continue;
-        if (s[0] == 'v' || !strncmp(s, RETIRED, strlen(RETIRED)) || !strncmp(s, LEGACY, strlen(LEGACY))) { (*left)++; continue; }
+        if (!strcmp(s, ".") || !strcmp(s, "..") || version_name(s) || leftover(s)) continue;
         char p[TGC_PATH_MAX];
         snprintf(p, sizeof p, "%s/%s", root, s);
         if (tgc_rm_rf(p) < 0) fail = 1;
@@ -717,7 +684,7 @@ int cmd_uninstall(int purge) {
         if (remove_rc() < 0) fail = 1;
         if (rm_vendor_tree(root, &left) < 0) fail = 1;
         ro_fail = vendor_ro() < 0;
-        if (left) tgc_log('I', "tgd", "%d version entries retained on /vendor", left);
+        if (left) tgc_log('I', "tgd", "%d busy version(s) stay on /vendor until idle", left);
     }
 
     /* user config and data stay unless purged; state, run and stage go */

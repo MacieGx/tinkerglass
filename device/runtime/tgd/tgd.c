@@ -8,7 +8,7 @@
  *   tgd log [-n N]            the ring log
  *   tgd commit <stage> [--ram]  install the staged version (atomic swap); --ram:
  *                             into a tmpfs over /vendor/tinkerglass (until reboot)
- *   tgd finalize              retire the versions other than current
+ *   tgd finalize              delete the idle versions other than current
  *   tgd rollback              swap back to the one other version
  *   tgd uninstall [--purge]   remove everything we installed
  *   tgd leave-ram             end a RAM try now (as a restart would)

@@ -255,7 +255,7 @@ register("uninstall", {
   run: async (a, out) => {
     const dev = await connectDevice(serial(a));
     const { left } = await uninstall(dev, a.flags.has("purge"), progress(a, out));
-    out(left ? `removed; ${left} version(s) stay on /vendor without current or boot start until an install after a restart` : "removed", { ok: true, left });
+    out(left ? `removed; ${left} version(s) still in use stay on /vendor until a restart, the next install removes them` : "removed", { ok: true, left });
     return 0;
   },
 });

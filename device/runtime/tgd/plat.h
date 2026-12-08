@@ -35,10 +35,6 @@ int plat_umount(const char *path);                   /* lazy (MNT_DETACH); 0 ok 
  * that minus the files below them (as on the goggles, what a tmpfs hides counts, not its content). */
 long long plat_free_bytes(const char *mountpoint);
 
-/* This boot's id (/proc/sys/kernel/random/boot_id, without dashes); 0 ok. Host builds:
- * $TG_TEST_BOOT_ID if set. */
-int plat_boot_id(char *out, size_t n);
-
 /* 1 if the key is held or used (pressed, released) during the next window_ms. */
 int plat_key_bypass(int code, long window_ms);
 

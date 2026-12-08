@@ -268,15 +268,14 @@ test("a successful settle reply must confirm the requested boot setting", async 
   assert.equal(res.rolledBack, false);
 });
 
-test("uninstall keeps settings; the version that ran stays inert on /vendor until a later boot", async () => {
+test("uninstall keeps settings and removes everything on /vendor", async () => {
   const dev = await goggles();
   await install(dev, await bundle("0.1.0"), { mods: ["background"], bootStart: false }, { firmware: fw, target: "vendor", log: quiet });
   writeFileSync(join(dev.root, "data/tinkerglass/config/background.conf"), "picture=Aurora\n");
   const lines: string[] = [];
   await uninstall(dev, false, (s) => lines.push(s));
-  assert.ok(readdirSync(join(dev.root, "vendor/tinkerglass")).every((e) => e.startsWith(".retired-")));
-  assert.match(lines.join("\n"), /1 version\(s\) stay on \/vendor without current or boot start/);
-  assert.doesNotMatch(lines.join("\n"), /deletes them/);
+  assert.ok(!existsSync(join(dev.root, "vendor/tinkerglass")));
+  assert.doesNotMatch(lines.join("\n"), /stay on \/vendor/);
   assert.ok(existsSync(join(dev.root, "data/tinkerglass/config/background.conf")));
   assert.equal(await status(dev), null);
 });

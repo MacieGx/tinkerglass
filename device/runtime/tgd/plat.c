@@ -1,7 +1,6 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 #include "plat.h"
 
-#include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
 #include <limits.h>
@@ -33,26 +32,6 @@ int plat_service_state(const char *name, char *out, size_t n) {
     char prop[128];
     snprintf(prop, sizeof prop, "init.svc.%s", name);
     return plat_prop_get(prop, out, n);
-}
-
-int plat_boot_id(char *out, size_t n) {
-    char raw[64];
-    const char *id = NULL;
-#ifdef TG_HOST
-    id = getenv("TG_TEST_BOOT_ID");
-#endif
-    if (!id) {
-        if (tgc_read("/proc/sys/kernel/random/boot_id", raw, sizeof raw) <= 0) return -1;
-        id = raw;
-    }
-    size_t k = 0;
-    for (; *id && *id != '\n'; id++) {
-        if (*id == '-') continue;
-        if (!isxdigit((unsigned char)*id) || k + 1 >= n) return -1;
-        out[k++] = (char)tolower((unsigned char)*id);
-    }
-    out[k] = 0;
-    return k == 32 ? 0 : -1;
 }
 
 #ifndef TG_HOST

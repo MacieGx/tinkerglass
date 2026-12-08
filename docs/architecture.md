@@ -215,7 +215,7 @@ An install writes the new version next to the running one (as `.build-<dir>` unt
 complete) and swaps `current`. Each commit records and returns a fresh install ID, even if it
 reuses the same directory. Recommitting a version still awaiting health carries forward its
 rollback target; a RAM try cannot hide a real update while that target is pending. Once the
-healthy finish begins retiring the old files, an identical reinstall has no previous version. The
+healthy finish begins deleting the old files, an identical reinstall has no previous version. The
 two receipt files let a replacement prepare its own record without overwriting the current
 install's: `current` selects the matching record on either side of the swap. An identical retry
 instead replaces that record atomically without exchanging an unchanged symlink. If the
@@ -227,7 +227,7 @@ supervisor records the directory it actually launched, including after an in-pla
 The host waits for that directory's health before sending `tgd settle <new> <id> arm|disarm`.
 With `/vendor` locked, `tgd` checks the directory, install ID, target (RAM or real) and a live
 session's matching healthy report before it
-retires old versions and applies the requested boot setting. A retirement warning does not fail
+deletes old versions and applies the requested boot setting. A cleanup warning does not fail
 an install; failure to restore read-only or apply the boot setting does. The host reports that
 the version started healthy and does not roll it back for a failed finish. If health fails,
 `tgd revert <new> <id> <previous>` checks the same receipt and the previous version's directory
@@ -247,21 +247,26 @@ An in-place switch restarts the UI and mods, not the session's `tgd`. Its old ex
 `/vendor` read-only with an open, unlinked inode. The supervisor opens the selected version's
 index under the shared install lock and keeps it open while that version is in use, including
 the wait before launching the new UI. A switch retries a busy lock on its next supervisor tick;
-it never waits behind an uninstall that needs the supervisor to stop. Before retiring a version, `tgd` probes each
+it never waits behind an uninstall that needs the supervisor to stop. Before deleting a version, `tgd` probes each
 file for an exclusive Linux file lease. A busy file or failed check keeps the whole version at
-its published name (a session not yet switched launches from it by absolute path). An idle one
-is renamed to `.retired-<boot id>-<n>-<dir>`, which nothing launches from; its files are deleted
-only by a pruning command in a later boot, and only for a name exactly in that form. Not
-sooner: an open or exec that resolved a path before the rename becomes a reader the lease sees
-only later (`do_dentry_open` counts it after the lookup), with no time bound. A `.tmp-<dir>`
-left by an older build may be such a withdrawn version, so it is retired the same way.
+its published name (a session not yet switched launches from it by absolute path); a later
+prune deletes it once idle. An idle one is deleted at once, and so are idle leftovers of
+earlier builds (`.build-*` from an aborted commit; `.tmp-*` and `.retired-*`, earlier names of
+withdrawn versions).
 
-So versions replaced since the goggles started take `/vendor` space until a restart and the
-next install, finalize, rollback or uninstall. A commit short of space reclaims what an earlier
-boot retired. With a valid receipt it keeps `current` and its pending rollback target and can
-retire other idle versions. If a current install has no trustworthy receipt it keeps all
-published versions; with none current it can retire them. If retirement would free the space, it asks for
-a restart and a retry. An uninstall holds the exclusive `/vendor` lock from before stopping
+The lease cannot see an open or exec that resolved a path just before the probe: the kernel
+counts it as a reader only later (`do_dentry_open`), with no time bound. Every session launch
+resolves its version under the shared install lock and holds the pin before releasing it, so
+none is in that window while a pruning command holds the exclusive lock. What remains is a stray
+exec from outside, such as `current/bin/tgd` run over ADB at that moment. If it ever hits, the
+effect is the failure the probe prevents: the deleted inode stays open, the read-only remount
+fails, `vendor_ro()` reports `/vendor` as NOT read-only, and a restart clears it.
+
+A busy version takes `/vendor` space until its program ends (a restart at the latest) and the
+next install, finalize, rollback or uninstall. A commit short of space deletes idle leftovers;
+with a valid receipt it keeps `current` and its pending rollback target and deletes other idle
+versions. If a current install has no trustworthy receipt it keeps all published versions; with
+none current it can delete them. An uninstall holds the exclusive `/vendor` lock from before stopping
 the session until `current` and the run tree are removed. A starting supervisor holds a shared
 lock until it holds `session.lock`, has cleared stale stop requests and resolved the version.
 Uninstall thus either sees a stoppable session or finishes before that start reads `current`.
@@ -269,9 +274,10 @@ Boot never waits for this lock: on contention it leaves the stock UI running rat
 sampling BACK late. It does not replant the consumed trigger while an installer may be disarming
 or uninstalling. The installer owns that decision; if it does not re-arm, a host can restore
 boot start explicitly. Manual session admission can wait.
-It retires idle versions and reports how many remain (no `current`, no boot rc).
-In a RAM try the same rules apply inside
-its tmpfs; what it replaced goes when the try ends. Start and boot never remount `/vendor` for
+It deletes idle versions and reports how many busy ones remain, inert (no `current`, no boot
+rc); with none left it removes `/vendor/tinkerglass` itself. Without `current` the host finds no
+`tgd` to run, so only the next install removes such a version.
+In a RAM try the same rules apply inside its tmpfs; a busy version there goes when the try ends. Start and boot never remount `/vendor` for
 cleanup.
 
 ### USB mode

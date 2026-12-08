@@ -53,12 +53,9 @@ function makeRoot(base = tmpdir()): Root {
   return { dir, env: fakeEnv(dir) };
 }
 
-/** The same goggles after a restart: tgd sees another boot id. */
-const rebooted = (r: Root): Root => ({ ...r, env: { ...r.env, TG_TEST_BOOT_ID: "f".repeat(32) } });
 const withEnv = (r: Root, env: NodeJS.ProcessEnv): Root => ({ ...r, env: { ...r.env, ...env } });
 const vendorEntries = (r: Root) => readdirSync(join(r.dir, "vendor/tinkerglass")).sort();
-const retired = (r: Root, dir: unknown) =>
-  vendorEntries(r).some((e) => new RegExp(`^\\.retired-[0-9a-f]{32}-\\d+-${String(dir).replace(/\./g, "\\.")}$`).test(e));
+const published = (r: Root, dir: unknown) => existsSync(join(r.dir, "vendor/tinkerglass", String(dir)));
 
 function leaseBase(info = readFileSync("/proc/self/mountinfo", "utf8")): string | null {
   const unesc = (s: string) => s.replace(/\\([0-7]{3})/g, (_, o: string) => String.fromCharCode(parseInt(o, 8)));
@@ -206,18 +203,18 @@ function memWord(r: Root, at: number): number {
 // ---- install transaction -------------------------------------------------------
 
 describe("commit", () => {
-  test("low space retires an idle non-target after the running install settled", async () => {
+  test("low space deletes a non-target once it is idle, after the running install settled", async () => {
     const r = makeRoot(), pad = { binaries: { menu: Buffer.alloc(200_000) } };
     const small = withEnv(r, { TG_TEST_VENDOR_BYTES: String(4 * 1024 * 1024 + 500_000) });
     const a = tgd(small, "commit", stage(r, pad)), fd = openSync(join(r.dir, "vendor/tinkerglass", String(a.dir), "index"), "r");
     try {
       const b = tgd(small, "commit", stage(r, { version: "0.2.0", ...pad }));
       await withHealthy(r, () => assert.equal(tgd(r, "settle", String(b.dir), String(b.install_id), "disarm").ok, true));
+      assert.match(String(tgd(small, "commit", stage(r, { version: "0.3.0", ...pad })).error), /not enough space/);
+      assert.ok(published(r, a.dir), "busy: kept");
     } finally { closeSync(fd); }
-    const full = tgd(small, "commit", stage(r, { version: "0.3.0", ...pad }));
-    assert.match(String(full.error), /restart/);
-    assert.ok(retired(r, a.dir));
-    assert.equal(tgd(rebooted(small), "commit", stage(r, { version: "0.3.0", ...pad })).ok, true);
+    assert.equal(tgd(small, "commit", stage(r, { version: "0.3.0", ...pad })).ok, true);
+    assert.ok(!published(r, a.dir));
   });
 
   for (const fault of ["receipt", "swap"]) test(`a failed ${fault} does not remove the current armed boot rc`, () => {
@@ -339,7 +336,7 @@ describe("commit", () => {
     }
   });
 
-  test("settle refuses another version's healthy supervisor before retiring or arming", async () => {
+  test("settle refuses another version's healthy supervisor before cleanup or arming", async () => {
     const r = makeRoot(), a = tgd(r, "commit", stage(r));
     const worker = session(r, "start");
     try {
@@ -482,14 +479,10 @@ describe("commit", () => {
     const rb = tgd(r, "rollback");
     assert.equal(rb.ok, true);
     assert.equal(readlinkSync(join(r.dir, "vendor/tinkerglass/current")), v1);
-    assert.ok(retired(r, v2), "the replaced version leaves its name, its files stay linked");
+    assert.ok(!published(r, v2), "the idle replaced version is deleted");
     tgd(r, "commit", stage(r, { version: "0.3.0" }));
     assert.equal(tgd(r, "finalize").ok, true);
-    assert.deepEqual(tgd(r, "status").other_versions, []);
-    assert.ok(retired(r, v1) && retired(r, v2));
-    assert.equal(tgd(rebooted(r), "finalize").ok, true);
-    assert.deepEqual(vendorEntries(r), ["boot.rc", "current", String(readlinkSync(join(r.dir, "vendor/tinkerglass/current")))],
-      "a later boot deletes what an earlier one retired");
+    assert.deepEqual(vendorEntries(r), ["boot.rc", "current", String(readlinkSync(join(r.dir, "vendor/tinkerglass/current")))]);
     assert.ok(vendorRo(r));
   });
 
@@ -529,7 +522,7 @@ describe("commit", () => {
       assert.ok(vendorRo(r));
     } finally { assert.equal(tgd(r, "stop").ok, true); }
     assert.equal(tgd(r, "finalize").ok, true);
-    assert.ok(!existsSync(exe) && retired(r, first.dir));
+    assert.ok(!published(r, first.dir));
     assert.ok(vendorRo(r));
   });
 
@@ -552,11 +545,11 @@ describe("commit", () => {
       assert.ok(vendorRo(r));
     } finally { holder.kill(); await exited(holder); }
     assert.equal(tgd(r, "finalize").ok, true);
-    assert.ok(!existsSync(mapped) && retired(r, a));
+    assert.ok(!published(r, a));
     assert.ok(vendorRo(r));
   });
 
-  test("low space: only versions an earlier boot retired are reclaimed, a pending rollback target stays", () => {
+  test("low space keeps a pending rollback target; a revert frees the space at once", () => {
     const r = makeRoot(), pad = { binaries: { menu: Buffer.alloc(200_000) } };
     const small = withEnv(r, { TG_TEST_VENDOR_BYTES: String(4 * 1024 * 1024 + 500_000) });
     const a = tgd(small, "commit", stage(r, { version: "0.1.0", ...pad })).dir;
@@ -565,29 +558,11 @@ describe("commit", () => {
     const full = tgd(small, "commit", stage(r, { version: "0.3.0", ...pad }));
     assert.equal(full.ok, false);
     assert.match(String(full.error), /not enough space/);
+    assert.ok(published(r, a));
     assert.deepEqual(tgd(r, "revert", String(b), installId(r), String(a)), { ok: true, swapped: true, current: a });
-    assert.equal(tgd(small, "commit", stage(r, { version: "0.3.0", ...pad })).ok, false, "retired in this boot: kept");
-    assert.ok(retired(r, b));
-    const c = tgd(rebooted(small), "commit", stage(r, { version: "0.3.0", ...pad }));
+    assert.ok(!published(r, b));
+    const c = tgd(small, "commit", stage(r, { version: "0.3.0", ...pad }));
     assert.equal(c.ok, true, JSON.stringify(c));
-    assert.ok(!retired(r, b));
-    assert.ok(vendorRo(r));
-  });
-
-  test("low space under a RAM try: what an earlier boot retired on /vendor is reclaimed from below it", () => {
-    const r = makeRoot(), pad = { binaries: { menu: Buffer.alloc(200_000) } };
-    const small = withEnv(r, { TG_TEST_VENDOR_BYTES: String(4 * 1024 * 1024 + 500_000) });
-    const a = tgd(small, "commit", stage(r, { version: "0.1.0", ...pad })).dir;
-    tgd(small, "commit", stage(r, { version: "0.2.0", ...pad }));
-    assert.equal(tgd(small, "finalize").ok, true);
-    assert.ok(retired(r, a));
-    const later = rebooted(small);
-    assert.equal(tgd(later, "commit", stage(r, { version: "0.9.0", ...pad }), "--ram").ok, true);
-    assert.ok(!retired(r, a), "hidden under the RAM try");
-    const c = tgd(later, "commit", stage(r, { version: "0.3.0", ...pad }));
-    assert.equal(c.ok, true, JSON.stringify(c));
-    assert.equal(c.ram, false);
-    assert.ok(!vendorEntries(r).some((e) => e.startsWith(".retired-")));
     assert.ok(vendorRo(r));
   });
 
@@ -622,7 +597,7 @@ describe("commit", () => {
     assert.ok(vendorRo(r));
   });
 
-  test("an unreadable current fails closed: nothing is retired", () => {
+  test("an unreadable current fails closed: nothing is deleted", () => {
     const r = makeRoot();
     const a = tgd(r, "commit", stage(r, { version: "0.1.0" })).dir;
     const b = tgd(r, "commit", stage(r, { version: "0.2.0" })).dir;
@@ -647,17 +622,20 @@ describe("commit", () => {
     assert.equal(readlinkSync(join(r.dir, "vendor/tinkerglass/current")), b);
   });
 
-  test("settle: bound to the install that asks, boot start included; a cleanup failure is a warning", async () => {
+  test("settle: bound to the install that asks, boot start included; a cleanup failure is a warning", async (t) => {
+    if (process.getuid?.() === 0) return t.skip("root ignores the directory permissions that make the cleanup fail");
     const r = makeRoot();
     const a = tgd(r, "commit", stage(r, { version: "0.1.0" })).dir;
     const b = tgd(r, "commit", stage(r, { version: "0.2.0" })).dir;
     const stale = tgd(r, "settle", String(a), installId(r), "arm");
     assert.match(String(stale.error), /a later install replaced it/);
     assert.equal(tgd(r, "status").armed, false, "boot start untouched");
+    const stuck = join(r.dir, "vendor/tinkerglass/.build-v9.9.9-x");
+    mkdirSync(stuck); writeFileSync(join(stuck, "f"), "x"); chmodSync(stuck, 0o555);
     await withHealthy(r, () => {
-      const noBoot = tgd(withEnv(r, { TG_TEST_BOOT_ID: "not-an-id" }), "settle", String(b), installId(r), "arm");
-      assert.deepEqual([noBoot.ok, noBoot.cleanup, noBoot.boot], [true, "failed (see the log)", "armed"]);
-      assert.ok(existsSync(join(r.dir, "vendor/tinkerglass", String(a))));
+      const res = tgd(r, "settle", String(b), installId(r), "arm");
+      chmodSync(stuck, 0o755);
+      assert.deepEqual([res.ok, res.cleanup, res.boot], [true, "failed (see the log)", "armed"]);
       assert.ok(vendorRo(r));
       writeFileSync(join(r.dir, "mounts/ro-fail"), "");
       const ro = tgd(r, "settle", String(b), installId(r), "disarm");
@@ -677,43 +655,36 @@ describe("commit", () => {
     assert.equal(readlinkSync(join(r.dir, "vendor/tinkerglass/current")), a);
   });
 
-  test("retired names: only the exact form from an earlier boot is deleted; a legacy .tmp- tree is retired first", () => {
+  test("leftovers of earlier builds are deleted once idle; other names stay", () => {
     const r = makeRoot();
     tgd(r, "commit", stage(r, { version: "0.1.0" }));
     const vroot = join(r.dir, "vendor/tinkerglass");
-    const later = rebooted(r), earlier = "e".repeat(32);
-    const names = [`.retired-${"F".repeat(32)}-0-v1.0`, `.retired-${earlier}-`, `.retired-${earlier}-00-v1.0`, `.retired-${earlier}-0-x`,
-      `.retired-${earlier}-0-v9.9.9-x`, ".tmp-v8.8.8-x"];
+    const names = [`.retired-${"e".repeat(32)}-0-v9.9.9-x`, ".retired-odd", ".tmp-v8.8.8-x", ".build-v7.7.7-x", ".build-busy", "notes"];
     for (const n of names) { mkdirSync(join(vroot, n)); writeFileSync(join(vroot, n, "f"), "x"); }
-    assert.equal(tgd(later, "finalize").ok, true);
-    const left = vendorEntries(r);
-    assert.ok(!left.includes(`.retired-${earlier}-0-v9.9.9-x`), "the canonical earlier one is deleted");
-    for (const n of names.slice(0, 4)) assert.ok(left.includes(n), n);
-    assert.ok(!left.includes(".tmp-v8.8.8-x") && left.includes(`.retired-${"f".repeat(32)}-0-v8.8.8-x`),
-      "an interrupted withdrawal of the older build is retired in this boot, not deleted");
+    const fd = openSync(join(vroot, ".build-busy/f"), "r");
+    try { assert.equal(tgd(r, "finalize").ok, true); } finally { closeSync(fd); }
+    assert.deepEqual(vendorEntries(r).filter((e) => names.includes(e)), [".build-busy", "notes"]);
+    assert.equal(tgd(r, "finalize").ok, true);
+    assert.deepEqual(vendorEntries(r).filter((e) => names.includes(e)), ["notes"]);
   });
 
-  test("low space with nothing current: orphaned versions are retired, and a restart lets the retry through", () => {
+  test("low space with nothing current: idle orphaned versions are deleted", () => {
     const r = makeRoot(), pad = { binaries: { menu: Buffer.alloc(200_000) } };
     const small = withEnv(r, { TG_TEST_VENDOR_BYTES: String(4 * 1024 * 1024 + 500_000) });
     tgd(small, "commit", stage(r, { version: "0.1.0", ...pad }));
-    const later = rebooted(small);
-    const b = tgd(later, "commit", stage(r, { version: "0.2.0", ...pad })).dir;
+    const b = tgd(small, "commit", stage(r, { version: "0.2.0", ...pad })).dir;
     unlinkSync(join(r.dir, "vendor/tinkerglass/current"));   // as an older uninstall left a busy version
-    const full = tgd(later, "commit", stage(r, { version: "0.3.0", ...pad }));
-    assert.equal(full.ok, false);
-    assert.match(String(full.error), /restart the goggles and retry/);
-    assert.ok(retired(r, b));
-    const c = tgd(withEnv(small, { TG_TEST_BOOT_ID: "d".repeat(32) }), "commit", stage(r, { version: "0.3.0", ...pad }));
+    const c = tgd(small, "commit", stage(r, { version: "0.3.0", ...pad }));
     assert.equal(c.ok, true, JSON.stringify(c));
+    assert.ok(!published(r, b));
   });
 
-  test("in a RAM try, replaced versions stay until it ends", () => {
+  test("in a RAM try, an idle replaced version is deleted at once", () => {
     const r = makeRoot();
     const a = tgd(r, "commit", stage(r, { version: "0.1.0" }), "--ram").dir;
     tgd(r, "commit", stage(r, { version: "0.2.0" }), "--ram");
     tgd(r, "commit", stage(r, { version: "0.3.0" }), "--ram");
-    assert.ok(retired(r, a));
+    assert.ok(!published(r, a));
     assert.equal(tgd(r, "leave-ram").ok, true);
     assert.deepEqual(vendorEntries(r), []);
   });
@@ -727,17 +698,6 @@ describe("commit", () => {
     const again = tgd(r, "commit", stage(r, { version: "0.1.0", ...pad }), "--ram");
     assert.equal(again.ok, true, JSON.stringify(again));
     assert.equal(again.dir, a);
-  });
-
-  test("low space with only an unrecognised retired name: no restart advice", () => {
-    const r = makeRoot(), pad = { binaries: { menu: Buffer.alloc(200_000) } };
-    const small = withEnv(r, { TG_TEST_VENDOR_BYTES: String(4 * 1024 * 1024 + 500_000) });
-    tgd(small, "commit", stage(r, { version: "0.1.0", ...pad }));
-    tgd(small, "commit", stage(r, { version: "0.2.0", ...pad }));
-    mkdirSync(join(r.dir, "vendor/tinkerglass", `.retired-${"e".repeat(32)}-`));
-    const full = tgd(small, "commit", stage(r, { version: "0.3.0", ...pad }));
-    assert.match(String(full.error), /not enough space/);
-    assert.doesNotMatch(String(full.error), /restart/);
   });
 
   test("uninstall --purge from the installed tgd works past a broken data dir", () => {
@@ -876,15 +836,13 @@ describe("commit", () => {
     writeFileSync(join(r.dir, "data/tinkerglass/config/demo.conf"), "x=1\n");
     const res = tgd(r, "uninstall");
     assert.equal(res.ok, true);
-    assert.equal(res.left, 1);
-    assert.deepEqual(vendorEntries(r).map((e) => e.replace(/[0-9a-f]{32}/, "B").replace(/-v0\.1\.0-.*/, "")), [".retired-B-0"],
-      "the version that ran this boot stays, inert: no current, no boot rc");
+    assert.equal(res.left, 0);
+    assert.ok(!existsSync(join(r.dir, "vendor/tinkerglass")));
     assert.equal(triggerFiles(r).tag + triggerFiles(r).block, "", "no trigger left for the next boot");
     assert.ok(!existsSync(join(r.dir, "data/tinkerglass/state")));
     assert.equal(read(r, "data/tinkerglass/config/demo.conf"), "x=1\n");
     assert.ok(vendorRo(r));
-    assert.equal(tgd(rebooted(r), "uninstall", "--purge").left, 0);
-    assert.ok(!existsSync(join(r.dir, "vendor/tinkerglass")), "a later boot's uninstall removes the rest");
+    assert.equal(tgd(r, "uninstall", "--purge").ok, true);
     assert.ok(!existsSync(join(r.dir, "data/tinkerglass")));
   });
 
@@ -912,6 +870,18 @@ describe("commit", () => {
     mkdirSync(join(r.dir, "data/vendor/tinkerglass/config"), { recursive: true });
     tgd(r, "uninstall", "--purge");
     assert.ok(!existsSync(join(r.dir, "data/vendor/tinkerglass")));
+  });
+
+  test("uninstall keeps a busy version, inert, until a later uninstall finds it idle", () => {
+    const r = makeRoot();
+    installArmed(r);
+    const v = tgd(r, "status").dir, fd = openSync(join(r.dir, "vendor/tinkerglass", String(v), "index"), "r");
+    try {
+      assert.equal(tgd(r, "uninstall").left, 1);
+      assert.deepEqual(vendorEntries(r), [v], "no current, no boot rc");
+    } finally { closeSync(fd); }
+    assert.equal(tgd(r, "uninstall").left, 0);
+    assert.ok(!existsSync(join(r.dir, "vendor/tinkerglass")));
   });
 });
 
@@ -1566,7 +1536,7 @@ describe("ram", () => {
     assert.equal(res.ok, true, JSON.stringify(res));
     assert.equal(res.ram, true);
     assert.ok(!tmpfs(r));
-    assert.ok(vendorEntries(r).every((e) => /^\.retired-[0-9a-f]{32}-0-v0\.1\.0-/.test(e)), vendorEntries(r).join());
+    assert.ok(!existsSync(join(r.dir, "vendor/tinkerglass")));
     assert.ok(vendorRo(r));
   });
 
