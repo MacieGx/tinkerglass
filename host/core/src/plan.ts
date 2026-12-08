@@ -20,6 +20,7 @@ export interface Resolved {
 
 /** Schema 2 adds required modules; schema 3 validates the selected set. */
 export function resolveSelection(bundle: Bundle, wanted: string[], firmware: string | null): Resolved {
+  if (valid(bundle.meta.sdk) !== bundle.meta.sdk) throw new Error(`invalid mod SDK version ${bundle.meta.sdk}`);
   const byId = new Map(bundle.meta.mods.map((m) => [m.manifest.id, m]));
   if (byId.size !== bundle.meta.mods.length) throw new Error("duplicate mod id in bundle");
   const chosen = new Set<string>(bundle.meta.mods.filter((m) => isCore(m.manifest.id)).map((m) => m.manifest.id));
@@ -40,8 +41,8 @@ export function resolveSelection(bundle: Bundle, wanted: string[], firmware: str
         if (chosen.has(c)) throw new Error(`${id} conflicts with ${c}; choose one`);
       continue;
     }
-    if (!valid(bundle.meta.version) || !satisfies(bundle.meta.version, m.tinkerglass))
-      throw new Error(`${id} requires tinkerglass ${m.tinkerglass}; selected ${bundle.meta.version}`);
+    if (!satisfies(bundle.meta.sdk, m.sdk))
+      throw new Error(`${id} requires mod SDK ${m.sdk}; selected ${bundle.meta.sdk}`);
     for (const [required, range] of Object.entries(m.requires ?? {})) {
       if (!chosen.has(required)) throw new Error(`${id} requires ${required} ${range}; select it first`);
       const version = byId.get(required)!.manifest.version;

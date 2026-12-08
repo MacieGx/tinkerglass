@@ -81,8 +81,8 @@
       }
     },
     {
-      "required": ["tinkerglass", "platforms"],
-      "not": { "anyOf": [{ "required": ["experimental"] }, { "required": ["firmware"] }] },
+      "required": ["sdk", "platforms"],
+      "not": { "anyOf": [{ "required": ["experimental"] }, { "required": ["firmware"] }, { "required": ["tinkerglass"] }] },
       "properties": {
         "schema": { "const": 3 },
         "id": { "type": "string", "pattern": "^[a-z][a-z0-9_]{1,31}$" },
@@ -90,7 +90,7 @@
           "type": "string",
           "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?(\\+[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?$"
         },
-        "tinkerglass": { "$ref": "#/$defs/semverRange" },
+        "sdk": { "$ref": "#/$defs/semverRange" },
         "platforms": {
           "description": "Required, nonempty map of DJI internal platform IDs to SemVer ranges of the official firmware versions supported on them. Firmware versions are matched without leading zeros (01.00.1600 is 1.0.1600).",
           "type": "object",

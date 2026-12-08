@@ -31,7 +31,7 @@ async function fixture() {
     schema: 2, id, name: id, version: "1.0.0", summary: "core", build: { preload: { src: ["x.c"] } },
   });
   const meta: BundleMeta = {
-    schema: 1, name: "tinkerglass", version: "0.1.0", sdk: 1,
+    schema: 1, name: "tinkerglass", version: "0.1.0", sdk: "1.0.0",
     runtime: {
       files: [await entry("bin/tgd", "tgd", "exec", "0755"), await entry("lib/loader.so", "loader", "lib"),
         await entry("boot.rc", "boot rc", "file")],
@@ -70,6 +70,8 @@ async function fixture() {
 test("bundle round trip verifies hashes and rejects tampering", async () => {
   const b = await fixture();
   assert.equal(b.meta.mods.length, 5);
+  const invalidSdk = writeBundle({ ...b.meta, sdk: "1" }, b.files);
+  await assert.rejects(readBundle(invalidSdk, "local"), /invalid mod SDK version/);
   const zip = writeBundle(b.meta, new Map([...b.files].map(([k, v]) => [k, k === "core/menu.so" ? enc("evil") : v])));
   await assert.rejects(readBundle(zip, "local"), /mismatch/);
 });

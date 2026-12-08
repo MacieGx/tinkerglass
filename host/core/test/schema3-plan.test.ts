@@ -8,17 +8,24 @@ import { install } from "../src/install.ts";
 
 const mod = (id: string, extra: Record<string, unknown> = {}): BundleMod => ({
   manifest: validateManifest({
-    schema: 3, tinkerglass: ">=0.3.0-0 <0.4.0", id, name: id, version: "1.0.0",
+    schema: 3, sdk: "^1.0.0", id, name: id, version: "1.0.0",
     platforms: { zv902: "1.0.1600" },
     summary: "test", build: { preload: { src: ["main.c"] } }, ...extra,
   }),
   files: [],
 });
 
-function bundle(mods: BundleMod[], version = "0.3.0"): Bundle {
-  return { meta: { schema: 1, name: "tinkerglass", version, sdk: 1, runtime: { files: [] }, mods },
+function bundle(mods: BundleMod[], version = "0.3.0", sdk = "1.0.0"): Bundle {
+  return { meta: { schema: 1, name: "tinkerglass", version, sdk, runtime: { files: [] }, mods },
     files: new Map(), source: "local" };
 }
+
+test("schema 3 requires an SDK SemVer range", () => {
+  for (const sdk of [undefined, null, "", "not a range", 1])
+    assert.throws(() => mod("broken", { sdk }), /sdk must be a SemVer range/);
+  assert.throws(() => mod("broken", { tinkerglass: ">=0.3.0" }), /tinkerglass is not supported.*use sdk/);
+  assert.equal(mod("valid", { sdk: ">=1.0.0 <2.0.0" }).manifest.schema, 3);
+});
 
 test("schema 3 requires platforms mapping platform IDs to SemVer ranges", () => {
   for (const platforms of [
@@ -45,11 +52,14 @@ test("schema 3 platform ranges match the firmware of that platform only", () => 
   assert.match(resolveSelection(legacy, ["legacy"], "01.00.1700").warnings.join("\n"), /was tested on firmware/);
 });
 
-test("install rejects unknown or unlisted schema 3 firmware before any device operation", async () => {
+test("install preflights SDK and firmware before any device operation", async () => {
   let operations = 0;
   const unexpected = async (): Promise<never> => { operations++; throw new Error("unexpected device operation"); };
-  const dev = { label: "unused", sh: unexpected, push: unexpected, pull: unexpected };
+  const dev = { label: "unused", permissive: false, sh: unexpected, push: unexpected, pull: unexpected };
   const b = bundle([mod("example")]);
+  await assert.rejects(install(dev, bundle([mod("example")], "0.3.0", "2.0.0"), { mods: ["example"], bootStart: false }, {
+    firmware: firmwareInfo("01.00.1600"), target: "ram", log: () => {},
+  }), /requires mod SDK/);
   for (const version of [null, "01.00.1700"]) {
     await assert.rejects(install(dev, b, { mods: ["example"], bootStart: false }, {
       firmware: firmwareInfo(version), target: "ram", log: () => {},
@@ -99,7 +109,9 @@ test("schema 3 selection validates versions, requirements and conflicts", () => 
   const beta = mod("beta", { version: "2.0.0" });
   assert.throws(() => resolveSelection(bundle([alpha, beta]), ["alpha"], null), /select it first/);
   assert.doesNotThrow(() => resolveSelection(bundle([alpha, beta], "0.3.0-pr-1"), ["alpha", "beta"], null));
-  assert.throws(() => resolveSelection(bundle([alpha, beta], "0.4.0"), ["alpha", "beta"], null), /requires tinkerglass/);
+  assert.doesNotThrow(() => resolveSelection(bundle([alpha, beta], "0.4.0"), ["alpha", "beta"], null));
+  assert.doesNotThrow(() => resolveSelection(bundle([alpha, beta], "0.3.0", "1.5.0"), ["alpha", "beta"], null));
+  assert.throws(() => resolveSelection(bundle([alpha, beta], "0.3.0", "2.0.0"), ["alpha", "beta"], null), /requires mod SDK/);
   assert.throws(() => resolveSelection(bundle([alpha, mod("beta")]), ["alpha", "beta"], null), /requires beta/);
   assert.throws(() => resolveSelection(bundle([alpha, beta, mod("gamma")]), ["alpha", "beta", "gamma"], null), /conflicts with gamma/);
   assert.throws(() => resolveSelection(bundle([alpha, alpha]), ["alpha"], null), /duplicate mod id/);

@@ -3,7 +3,10 @@
 #define TG_CONTRACT_H
 
 #define TG_NAME "tinkerglass"
-#define TG_SDK 1
+#define TG_SDK_MAJOR 1
+#define TG_SDK_MINOR 0
+#define TG_SDK_PATCH 0
+#define TG_SDK_VERSION "1.0.0"
 #define TG_INDEX_FORMAT 1
 
 #define TG_PATH_VENDOR_MOUNT "/vendor"

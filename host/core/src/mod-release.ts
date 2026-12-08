@@ -13,7 +13,7 @@ export interface PanelFile {
 
 export interface ModReleaseMeta {
   schema: 1;
-  sdk: number;
+  sdk: string;
   manifest: Manifest;
   files: FileEntry[];
   panel?: { entry: string; files: PanelFile[] };

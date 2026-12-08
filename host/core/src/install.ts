@@ -148,7 +148,6 @@ export async function maybeEnterUsbMode(dev: Device, o: SessionOpts & { reconnec
 }
 
 export async function install(dev: Device, bundle: Bundle, sel: Selection, opts: InstallOpts): Promise<InstallResult> {
-  requirePermissive(dev);
   const { log } = opts;
   const ram = opts.target === "ram";
   opts.step?.("check");
@@ -162,6 +161,7 @@ export async function install(dev: Device, bundle: Bundle, sel: Selection, opts:
   if (opts.firmware.version === null && plan.mods.some((mod) => mod.manifest.schema === 3))
     throw new Error("cannot install schema 3 mods without a known firmware version");
   for (const w of plan.warnings) log(`warning: ${w}`);
+  requirePermissive(dev);
   const legacy = opts.replaceNatartos ? await detectLegacy(dev) : null;
   // natartos never starts by itself (no init script); a running one was started from a shell
   if (legacy?.running) throw new Error("natartos is running on the goggles; restart them, then try again");

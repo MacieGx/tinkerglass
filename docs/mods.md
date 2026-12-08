@@ -24,7 +24,7 @@ A mod needs code inside the stock UI or a program (or both). Modules whose id st
 
 ## Version compatibility
 
-Schema 3 manifests specify the supported tinkerglass versions and may constrain other modules:
+Schema 3 manifests declare build and load compatibility:
 
 ```json
 {
@@ -33,7 +33,7 @@ Schema 3 manifests specify the supported tinkerglass versions and may constrain 
   "name": "My Mod",
   "version": "1.0.0",
   "summary": "Example mod",
-  "tinkerglass": ">=0.1.0 <0.3.0",
+  "sdk": "^1.0.0",
   "platforms": { "zv902": "1.0.1600" },
   "requires": { "core.menu": "^1.0.0", "other_mod": ">=1.0.0 <2.0.0" },
   "conflicts": { "incompatible_mod": "<2.0.0" },
@@ -41,12 +41,33 @@ Schema 3 manifests specify the supported tinkerglass versions and may constrain 
 }
 ```
 
-Mod and tinkerglass versions and ranges use SemVer. The planner checks `tinkerglass` against the version being
-installed. Schema 3 requirements are versioned and must already be selected; the planner checks
-each selected required module against its range but does not add it automatically. A conflict
-prevents installation only when the selected module matches its range. Prerelease versions require
-a range that explicitly includes them. Schema 2 remains supported for existing bundles, with
-unversioned `requires` and `conflicts` arrays; schema 2 requirements are added automatically.
+The compatibility contract is:
+
+- `sdk`: SemVer range of SDK versions needed to **build** the mod. This is separate from the
+  actual SDK version recorded in a built module.
+- `requires` and `conflicts`: maps from mod IDs to SemVer ranges defining which other mods must,
+  or must not, be selected for the mod to **load**.
+- `platforms`: map from device platform IDs to firmware SemVer ranges on which the mod can load.
+
+Before installation, the planner checks each selected schema 3 mod's `sdk` range against the
+bundle's SDK version. It checks that every required mod is selected with a matching version, and
+rejects a selected conflicting mod only when its version matches the conflict range. Requirements
+are not selected automatically. The planner also checks `platforms` against the target platform
+and known firmware; installation rejects an unknown firmware version. An offline preview warns
+when firmware compatibility cannot be checked.
+
+The loader checks the SDK major, minor and patch embedded in each preload module before calling
+its initializer: the major must match the loader's, and the module's version must be no newer than
+the loader's. For example, a loader built with SDK `1.2.3` accepts `1.1.9` and `1.2.3`, but rejects
+`1.2.4` and `2.0.0`. This is independent of the manifest range and the planner checks.
+
+The build currently validates the `sdk` range's syntax but does not check the build SDK against it.
+Standalone release archives currently require their recorded SDK version to exactly match the
+current SDK when read.
+
+Prerelease versions require a range that explicitly includes them. Schema 2 remains supported for
+existing bundles, with unversioned `requires` and `conflicts` arrays; its requirements are added
+automatically.
 
 A schema 3 mod is published as a release archive, `tinkerglass-mod.zip`: one archive carrying
 the release metadata (`release.json`) and every file. A mod with `web.panel` also carries its
@@ -77,7 +98,7 @@ requires the same nanopb generator as `./tg dev proto`.
   "id": "my_mod",                       // 2–32 chars, [a-z0-9_]; non-official mods: <owner>_<name>
   "name": "My Mod",
   "version": "1.0.0",
-  "tinkerglass": ">=0.3.0 <0.4.0",
+  "sdk": "^1.0.0",
   "summary": "One sentence for the install list.",
   "description": "Longer text for the details and the mods page.",
   "authors": [{ "name": "you", "email": "you@example.org",

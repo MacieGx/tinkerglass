@@ -39,7 +39,7 @@ async function bundle(version: string) {
   };
   const txt = (s: string) => new TextEncoder().encode(s);
   const meta: BundleMeta = {
-    schema: 1, name: "tinkerglass", version, sdk: 1,
+    schema: 1, name: "tinkerglass", version, sdk: "1.0.0",
     runtime: {
       files: [
         await entry("bin/tgd", new Uint8Array(readFileSync(TGD)), "exec", "0755"),   // the host build runs "on the device"

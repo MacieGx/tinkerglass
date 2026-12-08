@@ -1,6 +1,7 @@
 // Bundle: one zip with bundle.json and files/<install path>. The official
 // release, PR builds and local builds all use it. Works in Node and browsers.
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
+import { valid } from "semver";
 import { validateManifest, type Manifest } from "./manifest.ts";
 
 export type Label = "exec" | "lib" | "file" | "config";
@@ -22,7 +23,7 @@ export interface BundleMeta {
   schema: 1;
   name: "tinkerglass";
   version: string;
-  sdk: number;
+  sdk: string;
   git?: string;
   built?: string;
   runtime: { files: FileEntry[] };
@@ -57,6 +58,7 @@ export async function readBundle(zip: Uint8Array, source: Source): Promise<Bundl
   if (!metaBytes) throw new Error("bundle.json missing — not a tinkerglass bundle");
   const meta = JSON.parse(strFromU8(metaBytes)) as BundleMeta;
   if (meta.schema !== 1 || meta.name !== "tinkerglass") throw new Error("unsupported bundle format");
+  if (typeof meta.sdk !== "string" || valid(meta.sdk) !== meta.sdk) throw new Error("invalid mod SDK version");
   for (const m of meta.mods) validateManifest(m.manifest, `bundle mod ${m.manifest?.id}`);
 
   const files = new Map<string, Uint8Array>();

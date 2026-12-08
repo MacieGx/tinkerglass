@@ -87,7 +87,7 @@ interface ManifestFields {
 export type Manifest = ManifestFields & (
   | { schema: 2; authors?: string[]; experimental?: boolean; firmware?: string[]; requires?: string[]; conflicts?: string[] }
   | { schema: 3; authors?: (ModAuthor | string)[]; maturity?: ModMaturity;
-      tinkerglass: string; platforms: ModPlatforms;
+      sdk: string; platforms: ModPlatforms;
       requires?: Record<string, string>; conflicts?: Record<string, string> }
 );
 
@@ -115,6 +115,7 @@ export function validateManifest(m: unknown, where = "mod.json"): Manifest {
     if (x.maturity !== undefined && !["stable", "alpha", "beta", "eol"].includes(x.maturity))
       fail("maturity must be stable, alpha, beta or eol");
     if ("experimental" in x) fail("experimental is not supported in schema 3; use maturity");
+    if ("tinkerglass" in x) fail("tinkerglass is not supported in schema 3; use sdk");
     if (x.authors !== undefined) {
       if (!Array.isArray(x.authors)) fail("authors must be an array");
       for (const author of x.authors) {
@@ -142,8 +143,8 @@ export function validateManifest(m: unknown, where = "mod.json"): Manifest {
       fail("capabilities must be an array of descriptions without control characters");
     if (isCore(x.id)) fail("schema 3 is reserved for external mods");
     if (!/^\d/.test(x.version) || !valid(x.version)) fail("version must be a SemVer version");
-    if (typeof x.tinkerglass !== "string" || !x.tinkerglass.trim() || !validRange(x.tinkerglass))
-      fail("tinkerglass must be a SemVer range");
+    if (typeof x.sdk !== "string" || !x.sdk.trim() || !validRange(x.sdk))
+      fail("sdk must be a SemVer range");
     if (x.web !== undefined && (!x.web || typeof x.web !== "object" || Array.isArray(x.web) ||
         typeof x.web.panel !== "string" || !/^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/.test(x.web.panel) ||
         x.web.panel.split("/").some((part) => part === "." || part === "..")))

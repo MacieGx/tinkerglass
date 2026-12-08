@@ -104,7 +104,7 @@ test("proto rejects the removed bridge schema option", () => {
 
 test("standalone mod protobuf paths cannot escape the checkout", () => {
   const manifest = {
-    schema: 3, id: "alpha", name: "Alpha", version: "1.0.0", summary: "test", tinkerglass: "^0.1.0",
+    schema: 3, id: "alpha", name: "Alpha", version: "1.0.0", summary: "test", sdk: "^1.0.0",
     platforms: { zv902: "1.0.1600" },
     build: { preload: { src: ["main.c"] }, protos: [{
       proto: "schema.proto", options: "gen/schema.options", out: "gen", generated: ["schema.pb.c", "schema.pb.h"],
