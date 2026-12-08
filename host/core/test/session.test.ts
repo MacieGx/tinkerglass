@@ -53,7 +53,7 @@ test("the settle wait tgd logs, as time left", () => {
 
 test("boot start note: one text for tg and the app, numbers from the contract", () => {
   const n = bootStartNote();
-  assert.match(n.untilOn.items[0], new RegExp(`${device.limits.boot_stable_s / 60} minutes`));
+  assert.match(n.untilOn.items[0], new RegExp(`run ${device.limits.health_check_s} s without`));
   assert.match(n.untilOn.items[0], /^two starts/);
   assert.match(n.untilOn.title, /here$/);
   const text = bootStartText("with ./tg boot on");

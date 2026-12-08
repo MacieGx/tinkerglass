@@ -110,7 +110,6 @@
       30
     ],
     "health_check_s": 35,
-    "boot_stable_s": 150,
     "ui_settle_s": 15,
     "boot_attempts_max": 2,
     "boot_block_max": 4096,
