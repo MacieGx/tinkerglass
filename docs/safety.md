@@ -157,6 +157,7 @@ working there; nothing of tinkerglass is validated on them and boot start is off
 | Analog: refusing to leave O4 while its aircraft is armed | **validated on hardware** (2026-12-08, O4 Pro armed on the ground): ANALOG refused while armed, accepted once disarmed; the service's own refusal with a simulated aircraft. Not yet tested in flight, or with another aircraft |
 | Analog: lines written just before the panel draws them, the panel set to the camera's rate | **validated on hardware** on the bench (2026-12-08, one NTSC camera): about 27 ms from camera to eye (43 flashes), before about 42 (2 flashes); 12 of 12 starts from a recording set once; live more than 100 s without another setting; to O4 and back by hand. A cold start of the camera and a flight: **not yet tested** |
 | Analog: PAL, with the panel at 50 Hz | on the goggles with a synthetic signal only (2026-12-08): 8 of 8 starts, 11 of 11 switches between PAL and NTSC while it is shown. With a PAL camera: **not yet tested** |
+| Analog: NTSC colour with a weak burst | **validated on hardware** with one bench transmitter on R2. The decoder accepted the burst on 99.99% of lines in a three-second capture. PAL remains synthetic-only. |
 | Analog: at range, next to other transmitters | **not yet tested** |
 | Analog: service (crashes, hangs, a stop at any moment, a killed service), channel list, Select Aircraft row, decoder's masking of bursts | host-tested (`mods/analog/test`) |
 | Screenshots (`tg dev snap`) and buttons (`tg dev key`) | **validated on hardware** |
