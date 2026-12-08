@@ -7,7 +7,7 @@ import { dirname, join, resolve } from "node:path";
 import { hostC } from "../../../host/testing.ts";
 import { fileURLToPath } from "node:url";
 import type { BundleMod } from "../../../host/core/src/bundle.ts";
-import { validateManifest } from "../../../host/core/src/manifest.ts";
+import { validateManifest } from "../../../host/core/src/mod/manifest.ts";
 import { settingsText } from "../../../host/core/src/plan.ts";
 import { buildDriver } from "./driver.ts";
 import { decodeJpeg, type Jpeg } from "./jpeg.ts";

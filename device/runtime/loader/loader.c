@@ -244,14 +244,24 @@ static void init_module(const char *path, int idx) {
     if (!h) h = dlopen(path, RTLD_NOW | RTLD_GLOBAL);
     if (!h) { tgc_log('E', "loader", "dlopen %s: %s", path, dlerror()); return; }
     const char *id = dlsym(h, "tg_mod_id");
-    const int *sdk = dlsym(h, "tg_mod_sdk");
+    const int *sdk_major = dlsym(h, "tg_mod_sdk_major");
+    const int *sdk_minor = dlsym(h, "tg_mod_sdk_minor");
+    const int *sdk_patch = dlsym(h, "tg_mod_sdk_patch");
     int (*init)(const tg_host *) = (int (*)(const tg_host *))dlsym(h, "tg_mod_init");
-    if (!id || !sdk || !init) { tgc_log('E', "loader", "%s is not a tinkerglass module", path); return; }
-    if (*sdk != TG_SDK) { tgc_log('E', "loader", "%s: SDK %d, loader SDK %d", id, *sdk, TG_SDK); return; }
+    if (!id || !sdk_major || !sdk_minor || !sdk_patch || !init) {
+        tgc_log('E', "loader", "%s is not a tinkerglass module", path);
+        return;
+    }
+    if (*sdk_major < 0 || *sdk_minor < 0 || *sdk_patch < 0 ||
+        *sdk_major != TG_SDK_MAJOR || *sdk_minor > TG_SDK_MINOR ||
+        (*sdk_minor == TG_SDK_MINOR && *sdk_patch > TG_SDK_PATCH)) {
+        tgc_log('E', "loader", "%s: SDK %d.%d.%d, loader SDK %s", id, *sdk_major, *sdk_minor, *sdk_patch, TG_SDK_VERSION);
+        return;
+    }
 
     snprintf(g_ids[idx], sizeof g_ids[0], "%s", id);
     tg_host *hh = &g_hosts[idx];
-    hh->sdk = TG_SDK;
+    hh->sdk = TG_SDK_VERSION;
     hh->mod_id = g_ids[idx];
     hh->log = host_log;
     hh->cfg_get = g_tramp[idx].cfg;
@@ -275,7 +285,7 @@ __attribute__((constructor)) static void tg_loader_init(void) {
     const char *pl = getenv("LD_PRELOAD");
     char list[4096];
     snprintf(list, sizeof list, "%s", pl ? pl : "");
-    tgc_log('I', "loader", "SDK %d, %d module(s) expected", TG_SDK, g_expected);
+    tgc_log('I', "loader", "SDK %s, %d module(s) expected", TG_SDK_VERSION, g_expected);
 
     int idx = 0;
     char *save = NULL;
