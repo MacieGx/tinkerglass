@@ -64,6 +64,7 @@ old top-level names (`tg build`, `tg push`, …) still work but are no longer li
 |---|---|
 | `./tg dev build [--only=a,b] [--experimental]` | compile everything, write `out/tinkerglass-<version>.zip` (regenerates `device/sdk/tg_contract.h` from `contract/` first) |
 | `./tg web [--bundle=zip] [--build] [--base=/x] [--experimental]` | start the app with the working tree's bundle (or build the static site); `--experimental` puts experimental mods into that bundle (Developer mode still has to be on in the app to see them) |
+| `./tg dev proto-mod --dir=<checkout>` | regenerate nanopb code declared by a standalone mod's `build.protos` |
 | `./tg web --pr=<n>` | serve the site CI built for pull request n on `localhost:2xxxx` (its own origin) |
 | `./tg adb [--scan]` | enable ADB over USB (only the firmware's known command; `--scan` also tries unknown ones), then connects (permissive, as every connection) |
 | `./tg status` / `./tg doctor` | what is installed and running / read-only checks of this machine's tools and the goggles |
@@ -82,6 +83,7 @@ old top-level names (`tg build`, `tg push`, …) still work but are no longer li
 | `./tg dev snap [file.png] [--scale=2]` / `./tg dev shell [cmd]` | screenshot of the UI (GUI plane; refused when the UI has drawn nothing since it started, never a stale picture) / root shell, stdout and stderr together, the exit code shown |
 | `./tg dev key DOWN DOWN OK [--snap=ui.png]` | press buttons (BACK, OK, UP, DOWN, LEFT, RIGHT), optionally screenshot afterwards |
 | `./tg uninstall [--purge]` | remove everything (settings kept unless `--purge`) |
+
 
 ## Testing a branch or a PR
 

@@ -7,7 +7,7 @@ import { dirname, join, resolve } from "node:path";
 import { linuxC } from "../../../../host/testing.ts";
 import { fileURLToPath } from "node:url";
 import { settingsText } from "../../../../host/core/src/plan.ts";
-import { validateManifest, type Manifest } from "../../../../host/core/src/manifest.ts";
+import { validateManifest, type Manifest } from "../../../../host/core/src/mod/manifest.ts";
 import type { BundleMod } from "../../../../host/core/src/bundle.ts";
 import { tmpDir } from "../../../../host/leftovers.ts";
 

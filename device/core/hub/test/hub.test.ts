@@ -330,7 +330,7 @@ describe("hub under tgd", () => {
       ["core/bin/tinkerglass_hub", readFileSync(HUB), "0755", "exec"],
     ];
     const sha = (b: Buffer) => createHash("sha256").update(b).digest("hex");
-    const lines = ["tinkerglass-index 1", "version 0.1.0", "id 0123abcd", "sdk 1"];
+    const lines = ["tinkerglass-index 1", "version 0.1.0", "id 0123abcd", "sdk 1.0.0"];
     for (const [path, data, mode, label] of files) {
       mkdirSync(dirname(join(st, "files", path)), { recursive: true });
       writeFileSync(join(st, "files", path), data);

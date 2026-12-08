@@ -5,7 +5,7 @@ import { device, devPath, STAGE_TGD, type FirmwareInfo } from "./contract.ts";
 import { retrying, shq, shOk, sleep, type Device } from "./device.ts";
 import { tgd, tgdOk, isHealthy, journal, log as tgdLog, start, status, suspect, switchUsb, type TgdStatus } from "./tgd.ts";
 import { detectLegacy, removeLegacy } from "./legacy.ts";
-import { dirName } from "./manifest.ts";
+import { dirName } from "./mod/manifest.ts";
 import { makePlan, type Plan, type Selection } from "./plan.ts";
 import { requirePermissive } from "./selinux.ts";
 import { kv, sessionView, waitHealthy, type SessionProgress } from "./session.ts";
@@ -148,13 +148,9 @@ export async function maybeEnterUsbMode(dev: Device, o: SessionOpts & { reconnec
 }
 
 export async function install(dev: Device, bundle: Bundle, sel: Selection, opts: InstallOpts): Promise<InstallResult> {
-  requirePermissive(dev);
   const { log } = opts;
   const ram = opts.target === "ram";
   opts.step?.("check");
-  const legacy = opts.replaceNatartos ? await detectLegacy(dev) : null;
-  // natartos never starts by itself (no init script); a running one was started from a shell
-  if (legacy?.running) throw new Error("natartos is running on the goggles; restart them, then try again");
   // boot start only where the contract knows a boot trigger; the rc itself is
   // installed either way and is inert until `tgd arm`
   const bootStart = sel.bootStart && !ram && opts.firmware.bootStart;
@@ -162,7 +158,13 @@ export async function install(dev: Device, bundle: Bundle, sel: Selection, opts:
     log(`this firmware has no known boot trigger (${opts.firmware.bootStartNote ?? "untested"}); installing without boot start`);
   if (ram && sel.bootStart) log("a RAM install cannot start at boot; installing without boot start");
   const plan = await makePlan(bundle, { ...sel, bootStart }, opts.firmware.version);
+  if (opts.firmware.version === null && plan.mods.some((mod) => mod.manifest.schema === 3))
+    throw new Error("cannot install schema 3 mods without a known firmware version");
   for (const w of plan.warnings) log(`warning: ${w}`);
+  requirePermissive(dev);
+  const legacy = opts.replaceNatartos ? await detectLegacy(dev) : null;
+  // natartos never starts by itself (no init script); a running one was started from a shell
+  if (legacy?.running) throw new Error("natartos is running on the goggles; restart them, then try again");
   const before = await status(dev);
 
   opts.step?.("prepare");

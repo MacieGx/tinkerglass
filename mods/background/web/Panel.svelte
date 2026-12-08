@@ -11,7 +11,7 @@
   // picture read from the goggles.
   import { app } from "#web/app.svelte.ts";
   import { dataPath } from "#core/goggles.ts";
-  import type { Manifest } from "#core/manifest.ts";
+  import type { Manifest } from "#core/mod/manifest.ts";
   import { toScreenJpeg } from "./image.ts";
 
   const MINE = "My picture", STOCK = "DJI picture";

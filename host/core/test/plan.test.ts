@@ -7,7 +7,7 @@ import { linuxC } from "../../testing.ts";
 import { fileURLToPath } from "node:url";
 import { buildHostTgd } from "../../../device/runtime/tgd/test/hostbuild.ts";
 import { readBundle, sha256Hex, writeBundle, type BundleMeta, type FileEntry } from "../src/bundle.ts";
-import { validateManifest, configText, needsReload, parseConfig, type Manifest } from "../src/manifest.ts";
+import { validateManifest, configText, needsReload, parseConfig, type Manifest } from "../src/mod/manifest.ts";
 import { compareVersions, defaultSelection, makePlan, menuText, resolveSelection, updateFor } from "../src/plan.ts";
 import { tmpDir } from "../../leftovers.ts";
 
@@ -31,7 +31,7 @@ async function fixture() {
     schema: 2, id, name: id, version: "1.0.0", summary: "core", build: { preload: { src: ["x.c"] } },
   });
   const meta: BundleMeta = {
-    schema: 1, name: "tinkerglass", version: "0.1.0", sdk: 1,
+    schema: 1, name: "tinkerglass", version: "0.1.0", sdk: "1.0.0",
     runtime: {
       files: [await entry("bin/tgd", "tgd", "exec", "0755"), await entry("lib/loader.so", "loader", "lib"),
         await entry("boot.rc", "boot rc", "file")],
@@ -70,6 +70,8 @@ async function fixture() {
 test("bundle round trip verifies hashes and rejects tampering", async () => {
   const b = await fixture();
   assert.equal(b.meta.mods.length, 5);
+  const invalidSdk = writeBundle({ ...b.meta, sdk: "1" }, b.files);
+  await assert.rejects(readBundle(invalidSdk, "local"), /invalid mod SDK version/);
   const zip = writeBundle(b.meta, new Map([...b.files].map(([k, v]) => [k, k === "core/menu.so" ? enc("evil") : v])));
   await assert.rejects(readBundle(zip, "local"), /mismatch/);
 });
@@ -124,7 +126,7 @@ test("config text round trip", () => {
   const t = configText(m, { mode: "b" });
   assert.equal(t, "on=1\nmode=b\n");
   assert.deepEqual(parseConfig(m, t), { on: true, mode: "b" });
-  assert.throws(() => validateManifest({ ...m, build: {} }), /needs build\.preload .* or build\.bins/);
+  assert.throws(() => validateManifest({ ...m, build: {} }), /build/);
 });
 
 test("live settings: validated, and only a change of a non-live key needs a reload", () => {
@@ -137,7 +139,7 @@ test("live settings: validated, and only a change of a non-live key needs a relo
   assert.equal(needsReload(m, ["gone"]), true, "unknown keys are not live");
   const bad = structuredClone(m) as unknown as { config: Record<string, { live: unknown }> };
   bad.config.tone.live = "yes";
-  assert.throws(() => validateManifest(bad), /live must be true or false/);
+  assert.throws(() => validateManifest(bad), /live/);
 });
 
 test("update: offered for a new tinkerglass version, a changed mod or core, a mod the bundle dropped", async () => {

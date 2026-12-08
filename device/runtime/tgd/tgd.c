@@ -491,7 +491,7 @@ int main(int argc, char **argv) {
         tgc_log('I', "journal", "%s", msg);
         return ok();
     }
-    if (!strcmp(c, "version")) { printf("{\"ok\":true,\"tgd\":\"%s\",\"sdk\":%d}\n", TG_BUILD_VERSION, TG_SDK); return 0; }
+    if (!strcmp(c, "version")) { printf("{\"ok\":true,\"tgd\":\"%s\",\"sdk\":\"%s\"}\n", TG_BUILD_VERSION, TG_SDK_VERSION); return 0; }
     usage();
     return 2;
 }

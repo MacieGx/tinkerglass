@@ -2,7 +2,8 @@
 // the generated menu file. Pure (no device access), shared by web and CLI.
 import { sha256Hex, type Bundle, type BundleMod, type FileEntry } from "./bundle.ts";
 import { device } from "./contract.ts";
-import { dirName, isCore, modRoot, preloadPath } from "./manifest.ts";
+import { dirName, isCore, isExperimental, modMaturity, modRoot, preloadPath, supportsFirmware } from "./mod/manifest.ts";
+import { satisfies, valid } from "semver";
 
 /** Core modules in preload order. */
 export const CORE_ORDER = ["core.display", "core.menu"];
@@ -17,9 +18,11 @@ export interface Resolved {
   warnings: string[];
 }
 
-/** Add required modules, reject conflicts and unknown ids, warn about firmware. */
+/** Schema 2 adds required modules; schema 3 validates the selected set. */
 export function resolveSelection(bundle: Bundle, wanted: string[], firmware: string | null): Resolved {
+  if (valid(bundle.meta.sdk) !== bundle.meta.sdk) throw new Error(`invalid mod SDK version ${bundle.meta.sdk}`);
   const byId = new Map(bundle.meta.mods.map((m) => [m.manifest.id, m]));
+  if (byId.size !== bundle.meta.mods.length) throw new Error("duplicate mod id in bundle");
   const chosen = new Set<string>(bundle.meta.mods.filter((m) => isCore(m.manifest.id)).map((m) => m.manifest.id));
   const warnings: string[] = [];
   const add = (id: string, why: string) => {
@@ -27,17 +30,46 @@ export function resolveSelection(bundle: Bundle, wanted: string[], firmware: str
     const m = byId.get(id);
     if (!m) throw new Error(`${why}: no mod "${id}" in this bundle`);
     chosen.add(id);
-    for (const r of m.manifest.requires ?? []) add(r, `${id} requires ${r}`);
+    if (m.manifest.schema === 2)
+      for (const r of m.manifest.requires ?? []) add(r, `${id} requires ${r}`);
   };
   for (const id of wanted) add(id, "selection");
-  for (const id of chosen)
-    for (const c of byId.get(id)!.manifest.conflicts ?? [])
-      if (chosen.has(c)) throw new Error(`${id} conflicts with ${c}; choose one`);
+  for (const id of chosen) {
+    const m = byId.get(id)!.manifest;
+    if (m.schema === 2) {
+      for (const c of m.conflicts ?? [])
+        if (chosen.has(c)) throw new Error(`${id} conflicts with ${c}; choose one`);
+      continue;
+    }
+    if (!satisfies(bundle.meta.sdk, m.sdk))
+      throw new Error(`${id} requires mod SDK ${m.sdk}; selected ${bundle.meta.sdk}`);
+    for (const [required, range] of Object.entries(m.requires ?? {})) {
+      if (!chosen.has(required)) throw new Error(`${id} requires ${required} ${range}; select it first`);
+      const version = byId.get(required)!.manifest.version;
+      if (!valid(version) || !satisfies(version, range))
+        throw new Error(`${id} requires ${required} ${range}; selected ${version}`);
+    }
+    for (const [conflict, range] of Object.entries(m.conflicts ?? {})) {
+      if (!chosen.has(conflict)) continue;
+      const version = byId.get(conflict)!.manifest.version;
+      if (!valid(version)) throw new Error(`${conflict}: invalid SemVer version ${version}`);
+      if (satisfies(version, range)) throw new Error(`${id} conflicts with ${conflict} ${version} (${range})`);
+    }
+  }
   const mods = [...chosen].map((id) => byId.get(id)!);
   for (const m of mods) {
-    const fw = m.manifest.firmware;
-    if (fw && firmware && !fw.includes(firmware))
-      warnings.push(`${m.manifest.name} was tested on firmware ${fw.join(", ")}, not ${firmware}`);
+    if (modMaturity(m.manifest) === "eol") warnings.push(`${m.manifest.name} is end-of-life and no longer maintained`);
+    if (m.manifest.schema === 3) {
+      if (firmware === null)
+        warnings.push(`${m.manifest.name}: platform/firmware compatibility cannot be checked without a firmware version`);
+      else if (!supportsFirmware(m.manifest, device.platform, firmware))
+        throw new Error(`${m.manifest.name} is not compatible with ${device.platform} firmware ${firmware}; supported: ${
+          Object.entries(m.manifest.platforms).map(([platform, range]) => `${platform} ${range}`).join(", ")}`);
+    } else {
+      const fw = m.manifest.firmware;
+      if (fw && firmware && !fw.includes(firmware))
+        warnings.push(`${m.manifest.name} was tested on firmware ${fw.join(", ")}, not ${firmware}`);
+    }
   }
   return { mods, warnings };
 }
@@ -165,7 +197,7 @@ export async function makePlan(bundle: Bundle, sel: Selection, firmware: string 
 /** Default selection: every non-experimental mod marked default. */
 export function defaultSelection(bundle: Bundle): string[] {
   return bundle.meta.mods
-    .filter((m) => !isCore(m.manifest.id) && m.manifest.default && !m.manifest.experimental)
+    .filter((m) => !isCore(m.manifest.id) && m.manifest.default && !isExperimental(m.manifest) && modMaturity(m.manifest) !== "eol")
     .map((m) => m.manifest.id);
 }
 

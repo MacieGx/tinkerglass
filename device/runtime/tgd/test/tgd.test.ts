@@ -62,7 +62,7 @@ const sha = (b: Buffer | string) => createHash("sha256").update(b).digest("hex")
 interface StageFile { path: string; data: string; mode?: string; label?: string }
 
 /** Write a stage dir and return its device path. */
-function stage(r: Root, opts: { version?: string; rc?: boolean; extra?: string[]; files?: StageFile[]; corrupt?: string; hub?: string; link?: string } = {}) {
+function stage(r: Root, opts: { version?: string; sdk?: string; rc?: boolean; extra?: string[]; files?: StageFile[]; corrupt?: string; hub?: string; link?: string } = {}) {
   const st = join(r.dir, "data/tinkerglass/stage");
   rmSync(st, { recursive: true, force: true });
   const files: StageFile[] = opts.files ?? [
@@ -76,7 +76,7 @@ function stage(r: Root, opts: { version?: string; rc?: boolean; extra?: string[]
   if (opts.hub !== undefined) files.push({ path: "core/bin/tinkerglass_hub", data: opts.hub, mode: "0755", label: "exec" });
   if (opts.link !== undefined) files.push({ path: "core/bin/tinkerglass_link", data: opts.link, mode: "0755", label: "exec" });
   const lines = ["tinkerglass-index 1", `version ${opts.version ?? "0.1.0"}`];
-  lines.push(`id ${sha(files.map((f) => f.path + f.data).join()).slice(0, 8)}`, "sdk 1");
+  lines.push(`id ${sha(files.map((f) => f.path + f.data).join()).slice(0, 8)}`, `sdk ${opts.sdk ?? "1.0.0"}`);
   for (const f of files) {
     const p = join(st, "files", f.path);
     mkdirSync(dirname(p), { recursive: true });
@@ -179,6 +179,14 @@ describe("commit", () => {
     assert.equal(s.installed, true);
     assert.equal(s.version, "0.1.0");
     assert.equal(s.vendor_ro, true);
+  });
+
+  test("refuses an index built for a different SDK version", () => {
+    const r = makeRoot();
+    const res = tgd(r, "commit", stage(r, { sdk: "1.1.0" }));
+    assert.equal(res.ok, false);
+    assert.match(String(res.error), /index SDK 1\.1\.0, runtime SDK 1\.0\.0/);
+    assert.ok(!existsSync(join(r.dir, "vendor/tinkerglass")));
   });
 
   test("refuses a staged file with the wrong hash and changes nothing", () => {
