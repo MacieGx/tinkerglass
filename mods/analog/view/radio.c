@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "radio.h"
+#include "alog.h"
 #include "tg_contract.h"
 #include <dirent.h>
 #include <errno.h>
@@ -138,7 +139,7 @@ static int attach(int quiet) {
         close(R.fd);
         R.fd = -1;
     }
-    if (!quiet) fprintf(stderr, "radio: %s\n", why);
+    if (!quiet) alog_say("radio", "%s", why);
     return -1;
 }
 
@@ -210,7 +211,7 @@ int radio_open(void) {
     R.buf = malloc((size_t)URBS * RADIO_FRAME);
     R.ring = malloc(RING * sizeof *R.ring);
     R.gain_ok = gain_known();
-    if (!R.gain_ok) fprintf(stderr, "radio: unknown firmware, the gain stays automatic\n");
+    if (!R.gain_ok) alog_say("radio", "unknown firmware, the gain stays automatic");
     else R.gain_want = 0;
     if (R.buf && R.ring) return 0;
     release();
@@ -307,6 +308,7 @@ static int take_frame(unsigned bytes) {
     R.st.frames++;
     if (full) R.st.overruns++;
     else { R.wr++; pthread_cond_signal(&R.cv); }
+    if (R.wr - R.rd > R.st.ring_max) R.st.ring_max = R.wr - R.rd;
     pthread_mutex_unlock(&R.mu);
     return 0;
 }
@@ -320,7 +322,15 @@ static int chunk(const req_t *q, const req_t *next) {
     const unsigned bytes = IQP_STATUS_N(r.status) + (unsigned)sizeof(struct iqp_frame_hdr);
     if (bytes > RADIO_FRAME || (next && ask(next) < 0)) return -1;
     for (uint32_t i = 0; i < q->a[0]; i++) if (take_frame(bytes) < 0) return -1;
-    return read_exact(&st, sizeof st) < 0 || st.magic != IQP_STATS_MAGIC ? -1 : 0;
+    if (read_exact(&st, sizeof st) < 0 || st.magic != IQP_STATS_MAGIC) return -1;
+    pthread_mutex_lock(&R.mu);
+    R.st.hook_pauses += st.pauses; R.st.hook_paused += st.paused; R.st.hook_lost += st.lost;
+    R.st.hook_samples += st.samples; R.st.hook_frames += st.frames;
+    R.st.pack_cycles += (uint64_t)st.pack_cycles_hi << 32 | st.pack_cycles_lo; R.st.usb_cycles += (uint64_t)st.usb_cycles_hi << 32 | st.usb_cycles_lo;
+    R.st.hook_ticks += st.ticks; R.st.hook_cycles += (uint64_t)st.ticks * st.cycles_per_tick;
+    if (st.max_backlog > R.st.backlog_max) R.st.backlog_max = st.max_backlog;
+    pthread_mutex_unlock(&R.mu);
+    return 0;
 }
 
 /* ---- gain ----
@@ -444,11 +454,12 @@ static void *reader(void *arg) {
         queue_stop();
         if (r == 0) break;
         if (R.st.frames - before > 500) tries = 0;
-        const int over = __atomic_load_n(&R.stop, __ATOMIC_ACQUIRE) || tries >= 3;
+        const int stopping = __atomic_load_n(&R.stop, __ATOMIC_ACQUIRE), over = stopping || tries >= 3;
         pthread_mutex_lock(&R.mu);
         if (over) R.st.failed = 1;
         else R.st.restarts++;
         pthread_mutex_unlock(&R.mu);
+        alog("stream", "%s tries=%d frames_before=%u", stopping ? "broke_at_stop" : over ? "failed" : "restart", tries, (unsigned)(R.st.frames - before));
         if (over) break;
         usleep(300000);                 /* the hook gives up on the broken transfer */
         uint8_t junk[16384];
@@ -490,6 +501,13 @@ void radio_done(void) {
 
 void radio_stats(radio_stats_t *s) { pthread_mutex_lock(&R.mu); *s = R.st; pthread_mutex_unlock(&R.mu); }
 
+void radio_stats_take(radio_stats_t *s) {
+    pthread_mutex_lock(&R.mu);
+    *s = R.st;
+    R.st.backlog_max = R.st.ring_max = 0;
+    pthread_mutex_unlock(&R.mu);
+}
+
 void radio_stop(void) {
     if (!R.running) return;
     __atomic_store_n(&R.stop, 1, __ATOMIC_RELEASE);
@@ -500,8 +518,8 @@ void radio_stop(void) {
 void radio_close(void) {
     if (R.fd < 0) return;
     radio_stop();
-    if (R.gain_ok && gain_set_idle(RADIO_GAIN_NONE) < 0) fprintf(stderr, "radio: the stock gains were not restored\n");
+    if (R.gain_ok && gain_set_idle(RADIO_GAIN_NONE) < 0) alog_say("radio", "the stock gains were not restored");
     /* not back to O4's channels: it would link with an aircraft. Leaving analog restarts the radio anyway. */
-    if (command(CMD_TUNE, PARK, NULL) < 0) fprintf(stderr, "radio: its search did not leave the channel\n");
+    if (command(CMD_TUNE, PARK, NULL) < 0) alog_say("radio", "its search did not leave the channel");
     release();
 }

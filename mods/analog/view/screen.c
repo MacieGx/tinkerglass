@@ -2,6 +2,7 @@
 /* DJI's HAL as PC Display uses it (mods/pcdisplay/bridge/dispout.c and hwdec.c, which say where
  * each offset comes from), reduced to one NV12 plane fed from the CPU. */
 #include "screen.h"
+#include "alog.h"
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <pthread.h>
@@ -76,8 +77,8 @@ static struct {
 
 static int load(void) {
     void *h = dlopen("libduml_hal.so", RTLD_NOW | RTLD_GLOBAL);
-    if (!h) { fprintf(stderr, "screen: %s\n", dlerror()); return -1; }
-#define L(f, n) if (!(*(void **)&H.f = dlsym(h, n))) { fprintf(stderr, "screen: no %s\n", n); return -1; }
+    if (!h) { alog_say("screen", "%s", dlerror()); return -1; }
+#define L(f, n) if (!(*(void **)&H.f = dlsym(h, n))) { alog_say("screen", "no %s", n); return -1; }
     L(initialize, "duss_hal_initialize")
     L(device_open, "duss_hal_device_open")
     L(device_start, "duss_hal_device_start")
@@ -100,9 +101,9 @@ static int load(void) {
     static hal_dev_t devs[3];
     devs[0] = (hal_dev_t){ "/dev/ion0", dlsym(h, "duss_hal_attach_ion_mem"), dlsym(h, "duss_hal_detach_ion_mem"), NULL };
     devs[1] = (hal_dev_t){ "/dev/dji_display", dlsym(h, "duss_hal_attach_disp"), dlsym(h, "duss_hal_detach_disp"), NULL };
-    if (!devs[0].attach || !devs[1].attach) { fprintf(stderr, "screen: HAL devices missing\n"); return -1; }
+    if (!devs[0].attach || !devs[1].attach) { alog_say("screen", "HAL devices missing"); return -1; }
     int r = H.initialize(devs);
-    if (r) fprintf(stderr, "screen: HAL: %d\n", r);
+    if (r) alog_say("screen", "HAL: %d", r);
     return r ? -1 : 0;
 }
 
@@ -164,13 +165,13 @@ static int make_buffers(int w, int h) {
     uint32_t zero = 0;
     int r = H.device_open("/dev/ion0", &zero, &S.ion);
     if (!r) r = H.device_start(S.ion, &zero);
-    if (r) { fprintf(stderr, "screen: ion: %d\n", r); return -1; }
+    if (r) { alog_say("screen", "ion: %d", r); return -1; }
     const uint32_t stride = (uint32_t)(w + 255) & ~255u, size = (stride * (uint32_t)h * 3 / 2 + 4095) & ~4095u;
     for (int i = 0; i < BUFS; i++) {
         uint8_t *f = calloc(1, FRM_SIZE);
         void *va = NULL;
         if (!f || H.mem_alloc(S.ion, &PTR(f, FRM_MEM), size, 0x80, 0, 0) || H.mem_map(PTR(f, FRM_MEM), &va) || !va) {
-            fprintf(stderr, "screen: no memory for buffer %d\n", i); return -1;
+            alog_say("screen", "no memory for buffer %d", i); return -1;
         }
         U32(f, FRM_FMT) = FMT_NV12;
         U32(f, FRM_W) = (uint32_t)w; U32(f, FRM_H) = (uint32_t)h;
@@ -205,7 +206,7 @@ static void timing_open(void) {
     if (H.timing_get(S.disp, w)) return;
     memcpy(S.before, w, sizeof S.before);
     if (w[0] != NTSC[0] || w[1] != NTSC[1] || w[6] != NTSC[6]) {
-        fprintf(stderr, "screen: unknown timing: %u kHz, %u of %u, %u of %u\n", w[0], w[1], w[T_H], w[6], w[T_V]);
+        alog_say("screen", "unknown timing: %u kHz, %u of %u, %u of %u", w[0], w[1], w[T_H], w[6], w[T_V]);
         return;
     }
     /* near 59.94 Hz: DJI's, or ours from a run that was killed; 50 Hz with our blanking: ours. Else 100 Hz, the panel's own */
@@ -227,14 +228,14 @@ int screen_stop(int h, int v) {
 int screen_start(void) {
     int r = -1;
     for (int i = 0; i < 5 && (r = H.output(S.disp, 1)) != 0; i++) usleep(2000);
-    if (r) fprintf(stderr, "screen: the panel does not start again: %d\n", r);
+    if (r) alog_say("screen", "the panel does not start again: %d", r);
     return r ? -1 : 0;
 }
 
 int screen_open(int w, int h, int (*wait)(void)) {
     S.width = w;
     if (load() < 0 || make_buffers(w, h) < 0) return -1;
-    if (lease_take() < 0) { fprintf(stderr, "screen: no tinkerglass session, or another app has the screen\n"); return -1; }
+    if (lease_take() < 0) { alog_say("screen", "no tinkerglass session, or another app has the screen"); return -1; }
     uint32_t zero = 0;
     int r = H.device_open("/dev/dji_display", &zero, &S.dev);
     if (!r) r = H.display_open(S.dev, &S.disp, 0);
@@ -247,11 +248,11 @@ int screen_open(int w, int h, int (*wait)(void)) {
         r = 0;
         usleep(PLANE_MS * 1000);
     } while (1);
-    if (tries) fprintf(stderr, "screen: waited %.1f s for the video plane\n", tries * PLANE_MS / 1e3);
-    if (r || S.plane != VIDEO0) { fprintf(stderr, "screen: video plane: %d (in use?)\n", r); S.plane = -1; return -1; }
+    if (tries) alog_say("screen", "waited %.1f s for the video plane", tries * PLANE_MS / 1e3);
+    if (r || S.plane != VIDEO0) { alog_say("screen", "video plane: %d (in use?)", r); S.plane = -1; return -1; }
     blend_t b = { .enable = 1, .global_alpha = 1, .alpha = 255, .x = ((PANEL_W - w) / 2) & ~1, .y = ((PANEL_H - h) / 2) & ~1 };
     if ((r = H.blending_set(S.disp, S.plane, &b)) || (r = H.on_frame_cycle(S.disp, S.plane, on_pop, NULL))) {
-        fprintf(stderr, "screen: plane setup: %d\n", r); return -1;
+        alog_say("screen", "plane setup: %d", r); return -1;
     }
     timing_open();
     return 0;
@@ -280,7 +281,7 @@ int screen_push(screen_buf_t *sb) {
     pthread_mutex_unlock(&S.mu);
     int r = H.push_frame(S.disp, S.plane, b->fb);
     if (r) {
-        if (S.st.errors++ < 5) fprintf(stderr, "screen: push: %d\n", r);
+        if (S.st.errors++ < 5) alog_say("screen", "push: %d", r);
         screen_put_back(sb);
     }
     return r ? -1 : 0;

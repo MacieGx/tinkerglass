@@ -12,7 +12,12 @@
 #define _GNU_SOURCE
 #endif
 #include <dlfcn.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <time.h>
+#include <unistd.h>
 
+#include "files_lock.h"
 #include "record.h"
 #include "stock_ui.h"
 
@@ -22,12 +27,21 @@ enum { IDLE = 1, STARTING, RECORDING, STOPPING };       /* media_rec_record_stat
 static const tg_host *H;
 static struct { void *(*get)(void); int (*start)(void *), (*stop)(void *), (*state)(void *); } R;
 static volatile int g_ours;             /* started while analog */
+static volatile long long g_press_ms;   /* the last press of ours, for the log */
+static volatile int g_press_trigger;
 
 int record_wanted(int trigger, int long_press, int running)
 {
     if (long_press) return -1;          /* photo or video: there is only video */
     if (trigger == BY_MOTOR_UP || trigger == BY_MOTOR_OFF) return -1;   /* of no aircraft of ours */
     return !running;
+}
+
+static long long now_ms(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000;
 }
 
 static int state(void) { return R.get ? R.state(R.get()) : IDLE; }
@@ -40,6 +54,8 @@ int record_press(int trigger, int long_press)
     if (want < 0) return 1;
     int r = want ? R.start(R.get()) : R.stop(R.get());
     if (r == 0) g_ours = want;
+    g_press_trigger = trigger;
+    g_press_ms = now_ms();
     TG_LOG(H, r ? TG_WARN : TG_INFO, "recording: %s (trigger %d, was %d): %d", want ? "start" : "stop", trigger, s, r);
     return 1;
 }
@@ -53,8 +69,33 @@ void _ZN11GlassCoolie27handleRecordCaptureKeyEventEbh(void *self, _Bool long_pre
     if (!record_press(trigger, long_press) && real) real(self, long_press, trigger);
 }
 
+/* "state=recording by=press1": the recorder's state as it changes while analog runs, for the service's log
+ * (view/alog.h). A press within 5 s before it is the cause; else the stock UI or the recorder itself. */
+int record_state_text(char *out, size_t n, int state, long long since_press_ms, int trigger)
+{
+    static const char *const NAMES[] = { "?", "idle", "starting", "recording", "stopping" };
+    const char *name = state >= IDLE && state <= STOPPING ? NAMES[state] : NAMES[0];
+    if (since_press_ms >= 0 && since_press_ms < 5000) return snprintf(out, n, "state=%s by=press%d\n", name, trigger);
+    return snprintf(out, n, "state=%s by=stock\n", name);
+}
+
+static void note_state(int analog)
+{
+    static int seen;
+    static char path[128];
+    if (!analog || !R.get) { seen = 0; return; }
+    const int s = state();
+    if (s == seen) return;
+    seen = s;
+    char text[64];
+    if (!path[0]) snprintf(path, sizeof path, "%s/%s", TG_PATH_ANALOG_DIR, FILES_RECORDING);
+    record_state_text(text, sizeof text, s, g_press_ms ? now_ms() - g_press_ms : -1, g_press_trigger);
+    files_replace(path, text, strlen(text));
+}
+
 void record_step(int analog)
 {
+    note_state(analog);
     if (analog || !g_ours) return;
     g_ours = 0;
     if (record_runs()) TG_LOG(H, TG_INFO, "recording: stopped with analog: %d", R.stop(R.get()));

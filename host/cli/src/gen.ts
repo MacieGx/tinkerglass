@@ -72,6 +72,8 @@ export function genHeader(): string {
     else L.push(`#define TG_USB_${up(k)} ${typeof v === "number" ? v : str(v)}`);
   }
   L.push("");
+  for (const [k, v] of Object.entries(device.analog_log)) L.push(`#define TG_ANALOG_LOG_${up(k)} ${str(v)}`);
+  L.push("");
   L.push(...selinuxDefines(), "");
   L.push(`#define TG_SCREEN_W ${device.screen.w}`);
   L.push(`#define TG_SCREEN_H ${device.screen.h}`);

@@ -78,6 +78,10 @@ static inline int files_mode_locked(const char *path, int analog, int create)
 /* There while an O4 aircraft is armed (entry.c): nobody takes the radio then */
 #define FILES_FLYING "flying"
 
+/* The goggles' recorder as record.c sees it: "state=recording by=press" in one line, written when it changes; the service
+ * logs it (view/service.c) */
+#define FILES_RECORDING "recording"
+
 /* One whole line, or the file as it was: 0, -1 */
 static inline int cmd_append(const char *path, const char *line)
 {

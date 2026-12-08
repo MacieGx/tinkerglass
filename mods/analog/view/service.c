@@ -15,6 +15,7 @@
 #include <time.h>
 #include <unistd.h>
 #include "../files_lock.h"
+#include "alog.h"
 #include "load.h"
 #include "radio.h"
 #include "tg_contract.h"
@@ -31,7 +32,7 @@
 typedef enum { W_NOTHING, W_DIGITAL, W_VIEW, W_SCAN } what_t;
 typedef struct { what_t what; int mhz, common; char name[8]; } want_t;
 
-static struct { char cmd[300], status[300], scan[300], conf[300], radio[300], flying[300], lock[300], list[300]; } F;
+static struct { char cmd[300], status[300], scan[300], conf[300], radio[300], flying[300], lock[300], list[300], rec[300]; } F;
 
 static int64_t mono_ms(void) {
     struct timespec t;
@@ -40,12 +41,12 @@ static int64_t mono_ms(void) {
 }
 
 static void say(const char *f, ...) {
+    char t[256];
     va_list a;
     va_start(a, f);
-    fprintf(stderr, "service: ");
-    vfprintf(stderr, f, a);
-    fputc('\n', stderr);
+    vsnprintf(t, sizeof t, f, a);
     va_end(a);
+    alog_say("service", "%s", t);
 }
 
 static int put(const char *path, const char *text) {
@@ -126,14 +127,34 @@ static pid_t spawn(const char *self, const want_t *w) {
     return p;
 }
 
-static void finish(pid_t p) {
+static void finish(pid_t p, const char *why, int64_t since) {
     if (p <= 0) return;
+    const int64_t t0 = mono_ms();
     kill(p, SIGTERM);
-    for (int64_t end = mono_ms() + QUIT_MS; mono_ms() < end; usleep(10000)) if (waitpid(p, NULL, WNOHANG) == p) return;
+    for (int64_t end = t0 + QUIT_MS; mono_ms() < end; usleep(10000))
+        if (waitpid(p, NULL, WNOHANG) == p) {
+            alog("child", "stop why=%s ran_ms=%d stop_ms=%d forced=0", why, (int)(t0 - since), (int)(mono_ms() - t0));
+            return;
+        }
     say("pid %d does not stop; killing it", (int)p);
     kill(p, SIGKILL);
     waitpid(p, NULL, 0);
+    alog("child", "stop why=%s ran_ms=%d stop_ms=%d forced=1", why, (int)(t0 - since), (int)(mono_ms() - t0));
 }
+
+/* What the preload says about the goggles' recorder (record.c), as a line when it changes */
+static void rec_poll(void) {
+    static struct timespec at;
+    static off_t size = -1;
+    struct stat st;
+    char b[128];
+    if (stat(F.rec, &st) != 0) return;
+    if (st.st_size == size && st.st_mtim.tv_sec == at.tv_sec && st.st_mtim.tv_nsec == at.tv_nsec) return;
+    size = st.st_size; at = st.st_mtim;
+    if (get(F.rec, b, sizeof b) > 0) alog("rec", "%s", b);
+}
+
+static const char *what_name(what_t w) { return w == W_VIEW ? "view" : w == W_SCAN ? "scan" : w == W_DIGITAL ? "digital" : "none"; }
 
 static int64_t status_age(int64_t since) {      /* ms since the child wrote it, or since it started */
     struct stat st;
@@ -176,9 +197,10 @@ int service(const char *dir, const char *self, const char *hook, volatile int *s
     want_t want = { .what = W_NOTHING }, now = want;
     pid_t child = 0;
     int fails = 0, rc = 0, paused = 0, taken, unfit = 0;         /* unfit: the last load failed */
+    const char *why = "stop";           /* what ended the loop */
     int64_t since = 0;
     struct { char *p; const char *n; } names[] = { { F.cmd, "analog.cmd" }, { F.status, "analog.status" },
-        { F.scan, "scan-results.txt" }, { F.conf, "analog.conf" }, { F.radio, SERVICE_RADIO }, { F.flying, FILES_FLYING }, { F.lock, SERVICE_LOCK }, { F.list, SERVICE_LIST } };
+        { F.scan, "scan-results.txt" }, { F.conf, "analog.conf" }, { F.radio, SERVICE_RADIO }, { F.flying, FILES_FLYING }, { F.lock, SERVICE_LOCK }, { F.list, SERVICE_LIST }, { F.rec, FILES_RECORDING } };
     for (unsigned i = 0; i < sizeof names / sizeof *names; i++) snprintf(names[i].p, sizeof F.cmd, "%s/%s", dir, names[i].n);
 
     const int lock = open(F.lock, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
@@ -188,23 +210,33 @@ int service(const char *dir, const char *self, const char *hook, volatile int *s
         if (lock >= 0) close(lock);
         return 0;
     }
+    const int64_t born = mono_ms();
     taken = same_boot();                /* by a service that was killed: its child may still be there */
+    alog("service", "start pid=%d wall=%ld taken=%d", (int)getpid(), (long)time(NULL), taken);
     if (!taken) unlink(F.radio);
 
     while (!*stop) {
         log_cap(STDERR_FILENO, TG_LIMIT_LOG_BYTES);
-        if (take(&want)) { fails = 0; say("asked for %s", want.what == W_VIEW ? want.name : want.what == W_SCAN ? "a search" : "digital"); now.what = W_NOTHING; }
-        if (want.what == W_DIGITAL || want.what == W_NOTHING) break;
+        rec_poll();
+        if (take(&want)) {
+            fails = 0;
+            fprintf(stderr, "service: asked for %s\n", want.what == W_VIEW ? want.name : want.what == W_SCAN ? "a search" : "digital");
+            alog("cmd", "want=%s name=%s mhz=%d common=%d", what_name(want.what), want.what == W_VIEW ? want.name : "-", want.mhz, want.common);
+            now.what = W_NOTHING;
+        }
+        if (want.what == W_DIGITAL || want.what == W_NOTHING) { why = "digital"; break; }
 
         if (want.what == W_VIEW && list_open()) {
-            if (child || !paused) { finish(child); child = 0; now.what = W_NOTHING; state("paused"); }
+            if (child || !paused) { finish(child, "pause", since); child = 0; now.what = W_NOTHING; state("paused"); }
+            if (!paused) alog("pause", "state=on");
             paused = 1;
             usleep(POLL_MS * 1000);
             continue;
         }
+        if (paused) alog("pause", "state=off");
         paused = 0;
         if (now.what == W_NOTHING) {
-            finish(child);
+            finish(child, "retarget", since);
             child = 0;
             state("starting");
             const int stock = !taken;
@@ -212,42 +244,51 @@ int service(const char *dir, const char *self, const char *hook, volatile int *s
             if ((stock || unfit) && access(F.flying, F_OK) == 0) {
                 say("an O4 aircraft is armed: the radio stays with it");
                 forget_mode();
+                why = "flying";
                 break;
             }
-            if (ours() < 0) { say("%s: %s", F.radio, strerror(errno)); rc = 1; break; }
+            if (ours() < 0) { say("%s: %s", F.radio, strerror(errno)); rc = 1; why = "radio_file"; break; }
             taken = 1;
-            if (stock || unfit || fails >= 2 || !radio_hooked()) {
-                say("loading the radio");
-                if ((unfit = radio_load(hook, stop) < 0)) {
-                    if (*stop) break;
-                    if (++fails >= MAX_FAILS) { rc = 1; break; }
+            const int hooked = !(stock || unfit || fails >= 2) && radio_hooked();
+            if (!hooked) {
+                fprintf(stderr, "service: loading the radio\n");
+                alog("load_start", "why=%s strikes=%d", stock ? "stock" : unfit ? "unfit" : fails >= 2 ? "repeat" : "unhooked", fails);
+                const int64_t t0 = mono_ms();
+                unfit = radio_load(hook, stop) < 0;
+                alog("loaded", "ok=%d ms=%d", !unfit, (int)(mono_ms() - t0));
+                if (unfit) {
+                    if (*stop) { why = "stop"; break; }
+                    if (++fails >= MAX_FAILS) { rc = 1; why = "load_failed"; break; }
                     continue;
                 }
             }
             if (want.what == W_SCAN) state("searching");
-            if ((child = spawn(self, &want)) < 0) { child = 0; rc = 1; break; }
+            if ((child = spawn(self, &want)) < 0) { child = 0; rc = 1; why = "spawn"; break; }
             now = want;
             since = mono_ms();
+            alog("child", "start what=%s name=%s mhz=%d pid=%d", what_name(now.what), now.what == W_VIEW ? now.name : "-", now.mhz, (int)child);
         }
         int st;
         if (child && waitpid(child, &st, WNOHANG) == child) {
             child = 0;
+            alog("child", "end what=%s code=%d sig=%d ran_ms=%d", what_name(now.what), WIFEXITED(st) ? WEXITSTATUS(st) : -1, WIFSIGNALED(st) ? WTERMSIG(st) : 0, (int)(mono_ms() - since));
             if (now.what == W_SCAN && WIFEXITED(st) && WEXITSTATUS(st) == 0) state("searched");     /* and wait for the choice */
             else {
                 if (mono_ms() - since > STEADY_MS) fails = 0;
                 fails++;
                 if (WIFSIGNALED(st)) say("the %s died of signal %d (%d)", now.what == W_VIEW ? "picture" : "search", WTERMSIG(st), fails);
                 else say("the %s ended with %d (%d)", now.what == W_VIEW ? "picture" : "search", WEXITSTATUS(st), fails);
-                if (fails >= MAX_FAILS) { rc = 1; break; }
+                if (fails >= MAX_FAILS) { rc = 1; why = "child_failed"; break; }
                 now.what = W_NOTHING;
             }
         } else if (child && now.what == W_VIEW && status_age(since) > STALE_MS) {
             say("the picture hangs");
+            alog("child", "hang ran_ms=%d status_age_ms=%d", (int)(mono_ms() - since), (int)status_age(since));
             kill(child, SIGKILL);       /* seen as died in the next round */
         }
         usleep(POLL_MS * 1000);
     }
-    finish(child);
+    finish(child, why, since);
     if (taken && unfit && access(F.flying, F_OK) == 0) say("the radio is put back once the aircraft is disarmed");    /* entry.c sees to it */
     else if (taken) {
         say(rc ? "giving up, back to digital" : "back to digital");
@@ -256,6 +297,7 @@ int service(const char *dir, const char *self, const char *hook, volatile int *s
     }
     if (rc) forget_mode();
     state(rc ? "failed" : "digital");
+    alog("service", "end why=%s rc=%d ran_s=%d", why, rc, (int)((mono_ms() - born) / 1000));
     close(lock);
     return rc;
 }

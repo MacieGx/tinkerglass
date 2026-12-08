@@ -3,6 +3,7 @@
 #include <string.h>
 #define SERVICE_MS(x) ((x) / 20 + 1)
 #include "../view/service.c"
+#include "../view/alog.c"
 #include <pthread.h>
 #include <sys/resource.h>
 
@@ -62,6 +63,74 @@ static int child(int argc, char **argv) {
 
 #define R5 "set-mode analog band R ch 5 freq 5806\n"
 #define R6 "set-mode analog band R ch 6 freq 5843\n"
+
+/* The structured log, from a fresh file */
+static void log_fresh(void) {
+    char p[128];
+    snprintf(p, sizeof p, "%s/analog.log", g_dir);
+    unlink(p);
+    alog_init("svc", p);
+}
+static int logged(const char *text) {
+    static char b[16384];
+    char p[128];
+    snprintf(p, sizeof p, "%s/analog.log", g_dir);
+    return get(p, b, sizeof b) >= 0 && strstr(b, text) != NULL;
+}
+static int logged_soon(const char *text) { for (int i = 0; i < 400; i++, usleep(5000)) if (logged(text)) return 1; return 0; }
+
+static void log_tells_the_story(void) {
+    char p[128];
+    log_fresh();
+    start(R5, "good");
+    CHECK(until("analog.status", "name=R5"));
+    file("analog.cmd", R6);
+    CHECK(until("analog.status", "name=R6"));
+    file("recording", "state=recording by=press1\n");
+    CHECK(logged_soon(" rec state=recording by=press1"));
+    snprintf(p, sizeof p, "%s/%s", g_dir, SERVICE_LIST);
+    int fd = open(p, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+    CHECK(flock(fd, LOCK_EX) == 0 && logged_soon(" pause state=on"));
+    close(fd);
+    CHECK(logged_soon(" pause state=off"));
+    end();
+    gone("recording");
+    CHECK(logged(" svc service start pid="));
+    CHECK(logged(" svc cmd want=view name=R5 mhz=5806 common=0"));
+    CHECK(logged(" svc load_start why=stock strikes=0"));
+    CHECK(logged(" svc loaded ok=1 ms="));
+    CHECK(logged(" svc child start what=view name=R5 mhz=5806 pid="));
+    CHECK(logged(" svc child stop why=retarget ran_ms="));
+    CHECK(logged(" svc cmd want=view name=R6 mhz=5843 common=0"));
+    CHECK(logged(" svc child stop why=pause ran_ms="));
+    CHECK(logged(" svc child stop why=stop ran_ms="));
+    CHECK(logged(" svc service end why=stop rc=0 ran_s="));
+    CHECK(!logged("error") && !logged("fail") && !logged("refus") && !logged("cannot") && !logged("warn") && !logged("weak") && !logged("stale") && !logged("retry"));   /* the console colours those lines */
+}
+
+static void log_tells_why_it_gave_up(void) {
+    log_fresh();
+    start(R5, "crash");
+    pthread_join(T, NULL);
+    CHECK(logged(" svc child end what=view code=-1 sig=11 ran_ms="));
+    CHECK(logged(" svc service end why=child_failed rc=1"));
+    log_fresh();
+    g_load_fails = 100;
+    start(R5, "good");
+    pthread_join(T, NULL);
+    CHECK(logged(" svc loaded ok=0 ms=") && logged(" svc service end why=load_failed rc=1"));
+    g_load_fails = 0;
+    log_fresh();
+    start(R5, "hang");
+    CHECK(logged_soon(" svc child hang ran_ms="));
+    end();
+    log_fresh();
+    file("flying", "");
+    start(R5, "good");
+    pthread_join(T, NULL);
+    gone("flying");
+    CHECK(logged(" svc service end why=flying rc=0"));
+}
 
 static void log_stays_small(void) {
     char p[128];
@@ -336,6 +405,7 @@ int main(int argc, char **argv) {
     giving_up_keeps_unknown_keys();
     log_stays_small(); log_stays_small_while_viewing(); linked_radio_is_loaded_again(); no_command_is_lost(); half_a_command_is_taken_back(); giving_up_spares_a_newer_choice(); an_armed_aircraft_keeps_its_radio(); nor_is_it_taken_by_a_second_try(); commands(); view_retune_leave(); search_then_choose(); crashes_end_in_digital(); hang_is_restarted();
     stop_always_restores(); radio_that_does_not_load(); after_a_killed_service(); only_one(); list_gets_the_plane();
+    log_tells_the_story(); log_tells_why_it_gave_up();
     char c[100];
     snprintf(c, sizeof c, "rm -rf %s", g_dir);
     if (system(c) != 0) fails++;

@@ -30,6 +30,17 @@ static double now(void) {
 
 int main(int argc, char **argv) {
     fm_cvbs_init(&d, 15360000, 1);
+    signal_line(0, 1);
+    d.burst_vote = 0;
+    for (int j = 0; j < 12; j++) {
+        for (int k = d.burst_s0[0]; k < d.burst_s0[0] + d.burst_n[0]; k++) line[k] = -line[k];
+        d.line_ctr++;
+        decode_scanline(&d, line, CVBS_LINE_MAX, 0);
+        if (d.line_color[10] != CVBS_BURST_PENDING || d.color_locked || d.line_burst[10] < 0.5f || d.line_perr[10] != -128) {
+            fprintf(stderr, "incoherent NTSC burst: verdict %u\n", d.line_color[10]);
+            return 1;
+        }
+    }
     for (int pal = 0; pal <= 1; pal++) for (int level = 0; level < 5; level++) {
         const float span = .04f * (1 << level);
         signal_line(pal, span);

@@ -172,6 +172,11 @@
       "video": 3
     }
   },
+  "analog_log": {
+    "file": "analog.log",
+    "lines_per_min": 120,
+    "summary_s": 5
+  },
   "screen": {
     "w": 1920,
     "h": 1080

@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "alog.h"
 #include "fm_cvbs_demod.h"
 #include "radio.h"
 
@@ -86,7 +87,9 @@ static int video(int mhz, int gain, double *offset) {
 int scan(const char *path, int common, const volatile int *stop) {
     static spot_t s[SCAN_BANDS * 8];
     int n = 0, hits[TRIES], nhits = 0;
-    if (radio_open() < 0) return -1;
+    const uint64_t t0 = now_us();
+    alog("scan", "start mode=%s", common ? "common" : "all");
+    if (radio_open() < 0) { alog("scan", "end ok=0 why=radio_open"); return -1; }
     for (int b = 0; b < SCAN_BANDS; b++)
         for (int c = 0; c < 8; c++) {
             const int mhz = SCAN_MHZ[b][c];
@@ -121,12 +124,14 @@ int scan(const char *path, int common, const volatile int *stop) {
         const int is = lines > VIDEO_LINES && fabs(off) < 8;
         const int at = s[best].mhz + (is ? (int)lrint(off) : 0);
         fprintf(stderr, "scan: %d MHz level %.0f: %d lines, offset %+.1f%s\n", s[best].mhz, s[best].level, lines, off, is ? ", video" : "");
+        alog("scan_cand", "mhz=%d level=%.0f gain=%d lines=%d offset=%+.1f video=%d", s[best].mhz, s[best].level, gain, lines, off, is);
         if (is) hits[nhits++] = at;
         for (int i = 0; i < n; i++) if (i == best || (is && abs(s[i].mhz - at) <= SAME_MHZ)) s[i].tried = 1;
     }
     radio_close();
-    if (*stop) return -1;
-    if (!measured) { fprintf(stderr, "scan: the radio measured nothing\n"); return -1; }      /* the old results stay */
+    const int ms = (int)((now_us() - t0) / 1000);
+    if (*stop) { alog("scan", "end ok=0 why=stop ms=%d channels=%d measured=%d", ms, n, measured); return -1; }
+    if (!measured) { alog_say("scan", "the radio measured nothing"); alog("scan", "end ok=0 why=nothing ms=%d channels=%d", ms, n); return -1; }      /* the old results stay */
 
     char tmp[300];
     snprintf(tmp, sizeof tmp, "%s.tmp", path);
@@ -146,6 +151,7 @@ int scan(const char *path, int common, const volatile int *stop) {
             fprintf(f, "%c %d %d 0x%04x %.2f %d %d\n", SCAN_LETTER[b], c + 1, s[i].mhz, 2284 + s[i].mhz - 5470, s[i].level,
                     (int)lrint(20 * log10(s[i].level / 2047)) - SCAN_GAIN - 30, hit);
         }
-    const int ok = !ferror(f);
-    return fclose(f) == 0 && ok && rename(tmp, path) == 0 ? 0 : -1;
+    const int ok = !ferror(f), done = fclose(f) == 0 && ok && rename(tmp, path) == 0;
+    alog("scan", "end ok=%d ms=%d channels=%d measured=%d hits=%d noise=%.0f", done, ms, n, measured, nhits, noise);
+    return done ? 0 : -1;
 }

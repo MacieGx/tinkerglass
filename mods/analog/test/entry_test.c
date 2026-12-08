@@ -114,6 +114,17 @@ int main(void)
     CHECK(record_wanted(BY_QUICK_BAR, 0, 0) == 1 && record_wanted(BY_QUICK_BAR, 0, 1) == 0, "a press starts, the next one stops");
     CHECK(record_wanted(BY_RC, 0, 0) == 1, "the remote's button too");
     CHECK(record_wanted(BY_QUICK_BAR, 1, 0) == -1, "a long press (photo or video) does nothing");
+
+    /* the line the service logs when the recorder changes */
+    char rec[64];
+    record_state_text(rec, sizeof rec, RECORDING, 1200, BY_QUICK_BAR);
+    CHECK(!strcmp(rec, "state=recording by=press1\n"), "a press just before: by the press");
+    record_state_text(rec, sizeof rec, IDLE, 9000, BY_QUICK_BAR);
+    CHECK(!strcmp(rec, "state=idle by=stock\n"), "a press long ago: the recorder itself");
+    record_state_text(rec, sizeof rec, STARTING, -1, 0);
+    CHECK(!strcmp(rec, "state=starting by=stock\n"), "no press at all");
+    record_state_text(rec, sizeof rec, 42, -1, 0);
+    CHECK(!strcmp(rec, "state=? by=stock\n"), "a state we do not know");
     CHECK(record_wanted(BY_MOTOR_UP, 0, 0) == -1 && record_wanted(BY_MOTOR_OFF, 0, 1) == -1, "no aircraft's motors");
 
     /* ---- what the message box says ---- */

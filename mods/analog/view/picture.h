@@ -44,6 +44,7 @@ void field_lines_from_argb(field_t *f, const uint32_t *argb, int line0, int line
 typedef struct {
     int h;
     int burst, torn;                    /* the line before was torn; leaky count of them, in 1/256 */
+    unsigned torn_lines, held_lines;    /* since the start, for the log: torn lines; lines replaced by the last frame's */
     uint8_t held[2][FIELD_H];           /* times in a row; HOLD_MAX also while there is nothing to hold */
     uint8_t y[2][FIELD_H][FIELD_W], c[2][2][FIELD_H][FIELD_W / 2];      /* by field->lower */
 } calm_t;

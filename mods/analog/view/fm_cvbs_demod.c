@@ -1050,6 +1050,22 @@ static int noise_stretch(const int16_t *x, int n)
     return longest;
 }
 
+static uint8_t burst_verdict(fm_cvbs_demod_t *d, int pal, float rel2, float nominal, int have_prev, float coherence)
+{
+    const float floor2 = pal ? 0.3025f : BURST_MIN_REL * BURST_MIN_REL;
+    const int weak = rel2 <= floor2 * nominal * nominal;
+    const int strong = rel2 >= 4.0f * nominal * nominal;
+    if (!pal && have_prev) {
+        int v = d->burst_vote;
+        if (!weak && !strong && coherence >= BURST_COHERENT) d->burst_vote = v < BURST_VOTE_MAX ? v + 1 : v;
+        else d->burst_vote = v > 2 ? v - 2 : 0;
+    }
+    if (weak) return CVBS_BURST_WEAK;
+    if (strong) return CVBS_BURST_STRONG;
+    if (!pal && d->burst_vote < BURST_VOTES) return CVBS_BURST_PENDING;
+    return CVBS_BURST_LOCKED;
+}
+
 static void decode_scanline(fm_cvbs_demod_t *d, const int16_t *line, int avail, float frac)
 {
     const int is_pal = (d->detected_std == CVBS_STD_PAL);
@@ -1143,25 +1159,11 @@ static void decode_scanline(fm_cvbs_demod_t *d, const int16_t *line, int avail, 
         const float rel2 = amp2 * inv_video_span * inv_video_span;
         d->last_burst_amp = rel2;
 
-        /* Color killer. PAL: burst between 0.55x and 2x nominal amplitude. NTSC: what the FM link
-         * leaves of the burst is often well under half of nominal (an FPV camera's, over a receiver
-         * 10 MHz wide: 0.4x), which an amplitude floor of 0.55x switched off on nearly every line.
-         * Noise has no steady phase: the burst of consecutive lines has to agree, as it does in the
-         * free-running LO frame, for a few lines in a row before the line is colour. */
         const float nom = BURST_NOM[si];
-        int accept;
-        if (is_pal) {
-            accept = rel2 > 0.3025f * nom * nom && rel2 < 4.0f * nom * nom;
-        } else {
-            const int plausible = rel2 > BURST_MIN_REL * BURST_MIN_REL * nom * nom && rel2 < 4.0f * nom * nom;
-            if (have_prev) {
-                const int v = d->burst_vote;
-                d->burst_vote = (plausible && coh >= BURST_COHERENT) ? (v < BURST_VOTE_MAX ? v + 1 : v)
-                                                                      : (v > 2 ? v - 2 : 0);
-            }
-            accept = plausible && d->burst_vote >= BURST_VOTES;
-        }
-        if (accept) {
+        d->line_burst[y] = rel2 / (nom * nom);
+        d->line_perr[y] = -128;
+        d->line_color[y] = burst_verdict(d, is_pal, rel2, nom, have_prev, coh);
+        if (d->line_color[y] == CVBS_BURST_LOCKED) {
             if (is_pal) {
                 const float par = (d->line_ctr & 1u) ? -1.0f : 1.0f;
                 if (have_prev) {
@@ -1198,6 +1200,10 @@ static void decode_scanline(fm_cvbs_demod_t *d, const int16_t *line, int avail, 
             const float pr = mr * inv_m, pi_ = mi * inv_m;
             e_c = pr * d->lo_rot_c + pi_ * d->lo_rot_s;
             e_s = pi_ * d->lo_rot_c - pr * d->lo_rot_s;
+            if (!is_pal && have_prev) {
+                const float sn = (ai * mr - ar * mi) / (amp * mn + 1e-12f);
+                d->line_perr[y] = (int8_t)(sn > 1.0f ? 127 : sn < -1.0f ? -127 : (int)(sn * 127.0f));
+            }
 
             /* ACC: scale so that a nominal-amplitude burst gives unity chroma gain; this
              * also cancels FM deviation spread. */

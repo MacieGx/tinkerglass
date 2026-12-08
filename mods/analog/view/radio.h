@@ -16,7 +16,15 @@ typedef struct {
     union { struct iqp_frame_hdr h; uint8_t bytes[RADIO_FRAME]; } u;
 } radio_frame_t;
 
-typedef struct { uint32_t frames, overruns, restarts; int failed; } radio_stats_t;
+/* Counted since radio_start; backlog_max and ring_max since the last radio_stats_take */
+typedef struct {
+    uint32_t frames, overruns, restarts; int failed;
+    uint32_t hook_pauses, backlog_max, ring_max;
+    uint64_t hook_paused, hook_lost;        /* the hook's own counts, summed over its requests */
+    uint64_t hook_samples, hook_frames;     /* what it sent */
+    uint64_t pack_cycles, usb_cycles;       /* core cycles in its packer and in its USB writes (0 if the counter is stuck) */
+    uint64_t hook_ticks, hook_cycles;       /* RTOS ticks its requests took, and the core cycles in them (ticks * cycles_per_tick) */
+} radio_stats_t;
 
 int  radio_open(void);                  /* 0, or -1: no radio, or no hook in it */
 int  radio_hooked(void);                /* only looks */
@@ -34,6 +42,7 @@ void radio_gain(int db);
 radio_frame_t *radio_next(int timeout_ms);
 void radio_done(void);
 void radio_stats(radio_stats_t *s);
+void radio_stats_take(radio_stats_t *s);    /* as radio_stats, and the maxima start over */
 void radio_stop(void);                  /* stream off, the O4 search runs again */
 void radio_close(void);                 /* stop, and the stock channels back */
 uint64_t now_us(void);

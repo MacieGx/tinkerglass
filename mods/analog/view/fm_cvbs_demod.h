@@ -48,6 +48,12 @@ typedef enum {
     CVBS_STD_PAL  = 2    /* 625i / 50.00 Hz, 15625.00 Hz H-rate, 4.433619 MHz chroma */
 } cvbs_std_t;
 
+#define CVBS_BURST_NONE   0   /* not measured: colour off, or the line was not decoded */
+#define CVBS_BURST_LOCKED 1
+#define CVBS_BURST_WEAK   2
+#define CVBS_BURST_STRONG 3
+#define CVBS_BURST_PENDING 4
+
 typedef struct {
     /* Configuration */
     uint32_t sample_rate_hz;   /* e.g. 15360000 or 7680000 */
@@ -87,6 +93,12 @@ typedef struct {
     uint32_t fb[CVBS_OUT_W * CVBS_OUT_H_MAX];
     int      out_h;            /* 240 for NTSC, 288 for PAL */
     uint8_t  line_noise[288];  /* per line drawn: its longest stretch of noise, in 64 samples (4.2 us) */
+    /* Per line drawn, for the log: the colour burst's verdict (CVBS_BURST_*), its amplitude squared as a part of the nominal
+     * one, and for a locked NTSC line the angle between it and the two lines' mean as
+     * sin * 127 (-128: none). The decoder's owner clears them at a field's start. */
+    uint8_t  line_color[288];
+    float    line_burst[288];
+    int8_t   line_perr[288];
 
     /* Telemetry / lock diagnostics */
     uint32_t hsync_count;

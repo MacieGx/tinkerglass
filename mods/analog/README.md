@@ -90,6 +90,22 @@ In the mod's data folder (`analog_dir` in [contract/device.json](../../contract/
 
 `service.log` is in the mod’s run directory and is capped at 256 KiB.
 
+## Log
+
+The service, viewer and scanner append `seconds.milliseconds process tag key=value ...` to `run/analog/analog.log`. Time is monotonic; a `start` event includes `wall` (Unix seconds). `analog.log.1` is the preceding file; `run/` is cleared when the session starts. File size and per-process line quota come from [the contract](../../contract/device.json). `drop lines=N` counts lines omitted due to the quota. The preload writes recorder transitions to `recording` in the data folder; the service logs those as `rec` events.
+
+For a freeze, check the five-second summaries in order:
+
+| Tag | What to look for |
+|---|---|
+| `radio`, `ant` | Lost samples, gaps, stream restarts and backlog; antenna selection and levels. |
+| `dec` | Field rate and standard, sync, short fields, missing, torn and repaired lines. |
+| `col` | `locked`, `low`, `high`, `pending` are percentages of **measured** lines. Low means at or below the amplitude floor (0.2× nominal NTSC; 0.55× PAL), high means at or above 2×; pending means in range but without enough phase agreement for NTSC. `unmeasured` is a percentage of all lines. `burst` gives amplitude relative to nominal (p10/median/p90); `tenth` gives percent locked in each tenth from the top. `perr_deg` compares each accepted NTSC burst with the two-line mean. |
+| `perf` | Decoder/scaler time per field (`dec_ms`, `scale_ms`), total process CPU percent (100 is one core), queue depths, dropped fields and display errors. |
+| `pace` | `whole`, `follow` or `chase` mode, panel period/skew and the time between writing rows and showing them. `tears` counts batches that missed the timing margin, not confirmed visible tears. |
+
+`analog.status` provides the current `fields_s`, `dropped`, `no_buffer` and `late` counters. Once a summary is available it also contains `colour_lines`, `colour_unmeasured`, `burst_p10`, `burst_p50`, `burst_p90`, `colour_first`, `colour_last`, `colour_fields` and `perr_deg`. `session`, `child`, `pause`, `tune`, `sync`, `gain` and `scan` events locate these changes in time. `service.log` still contains the processes’ standard output and errors.
+
 ## The ANALOG row
 
 The class map is in [RE-aircraft-switch.md](RE-aircraft-switch.md). Three pointers in `libew_gls.so` are replaced from

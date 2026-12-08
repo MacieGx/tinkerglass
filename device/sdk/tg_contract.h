@@ -168,6 +168,10 @@
 #define TG_USB_PROTOCOLS_CONTROL1 2
 #define TG_USB_PROTOCOLS_VIDEO 3
 
+#define TG_ANALOG_LOG_FILE "analog.log"
+#define TG_ANALOG_LOG_LINES_PER_MIN 120
+#define TG_ANALOG_LOG_SUMMARY_S 5
+
 /* SELinux: physical addresses of the kernel's selinux_state (tried on any firmware), the
  * enforce byte's offset and the words that identify the struct */
 #define TG_SELINUX_STATE_COUNT 2
