@@ -53,8 +53,8 @@ function root(conf?: string, mods = bundle(background)) {
   mkdirSync(ver, { recursive: true });
   symlinkSync("v1", join(r, "vendor/tinkerglass/current"));
   writeFileSync(join(ver, "settings"), settingsText(mods));
-  for (const d of ["config", "run/display", "log"]) mkdirSync(join(r, "data/vendor/tinkerglass", d), { recursive: true });
-  if (conf) writeFileSync(join(r, "data/vendor/tinkerglass/config/background.conf"), conf);
+  for (const d of ["config", "run/display", "log"]) mkdirSync(join(r, "data/tinkerglass", d), { recursive: true });
+  if (conf) writeFileSync(join(r, "data/tinkerglass/config/background.conf"), conf);
   return r;
 }
 
@@ -66,8 +66,8 @@ function run(r: string, keys: string, dump?: string) {
   assert.equal(p.status, 0, p.stderr);
 }
 
-const conf = (r: string, id = "background") => readFileSync(join(r, `data/vendor/tinkerglass/config/${id}.conf`), "utf8");
-const reload = (r: string) => existsSync(join(r, "data/vendor/tinkerglass/run/reload.req"));
+const conf = (r: string, id = "background") => readFileSync(join(r, `data/tinkerglass/config/${id}.conf`), "utf8");
+const reload = (r: string) => existsSync(join(r, "data/tinkerglass/run/reload.req"));
 
 test("schema lines come from mod.json config (strings too, for the readers; the screen skips them)", () => {
   const named = validateManifest({
@@ -143,7 +143,7 @@ test("the note goes when its time is up, without a key; page, selection and valu
 test("a change that cannot be saved shows Not saved in red", () => {
   const r = root();
   // a directory where the file goes: the write fails, even for root (the container tests)
-  mkdirSync(join(r, "data/vendor/tinkerglass/config/background.conf"));
+  mkdirSync(join(r, "data/tinkerglass/config/background.conf"));
   const dir = mkdtempSync(join(TMP, "frames-"));
   run(r, "OK,RIGHT,TIMEOUT,BACK,BACK", join(dir, "f-%02d.ppm"));
   assert.equal(notePixels(join(dir, "f-03.ppm")), 0, "not the accent");
@@ -173,18 +173,18 @@ test("a long title ends before the note and inside the panel", () => {
 test("leaving without a change writes nothing and requests no reload", () => {
   const r = root();
   run(r, "OK,DOWN,BACK,BACK");
-  assert.ok(!existsSync(join(r, "data/vendor/tinkerglass/config/background.conf")));
+  assert.ok(!existsSync(join(r, "data/tinkerglass/config/background.conf")));
   assert.ok(!reload(r));
 });
 
 test("choices wrap around; the popup goes to core.display, which also answers screenshots", () => {
   const r = root("screensaver=My picture\n");
-  writeFileSync(join(r, "data/vendor/tinkerglass/run/display/screencap.req"), "4\n");
+  writeFileSync(join(r, "data/tinkerglass/run/display/screencap.req"), "4\n");
   run(r, "OK,DOWN,RIGHT,EXIT");
   assert.equal(conf(r), "screensaver=DJI pictures\n", "only the changed key is written");
-  assert.ok(existsSync(join(r, "data/vendor/tinkerglass/run/display/screencap.req")), "left for core.display");
+  assert.ok(existsSync(join(r, "data/tinkerglass/run/display/screencap.req")), "left for core.display");
   // the frame file (device/sdk/tg_popup.h) is the app's while it runs
-  const pop = join(r, "data/vendor/tinkerglass/run/display/popup");
+  const pop = join(r, "data/tinkerglass/run/display/popup");
   assert.ok(!existsSync(pop), "removed when the app closed");
 });
 

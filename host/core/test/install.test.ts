@@ -87,8 +87,8 @@ test("fresh install: staged, committed, started, healthy; no config written (the
   assert.equal(s?.version, "0.1.0");
   assert.equal(s?.session.running, true);
   assert.deepEqual(s?.mods?.map((m) => m.id), ["core.display", "background"]);
-  assert.ok(!existsSync(join(dev.root, "data/vendor/tinkerglass/config/background.conf")));
-  assert.ok(!existsSync(join(dev.root, "data/vendor/tinkerglass/stage")));
+  assert.ok(!existsSync(join(dev.root, "data/tinkerglass/config/background.conf")));
+  assert.ok(!existsSync(join(dev.root, "data/tinkerglass/stage")));
   assert.ok(!dev.commands.some((c) => /\/data\/local\/tmp|natartos/.test(c)), "nothing uses /data/local/tmp, no natartos lookup");
 });
 
@@ -111,20 +111,20 @@ test("SELinux: switched once, when the connection opens; no operation probes or 
 test("update: previous version removed after the new one is healthy; config kept", async () => {
   const dev = await goggles();
   await install(dev, await bundle("0.1.0"), { mods: ["background"], bootStart: false }, { firmware: fw, target: "vendor", log: quiet });
-  writeFileSync(join(dev.root, "data/vendor/tinkerglass/config/background.conf"), "enabled=0\n");
+  writeFileSync(join(dev.root, "data/tinkerglass/config/background.conf"), "enabled=0\n");
   const res = await install(dev, await bundle("0.2.0"), { mods: ["background"], bootStart: false }, { firmware: fw, target: "vendor", log: quiet });
   assert.equal(res.ok, true, res.error);
   const s = await status(dev);
   assert.equal(s?.version, "0.2.0");
   assert.deepEqual(s?.other_versions, []);
-  assert.equal(readFileSync(join(dev.root, "data/vendor/tinkerglass/config/background.conf"), "utf8"), "enabled=0\n");
+  assert.equal(readFileSync(join(dev.root, "data/tinkerglass/config/background.conf"), "utf8"), "enabled=0\n");
 });
 
 test("an update switches the running session to the new version, without the stock UI in between", async () => {
   const dev = await goggles();
   await install(dev, await bundle("0.1.0"), { mods: ["background"], bootStart: false }, { firmware: fw, target: "vendor", log: quiet });
   const before = sessionView(await status(dev)).ui;
-  const log = () => readFileSync(join(dev.root, "data/vendor/tinkerglass/log/tinkerglass.log"), "utf8");
+  const log = () => readFileSync(join(dev.root, "data/tinkerglass/log/tinkerglass.log"), "utf8");
   const stockStarts = () => (log().match(/starting the stock UI/g) ?? []).length;
   const n = stockStarts();
   const lines: string[] = [];
@@ -149,16 +149,16 @@ test("an update that never gets healthy is rolled back", async () => {
   assert.equal(res.ok, false);
   assert.equal(res.rolledBack, true);
   assert.equal(readlinkSync(join(dev.root, "vendor/tinkerglass/current")), first.plan.dir);
-  assert.match(readFileSync(join(dev.root, "data/vendor/tinkerglass/state/last_crash"), "utf8"), /not healthy/);
+  assert.match(readFileSync(join(dev.root, "data/tinkerglass/state/last_crash"), "utf8"), /not healthy/);
 });
 
 test("uninstall keeps settings, removes /vendor files", async () => {
   const dev = await goggles();
   await install(dev, await bundle("0.1.0"), { mods: ["background"], bootStart: false }, { firmware: fw, target: "vendor", log: quiet });
-  writeFileSync(join(dev.root, "data/vendor/tinkerglass/config/background.conf"), "picture=Aurora\n");
+  writeFileSync(join(dev.root, "data/tinkerglass/config/background.conf"), "picture=Aurora\n");
   await uninstall(dev, false, quiet);
   assert.ok(!existsSync(join(dev.root, "vendor/tinkerglass")));
-  assert.ok(existsSync(join(dev.root, "data/vendor/tinkerglass/config/background.conf")));
+  assert.ok(existsSync(join(dev.root, "data/tinkerglass/config/background.conf")));
   assert.equal(await status(dev), null);
 });
 
@@ -239,7 +239,7 @@ test("RAM try: tgd mounts it, nothing persistent on /vendor; data dirs get the c
   assert.equal(s?.ram, true);
   assert.equal(s?.tree, null);
   assert.ok(!existsSync(join(dev.root, "mounts/remount.log")), "/vendor never remounted");
-  assert.equal((statSync(join(dev.root, "data/vendor/tinkerglass")).mode & 0o777).toString(8), "771");
+  assert.equal((statSync(join(dev.root, "data/tinkerglass")).mode & 0o777).toString(8), "771");
   assert.ok(!dev.commands.some((c) => /mount -t tmpfs|mkdir -p '?\/vendor/.test(c)), "host code mounts nothing on /vendor");
   await uninstall(dev, false, quiet);
   assert.ok(!existsSync(join(dev.root, "mounts/vendor/tinkerglass.tmpfs")));
@@ -335,7 +335,7 @@ test("settings: a running session reloads its UI, without the stock UI in betwee
   const dev = await goggles();
   await install(dev, await bundle("0.1.0"), { mods: ["background"], bootStart: false }, { firmware: fw, target: "vendor", log: quiet });
   const before = sessionView(await status(dev)).ui;
-  const stockStarts = () => (readFileSync(join(dev.root, "data/vendor/tinkerglass/log/tinkerglass.log"), "utf8").match(/starting the stock UI/g) ?? []).length;
+  const stockStarts = () => (readFileSync(join(dev.root, "data/tinkerglass/log/tinkerglass.log"), "utf8").match(/starting the stock UI/g) ?? []).length;
   const n = stockStarts();
   const r = await reloadSession(dev, { log: quiet });
   assert.equal(r.ok, true);

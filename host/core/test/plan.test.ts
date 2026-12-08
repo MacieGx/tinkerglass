@@ -104,14 +104,14 @@ test("tgd accepts the index the planner writes (TS ↔ C contract)", async () =>
   const b = await fixture();
   const p = await makePlan(b, { mods: ["pcdisplay", "background"], bootStart: true }, null);
   const root = mkdtempSync(join(TMP, "root-"));
-  const stage = join(root, "data/vendor/tinkerglass/stage");
+  const stage = join(root, "data/tinkerglass/stage");
   for (const f of p.files) {
     mkdirSync(dirname(join(stage, "files", f.path)), { recursive: true });
     writeFileSync(join(stage, "files", f.path), f.data);
   }
   writeFileSync(join(stage, "index"), p.index);
   mkdirSync(join(root, "vendor/etc"), { recursive: true });   // stock, like on the goggles
-  const r = spawnSync(TGD, ["commit", "/data/vendor/tinkerglass/stage"], { env: { ...process.env, TG_ROOT: root }, encoding: "utf8" });
+  const r = spawnSync(TGD, ["commit", "/data/tinkerglass/stage"], { env: { ...process.env, TG_ROOT: root }, encoding: "utf8" });
   assert.match(r.stdout, /"ok":true/, r.stdout + r.stderr);
   assert.equal(readlinkSync(join(root, "vendor/tinkerglass/current")), p.dir);
 });

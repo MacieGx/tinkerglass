@@ -23,14 +23,14 @@ after(() => rmSync(TMP, { recursive: true, force: true }));
 
 test("every log line of every level, both rotations, and the bridge's logs", async () => {
   const root = join(TMP, "root");
-  const log = join(root, "data/vendor/tinkerglass/log");
+  const log = join(root, "data/tinkerglass/log");
   mkdirSync(log, { recursive: true });
   writeFileSync(join(log, "tinkerglass.log.1"), "2026-11-23T00:00:00.000Z D old[1] oldest line\n");
   const lines = Array.from({ length: 900 }, (_, i) => `2026-11-23T00:00:01.000Z ${"DIWE"[i % 4]} m[2] line ${i}\n`);
   writeFileSync(join(log, "tinkerglass.log"), lines.join(""));
-  mkdirSync(join(root, "data/vendor/tinkerglass/run/pcdisplay"), { recursive: true });
-  writeFileSync(join(root, "data/vendor/tinkerglass/run/pcdisplay/bridge.log"), "1 bridge now\n");
-  writeFileSync(join(root, "data/vendor/tinkerglass/run/pcdisplay/bridge.log.1"), "1 bridge before\n");
+  mkdirSync(join(root, "data/tinkerglass/run/pcdisplay"), { recursive: true });
+  writeFileSync(join(root, "data/tinkerglass/run/pcdisplay/bridge.log"), "1 bridge now\n");
+  writeFileSync(join(root, "data/tinkerglass/run/pcdisplay/bridge.log.1"), "1 bridge before\n");
   const host = ["connected (goggles)", "control link: no answer; retrying while the page is open"];
   const r = await collectReport(new FakeGoggles(root), { client: "test", firmware: "01.00.1600", status: null, host });
   const e = r.logs["tinkerglass.log"];

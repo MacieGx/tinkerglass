@@ -12,7 +12,7 @@
   let ended = $state(false);
   /** the root terminal's warning was read and accepted (this page view only) */
   let rootOk = $state(false);
-  let path = $state("/data/vendor/tinkerglass/state/last_crash");
+  let path = $state("/data/tinkerglass/state/last_crash");
   /** the power action waiting for its confirmation */
   let confirm = $state<"reboot" | "off" | null>(null);
   let scan = $state((() => { try { return localStorage.getItem("tg.scan") === "1"; } catch { return false; } })());
@@ -72,7 +72,7 @@
     <span class="small muted mono">tgd {app.status?.tgd} · {app.dev?.label}{app.status?.ram ? " · RAM try" : ""}</span>
   </div>
   <p class="small muted">Installs go to <code>/vendor/tinkerglass</code> (a try: a RAM overlay over it), settings and data to
-    <code>/data/vendor/tinkerglass</code>. Sessions run in the stock UI's SELinux domain, permissive (connecting switches goggles that booted stock).</p>
+    <code>/data/tinkerglass</code>. Sessions run in the stock UI's SELinux domain, permissive (connecting switches goggles that booted stock).</p>
 
   <label class="check small">
     <input type="checkbox" id="dev-scan" checked={scan} onchange={(e) => setScan(e.currentTarget.checked)} />

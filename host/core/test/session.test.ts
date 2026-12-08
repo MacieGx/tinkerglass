@@ -70,11 +70,11 @@ test("boot start state: off, on, paused (ladder, firmware update, wiped hook), u
   assert.equal(bootStartState(st({ armed: true, build: { current: "b2", installed: "b1" } }), true), "paused");
   assert.equal(bootStartState(st({ armed: true, boot_trigger: false }), true), "paused");
   // a state directory that may not be looked at: nothing status says about it is known
-  const denied = "cannot stat /data/vendor/tinkerglass/config: Permission denied";
+  const denied = "cannot stat /data/tinkerglass/config: Permission denied";
   assert.equal(bootStartState(st({ tree: denied }), true), "unknown");
   assert.equal(stateUnreadable(st({ tree: denied })), denied);
-  assert.equal(stateUnreadable(st({ tree: "/data/vendor/tinkerglass/run missing" })), null);
-  assert.equal(bootStartState(st({ armed: true, tree: "/data/vendor/tinkerglass/run has mode 755, not 775" }), true), "on");
+  assert.equal(stateUnreadable(st({ tree: "/data/tinkerglass/run missing" })), null);
+  assert.equal(bootStartState(st({ armed: true, tree: "/data/tinkerglass/run has mode 755, not 775" }), true), "on");
 });
 
 test("last boot, readable", () => {
