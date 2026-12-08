@@ -43,12 +43,15 @@ export function buildHostLink(repo: string, out: string): void {
   ], { stdio: "inherit" });
 }
 
+// The fake daemons below loop while their root exists, so a test that removes its root (or whose
+// run's temp base goes) ends them.
+
 // Fake link (core/bin/tinkerglass_link): logs its argument (the version dir), stops on SIGTERM.
 export const FAKE_LINK = `#!/bin/sh
 R="$TG_ROOT"
 echo "start pid=$$ dir=$1" >> "$R/link.log"
 trap 'echo "stop pid=$$" >> "$R/link.log"; exit 0' TERM
-while true; do sleep 0.05; done
+while [ -d "$R" ]; do sleep 0.05; done
 `;
 
 // Fake UI. Behaviour from $TG_ROOT/ui.mode: ok | crash | crash-in-init | silent | late-crash
@@ -65,7 +68,7 @@ case "$(cat "$R/ui.mode" 2>/dev/null)" in
   *) echo "pid=$$ loaded=$TG_EXPECT expected=$TG_EXPECT frames=12 t=30" > "$RUN/health" ;;
 esac
 trap 'echo "stop pid=$$" >> "$R/ui.log"; exit 0' TERM
-while true; do sleep 0.05; done
+while [ -d "$R" ]; do sleep 0.05; done
 `;
 
 // Fake hub (core/bin/tinkerglass_hub). Behaviour from $TG_ROOT/hub.mode: ok | crash | stubborn
@@ -81,7 +84,7 @@ case "$(cat "$R/hub.mode" 2>/dev/null)" in
   stubborn) echo "helper 1" > "$M"; trap '' TERM ;;
   *) trap 'echo "stop pid=$$" >> "$R/hub.log"; exit 0' TERM ;;
 esac
-while true; do sleep 0.05; done
+while [ -d "$R" ]; do sleep 0.05; done
 `;
 
 // /dev/mem as a sparse file: physical address = file offset. The matrix's addresses
