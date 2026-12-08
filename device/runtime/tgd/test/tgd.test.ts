@@ -130,8 +130,11 @@ function tgd(r: Root, ...args: string[]): { ok: boolean; [k: string]: unknown } 
 
 const read = (r: Root, p: string) => (existsSync(join(r.dir, p)) ? readFileSync(join(r.dir, p), "utf8") : "");
 const ctl = (r: Root) => read(r, "props/ctl.log");
-const installId = (r: Root) => ["install_id", "install_id.next"].map(f => read(r, `data/tinkerglass/state/${f}`).trim().split(" "))
-  .find(([, , dir]) => dir === readlinkSync(join(r.dir, "vendor/tinkerglass/current")))?.[1] ?? "";
+/** The install ID of the receipt, if it is current's. */
+const installId = (r: Root) => {
+  const [, id, dir] = read(r, "data/tinkerglass/state/install_id").split(" ");
+  return dir === readlinkSync(join(r.dir, "vendor/tinkerglass/current")) ? id : "";
+};
 const vendorRo = (r: Root) => !existsSync(join(r.dir, "mounts/vendor.rw"));
 const sleep = (ms: number) => new Promise((res) => setTimeout(res, ms));
 
@@ -221,7 +224,8 @@ describe("commit", () => {
     const r = makeRoot();
     installArmed(r);
     const rc = read(r, "vendor/tinkerglass/boot.rc"), cur = tgd(r, "status").dir;
-    mkdirSync(join(r.dir, fault === "receipt" ? "data/tinkerglass/state/install_id.next" : "vendor/tinkerglass/.current.new"));
+    const block = join(r.dir, fault === "receipt" ? "data/tinkerglass/state/install_id" : "vendor/tinkerglass/.current.new");
+    rmSync(block, { force: true }); mkdirSync(block);
     const res = tgd(r, "commit", stage(r, { version: "0.2.0", rc: false }));
     assert.equal(res.ok, false);
     assert.equal(tgd(r, "status").dir, cur);
@@ -286,22 +290,36 @@ describe("commit", () => {
     try { await finishUninstall(remove, false); } finally { clearTimeout(guard); }
     assert.equal(timedOut, false, "cleanup needed the test watchdog");
   });
-  for (const op of ["replacement commit", "guarded revert"]) test(`a failed ${op} before the swap keeps the current rollback receipt`, () => {
+  test("a failed guarded revert before the swap keeps the current rollback receipt", () => {
     const r = makeRoot(), a = tgd(r, "commit", stage(r)), b = tgd(r, "commit", stage(r, { version: "0.2.0" }));
-    const block = join(r.dir, "vendor/tinkerglass/.current.new");
-    if (op === "replacement commit") {
-      mkdirSync(block);
-      assert.match(String(tgd(r, "commit", stage(r, { version: "0.3.0" })).error), /swap current/);
-      rmSync(block, { recursive: true });
-    } else {
-      const fail = tgd(withEnv(r, { TG_TEST_REMOUNT_FAIL: "1" }), "revert", String(b.dir), String(b.install_id), String(a.dir));
-      assert.equal(fail.swapped, false);
-    }
+    const fail = tgd(withEnv(r, { TG_TEST_REMOUNT_FAIL: "1" }), "revert", String(b.dir), String(b.install_id), String(a.dir));
+    assert.equal(fail.swapped, false);
     assert.equal(tgd(r, "status").dir, b.dir);
     assert.equal(installId(r), b.install_id);
     const retry = tgd(r, "commit", stage(r, { version: "0.2.0" }));
     assert.equal(retry.previous, a.dir);
     assert.equal(tgd(r, "revert", String(b.dir), String(retry.install_id), String(a.dir)).current, a.dir);
+  });
+
+  test("a failed swap leaves current without a receipt, and no later commit deletes its rollback target", () => {
+    const r = makeRoot(), a = tgd(r, "commit", stage(r)), b = tgd(r, "commit", stage(r, { version: "0.2.0" }));
+    const block = join(r.dir, "vendor/tinkerglass/.current.new");
+    mkdirSync(block);
+    assert.match(String(tgd(r, "commit", stage(r, { version: "0.3.0" })).error), /swap current/);
+    rmSync(block, { recursive: true });
+    assert.equal(tgd(r, "status").dir, b.dir);
+    assert.equal(installId(r), "", "unknown: settle and revert need a fresh install");
+    assert.equal(tgd(r, "commit", stage(r, { version: "0.4.0" })).previous, b.dir);
+    assert.ok(published(r, a.dir));
+  });
+
+  test("a commit on top of an unsettled update keeps the last known-good version as its rollback target", () => {
+    const r = makeRoot(), a = tgd(r, "commit", stage(r)).dir;
+    tgd(r, "commit", stage(r, { version: "0.2.0" }));
+    const c = tgd(r, "commit", stage(r, { version: "0.3.0" }));
+    assert.equal(c.previous, a);
+    assert.deepEqual(tgd(r, "status").other_versions, [a], "the unsettled one is deleted");
+    assert.equal(tgd(r, "revert", String(c.dir), String(c.install_id), String(a)).current, a);
   });
   test("an identical pending update returns its idle rollback target to the second installer", async () => {
     const r = makeRoot();
@@ -538,6 +556,7 @@ describe("commit", () => {
       const maps = () => readFileSync(`/proc/${holder.pid}/maps`, "utf8");
       await until(() => maps().includes(mapped));
       const b = tgd(r, "commit", stage(r, { version: "0.2.0" })).dir;
+      assert.equal(tgd(r, "finalize").ok, true);
       const c = tgd(r, "commit", stage(r, { version: "0.3.0" })).dir;
       assert.deepEqual(tgd(r, "revert", String(c), installId(r), String(b)), { ok: true, swapped: true, current: b });
       assert.deepEqual(tgd(r, "status").other_versions, [a]);
@@ -681,10 +700,10 @@ describe("commit", () => {
 
   test("in a RAM try, an idle replaced version is deleted at once", () => {
     const r = makeRoot();
-    const a = tgd(r, "commit", stage(r, { version: "0.1.0" }), "--ram").dir;
-    tgd(r, "commit", stage(r, { version: "0.2.0" }), "--ram");
+    tgd(r, "commit", stage(r, { version: "0.1.0" }), "--ram");
+    const b = tgd(r, "commit", stage(r, { version: "0.2.0" }), "--ram").dir;
     tgd(r, "commit", stage(r, { version: "0.3.0" }), "--ram");
-    assert.ok(!published(r, a));
+    assert.ok(!published(r, b), "unsettled and no rollback target");
     assert.equal(tgd(r, "leave-ram").ok, true);
     assert.deepEqual(vendorEntries(r), []);
   });
@@ -854,6 +873,7 @@ describe("commit", () => {
     writeFileSync(join(old, "data/demo/pic"), "p");
     writeFileSync(join(old, "log/tinkerglass.log"), "earlier\n");
     writeFileSync(join(old, "state/disabled"), "1\n");
+    writeFileSync(join(old, "state/install_id.next"), `vendor ${"a".repeat(32)} v0.0.1-x -\n`);
     const res = tgd(r, "commit", stage(r));
     assert.equal(res.ok, true, JSON.stringify(res));
     assert.equal(read(r, "data/tinkerglass/config/demo.conf"), "x=1\n");
@@ -862,6 +882,18 @@ describe("commit", () => {
     assert.match(read(r, "data/tinkerglass/state/build"), /test-build/);
     assert.equal(read(r, "data/tinkerglass/state/disabled"), "1\n", "the kill switch moves too, next to the new install receipt");
     assert.ok(!existsSync(old), "old tree removed");
+    assert.ok(!existsSync(join(r.dir, "data/tinkerglass/state/install_id.next")), "the second receipt slot of earlier builds goes");
+  });
+
+  test("a commit removes the second receipt slot an earlier build left", () => {
+    const r = makeRoot();
+    installArmed(r);
+    const next = join(r.dir, "data/tinkerglass/state/install_id.next");
+    writeFileSync(next, `vendor ${"a".repeat(32)} ${tgd(r, "status").dir} -\n`);
+    const res = tgd(r, "commit", stage(r, { version: "0.2.0" }));
+    assert.equal(res.ok, true, JSON.stringify(res));
+    assert.ok(!existsSync(next));
+    assert.equal(installId(r), res.install_id);
   });
 
   test("uninstall --purge also removes a data tree left in /data/vendor", () => {

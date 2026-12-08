@@ -212,16 +212,19 @@ extra safety.
 ### Previous version on `/vendor`
 
 An install writes the new version next to the running one (as `.build-<dir>` until it is
-complete) and swaps `current`. Each commit records and returns a fresh install ID, even if it
-reuses the same directory. Recommitting a version still awaiting health carries forward its
-rollback target; a RAM try cannot hide a real update while that target is pending. Once the
-healthy finish begins deleting the old files, an identical reinstall has no previous version. The
-two receipt files let a replacement prepare its own record without overwriting the current
-install's: `current` selects the matching record on either side of the swap. An identical retry
-instead replaces that record atomically without exchanging an unchanged symlink. If the
-receipt rename succeeded but its directory sync failed, the failure reports the new ID and
-rollback target; it is usable now but not confirmed durable. A changed fixed boot rc is staged
-first and published (or removed for a no-rc version) only after `current` is selected. If a
+complete) and swaps `current`. Each commit returns a fresh install ID, even if it reuses the
+same directory, and first writes it atomically to the one receipt, `state/install_id` (target,
+ID, directory, rollback target); a second slot, `state/install_id.next`, that test builds of
+this design left goes with it. The rollback target is the last version known good: a commit
+on top of a version still awaiting health, the same version included, keeps that version's
+target; otherwise it is the version replaced. A RAM try cannot hide a real update while that
+target is pending. Once the healthy finish has run, an identical reinstall has no previous
+version. A current version without a matching receipt (the swap failed after the receipt was
+written, a revert, a RAM try in between) is unknown: it needs a fresh install to settle or
+revert, and commits delete no other version for it (its rollback target may be among them).
+If the receipt rename succeeded but its directory sync failed, the failure reports the new ID
+and rollback target; it is usable now but not confirmed durable. A changed fixed boot rc is
+staged first and published (or removed for a no-rc version) only after `current` is selected. If a
 power loss in between leaves an old rc on a no-rc version, `tgd boot` stays stock. The
 supervisor records the directory it actually launched, including after an in-place switch.
 The host waits for that directory's health before sending `tgd settle <new> <id> arm|disarm`.
