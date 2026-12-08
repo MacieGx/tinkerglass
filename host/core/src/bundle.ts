@@ -2,7 +2,7 @@
 // release, PR builds and local builds all use it. Works in Node and browsers.
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { valid } from "semver";
-import { validateManifest, type Manifest } from "./manifest.ts";
+import { validateManifest, type Manifest } from "./mod/manifest.ts";
 
 export type Label = "exec" | "lib" | "file" | "config";
 

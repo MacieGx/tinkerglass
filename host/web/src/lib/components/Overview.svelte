@@ -10,7 +10,7 @@
   import SystemStats from "./SystemStats.svelte";
   import ModCard from "./ModCard.svelte";
   import Working from "./Working.svelte";
-  import type { Manifest } from "#core/manifest.ts";
+  import type { Manifest } from "#core/mod/manifest.ts";
   import { formatKb, sdCard, type SystemInfo } from "#core/sysinfo.ts";
   import { IS_DEV } from "#web/site.ts";
 

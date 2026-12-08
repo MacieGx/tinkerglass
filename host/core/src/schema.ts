@@ -1,6 +1,6 @@
 import { validateMod, validateRelease } from "./gen/validators.js";
-import type { Manifest } from "./manifest.ts";
-import type { ModReleaseMeta } from "./mod-release.ts";
+import type { Manifest } from "./mod/manifest.ts";
+import type { ModReleaseMeta } from "./mod/release.ts";
 
 type Validator = typeof validateMod;
 

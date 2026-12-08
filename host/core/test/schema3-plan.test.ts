@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Bundle, BundleMod } from "../src/bundle.ts";
-import { authorNames, isExperimental, modMaturity, supportsFirmware, validateManifest } from "../src/manifest.ts";
+import { authorNames, isExperimental, modMaturity, supportsFirmware, validateManifest } from "../src/mod/manifest.ts";
 import { defaultSelection, resolveSelection } from "../src/plan.ts";
 import { firmwareInfo } from "../src/contract.ts";
 import { install } from "../src/install.ts";

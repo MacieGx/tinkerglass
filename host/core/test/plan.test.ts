@@ -7,7 +7,7 @@ import { linuxC } from "../../testing.ts";
 import { fileURLToPath } from "node:url";
 import { buildHostTgd } from "../../../device/runtime/tgd/test/hostbuild.ts";
 import { readBundle, sha256Hex, writeBundle, type BundleMeta, type FileEntry } from "../src/bundle.ts";
-import { validateManifest, configText, needsReload, parseConfig, type Manifest } from "../src/manifest.ts";
+import { validateManifest, configText, needsReload, parseConfig, type Manifest } from "../src/mod/manifest.ts";
 import { compareVersions, defaultSelection, makePlan, menuText, resolveSelection, updateFor } from "../src/plan.ts";
 import { tmpDir } from "../../leftovers.ts";
 

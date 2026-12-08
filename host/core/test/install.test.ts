@@ -11,7 +11,7 @@ import { firmwareInfo } from "../src/contract.ts";
 import { status } from "../src/tgd.ts";
 import { install, reloadSession, setBootMode, startSession, uninstall } from "../src/install.ts";
 import { isRunning, sessionView } from "../src/session.ts";
-import { validateManifest } from "../src/manifest.ts";
+import { validateManifest } from "../src/mod/manifest.ts";
 import { FakeGoggles } from "./fake.ts";
 import { tmpDir } from "../../leftovers.ts";
 import { connected } from "../src/selinux.ts";

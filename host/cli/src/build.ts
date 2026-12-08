@@ -6,7 +6,7 @@ import { copyFileSync, existsSync, globSync, mkdirSync, readdirSync, readFileSyn
 import { homedir } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
 import { sha256Hex, writeBundle, type BundleMeta, type BundleMod, type FileEntry, type Label } from "../../core/src/bundle.ts";
-import { dirName, isCore, isExperimental, modRoot, preloadPath, validateManifest, type BuildUnit, type Manifest } from "../../core/src/manifest.ts";
+import { dirName, isCore, isExperimental, modRoot, preloadPath, validateManifest, type BuildUnit, type Manifest } from "../../core/src/mod/manifest.ts";
 import device from "../../../contract/device.json" with { type: "json" };
 import { gen } from "./gen.ts";
 import { checkModProtos, protoStatus } from "./genproto.ts";

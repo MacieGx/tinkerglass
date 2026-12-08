@@ -11,8 +11,8 @@ import { generateValidators, VALIDATORS_PATH } from "../../cli/src/genschema.ts"
 import { readBundle, sha256Hex } from "../src/bundle.ts";
 import { device } from "../src/contract.ts";
 import { validateMod, validateRelease } from "../src/gen/validators.js";
-import { validateManifest } from "../src/manifest.ts";
-import { readModRelease, writeModRelease, type ModReleaseMeta } from "../src/mod-release.ts";
+import { validateManifest } from "../src/mod/manifest.ts";
+import { readModRelease, writeModRelease, type ModReleaseMeta } from "../src/mod/release.ts";
 import { validateModSchema, validateReleaseSchema } from "../src/schema.ts";
 
 const root = fileURLToPath(new URL("../../..", import.meta.url));

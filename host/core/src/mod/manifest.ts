@@ -2,7 +2,7 @@
 // the install planner and the web app. See docs/mods.md.
 
 import { satisfies, valid, validRange } from "semver";
-import { validateModSchema } from "./schema.ts";
+import { validateModSchema } from "../schema.ts";
 
 export interface MenuEntry {
   label: string;

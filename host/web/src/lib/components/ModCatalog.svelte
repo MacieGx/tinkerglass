@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { isExperimental, validateManifest } from "#core/manifest.ts";
+  import { isExperimental, validateManifest } from "#core/mod/manifest.ts";
 
   let { found }: { found: Record<string, unknown> } = $props();
   const catalog = $derived.by(() => {

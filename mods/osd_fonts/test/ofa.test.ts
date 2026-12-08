@@ -7,7 +7,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { validateManifest } from "../../../host/core/src/manifest.ts";
+import { validateManifest } from "../../../host/core/src/mod/manifest.ts";
 import { ccSanitized, hostC } from "../../../host/testing.ts";
 import { buildOfa, CHARS, FACES, ofaGlyphs, type Face } from "../web/ofa.ts";
 import { tmpDir } from "../../../host/leftovers.ts";

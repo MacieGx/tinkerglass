@@ -1,8 +1,8 @@
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
-import { sha256Hex, type FileEntry } from "./bundle.ts";
-import { device } from "./contract.ts";
+import { sha256Hex, type FileEntry } from "../bundle.ts";
+import { device } from "../contract.ts";
 import { validateManifest, type Manifest } from "./manifest.ts";
-import { validateReleaseSchema } from "./schema.ts";
+import { validateReleaseSchema } from "../schema.ts";
 
 export const MOD_RELEASE_ASSET = "tinkerglass-mod.zip";
 

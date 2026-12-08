@@ -1,7 +1,7 @@
 // Which mods a bundle carries: tg web --experimental and tg dev build --experimental share this.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { Manifest } from "#core/manifest.ts";
+import type { Manifest } from "#core/mod/manifest.ts";
 import { modsForBuild } from "../src/build.ts";
 
 const mod = (id: string, experimental = false) =>

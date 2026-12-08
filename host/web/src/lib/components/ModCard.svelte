@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack, type Component } from "svelte";
   import { app } from "#web/app.svelte.ts";
-  import { needsReload, parseConfig, type Manifest } from "#core/manifest.ts";
+  import { needsReload, parseConfig, type Manifest } from "#core/mod/manifest.ts";
   import Icon, { type IconName } from "./Icon.svelte";
 
   let { id, version, manifest, ondirty }: { id: string; version: string; manifest?: Manifest; ondirty?: (dirty: boolean) => void } = $props();

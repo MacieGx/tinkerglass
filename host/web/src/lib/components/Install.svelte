@@ -3,7 +3,7 @@
   // one primary action. "Try" (until the goggles restart) is the secondary one, except on
   // PR previews, where it comes first.
   import { app } from "#web/app.svelte.ts";
-  import { isCore, isExperimental, modMaturity, supportsFirmware, type Manifest } from "#core/manifest.ts";
+  import { isCore, isExperimental, modMaturity, supportsFirmware, type Manifest } from "#core/mod/manifest.ts";
   import { device } from "#core/contract.ts";
   import { IS_DEV } from "#web/site.ts";
   import Icon, { type IconName } from "./Icon.svelte";

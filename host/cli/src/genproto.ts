@@ -10,7 +10,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { containerRuntime, noRuntimeReason } from "./devtest.ts";
-import { validateManifest, type BuildProto } from "../../core/src/manifest.ts";
+import { validateManifest, type BuildProto } from "../../core/src/mod/manifest.ts";
 
 export interface Schema {
   /** the .proto file */

@@ -5,10 +5,9 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writ
 import { dirname, join, resolve } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
-<<<<<<< HEAD
 import { checkModProtos, CONTROL, SCHEMAS, generatedFiles, generateProtoTs, protoHash, protoStatus } from "../src/genproto.ts";
 import { tmpDir } from "../../leftovers.ts";
-import { validateManifest } from "../../core/src/manifest.ts";
+import { validateManifest } from "../../core/src/mod/manifest.ts";
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const TMP = tmpDir("proto-");
