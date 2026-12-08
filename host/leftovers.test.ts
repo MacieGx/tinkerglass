@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { once } from "node:events";
 import { join } from "node:path";
@@ -23,23 +23,31 @@ test("finds and reaps a process whose path has non-ASCII characters", { skip: pr
   }
 });
 
+test("a process without this run's marker is left alone, even when it names the root", { skip: process.platform !== "linux" }, () => {
+  const dir = tmpDir("other-");
+  const child = spawn("sleep", ["30"], { cwd: dir, env: { PATH: process.env.PATH, TG_ROOT: dir }, stdio: "ignore" });
+  try {
+    assert.deepEqual(leftovers(dir), []);
+    assert.deepEqual(reap(dir), []);
+  } finally {
+    child.kill("SIGKILL");
+  }
+});
+
 test("the run base is canonical when TMPDIR is a symlink", { skip: process.platform !== "linux" }, () => {
   const real = realpathSync(mkdtempSync(join(tmpdir(), "tg-real-")));
   const link = join(tmpdir(), `tg-link-${process.pid}`);
   symlinkSync(real, link);
   try {
-    mkdirSync(join(real, "x"));
-    const out = spawn(process.execPath, ["--import", "tsx", "-e",
+    const out = spawnSync(process.execPath, ["--import", "tsx", "-e",
       `import("${join(import.meta.dirname, "leftovers.ts")}").then(m => { console.log(m.tmpDir("p-")); })`],
-      { env: { ...process.env, TMPDIR: link }, stdio: ["ignore", "pipe", "inherit"] });
-    return new Promise<void>((ok, bad) => {
-      let got = "";
-      out.stdout.on("data", (d) => (got += d));
-      out.on("exit", () => {
-        try { assert.ok(got.trim().startsWith(real + "/"), `${got.trim()} under ${real}`); ok(); } catch (e) { bad(e); }
-      }).on("error", bad);
-    }).finally(() => { unlinkSync(link); rmSync(real, { recursive: true, force: true }); });
-  } catch (e) { unlinkSync(link); throw e; }
+      { env: { ...process.env, TMPDIR: link }, encoding: "utf8" });
+    assert.equal(out.status, 0, out.stderr);
+    assert.ok(out.stdout.trim().startsWith(real + "/"), `${out.stdout.trim()} under ${real}`);
+  } finally {
+    unlinkSync(link);
+    rmSync(real, { recursive: true, force: true });
+  }
 });
 
 test("a descendant that names no test path still counts: flock's command", { skip: process.platform !== "linux" }, async () => {
@@ -70,9 +78,7 @@ test("pnpm test fails a file that forgets a child at once, instead of waiting fo
   writeFileSync(fixture, `import { spawn } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { test } from "node:test";
-import { tmpDir } from ${JSON.stringify(join(import.meta.dirname, "leftovers.ts"))};
 test("forgets", () => {
-  tmpDir("x-");
   writeFileSync(${JSON.stringify(join(dir, "pid"))}, String(spawn("sleep", ["60"], { stdio: "ignore" }).pid));
 });
 `);
@@ -81,11 +87,12 @@ test("forgets", () => {
   const run = spawnSync(join(repo, "node_modules/.bin/tsx"), [...flags, fixture], { cwd: repo, env, encoding: "utf8", timeout: 20000 });
   const pid = Number(readFileSync(join(dir, "pid"), "utf8"));
   try {
+    assert.ok(Number.isInteger(pid) && pid > 0, `the fixture wrote its child's pid: ${run.stdout + run.stderr}`);
     assert.equal(run.status, 1, run.stdout + run.stderr);
     assert.match(run.stdout + run.stderr, /processes left running by the tests \(1\):\n {2}\d+ sleep 60/);
     const stat = (() => { try { return readFileSync(`/proc/${pid}/stat`, "utf8"); } catch { return ""; } })();
     assert.ok(stat === "" || /^\d+ \(.*\) Z/s.test(stat), `sleep ${pid} killed`);
   } finally {
-    try { process.kill(pid, "SIGKILL"); } catch { /* gone */ }
+    if (Number.isInteger(pid) && pid > 0) try { process.kill(pid, "SIGKILL"); } catch { /* gone */ }
   }
 });

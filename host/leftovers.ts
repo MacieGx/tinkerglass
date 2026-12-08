@@ -1,29 +1,25 @@
-// Test processes that outlive their test. Every temp directory a test creates goes through
-// `tmpDir`, under one per-process base, so "belongs to this run" is a path prefix: a process counts
-// when its command line or its environment (TG_ROOT and friends, or TG_TEST_RUN, which every child
-// inherits) mentions the base. The process check reads /proc, so it runs on Linux only; elsewhere
-// only the temp directories are removed.
+// Test processes that outlive their test. `pnpm test` imports this module into every test file's
+// process (--import), which gives the process one temp base for everything `tmpDir` creates and
+// puts it in TG_TEST_RUN, which every child inherits. A process is this run's when its initial
+// environment holds that marker; a test root narrows that to the processes whose command line or
+// environment (TG_ROOT and friends) name the root. The process check reads /proc, so it runs on
+// Linux only; elsewhere only the temp directories are removed.
 import type { ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 
-let base: string | undefined;
-function runBase(): string {
-  if (base !== undefined) return base;
-  // Canonical, because processes see the resolved path when TMPDIR is a symlink. The short name
-  // keeps unix socket paths under test roots inside sun_path.
-  base = realpathSync(mkdtempSync(join(tmpdir(), "tgt-")));
-  // Inherited through exec, so a descendant whose arguments name no test path (the command that
-  // `flock` runs) still counts as this run's.
-  process.env.TG_TEST_RUN = base;
-  return base;
-}
+// Canonical, because processes see the resolved path when TMPDIR is a symlink. The short name
+// keeps unix socket paths under test roots inside sun_path.
+const base = realpathSync(mkdtempSync(join(tmpdir(), "tgt-")));
+process.env.TG_TEST_RUN = base;
+const marker = `\0TG_TEST_RUN=${base}\0`;
 
 /** A fresh temp directory inside this process's base (`prefix` plus random suffix). */
 export function tmpDir(prefix: string): string {
-  return mkdtempSync(join(runBase(), prefix));
+  return mkdtempSync(join(base, prefix));
 }
 
 /** `alive`: still running after `reap` (it could not signal it, or it did not die). */
@@ -33,17 +29,23 @@ const text = (pid: number, file: string) => {
   try { return readFileSync(`/proc/${pid}/${file}`, "utf8"); } catch { return ""; }
 };
 
-/** Live processes (zombies excepted) other than this one that mention `under`. */
-export function leftovers(under: string = runBase()): Leftover[] {
+/** This run's live processes (zombies excepted) other than this one that name `under`. */
+export function leftovers(under: string = base): Leftover[] {
   if (process.platform !== "linux") return [];
+  const names = (s: string) => s.includes(`${under}/`) || s.includes(`${under}\0`);
   const found: Leftover[] = [];
   for (const name of readdirSync("/proc")) {
     const pid = Number(name);
     if (!Number.isInteger(pid) || pid === process.pid) continue;
-    const stat = text(pid, "stat");
-    if (stat === "" || /^\d+ \(.*\) Z/s.test(stat)) continue;
-    const cmd = text(pid, "cmdline");
-    if (cmd.includes(under) || text(pid, "environ").includes(under)) found.push({ pid, cmd: cmd.replace(/\0+/g, " ").trim() });
+    const stat = /^\d+ \(.*\) (\S) (\d+)/s.exec(text(pid, "stat"));
+    if (stat === null || stat[1] === "Z") continue;
+    const env = `\0${text(pid, "environ")}`;
+    if (!env.includes(marker)) continue;
+    const cmd = `${text(pid, "cmdline")}\0`;
+    // tsx's esbuild service: the loader starts it when it first needs it, so it may inherit the
+    // marker; it ends with this process
+    if (Number(stat[2]) === process.pid && /\/esbuild\0--service=/.test(cmd)) continue;
+    if (names(cmd) || names(env)) found.push({ pid, cmd: cmd.replace(/\0+/g, " ").trim() });
   }
   return found;
 }
@@ -52,40 +54,43 @@ const wait = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4
 
 /** Kill what `leftovers(under)` finds: SIGTERM, up to 1 s, then SIGKILL for up to 1 s more.
  *  Returns everything any scan found; what is still running is `alive`. */
-export function reap(under: string = runBase()): Leftover[] {
+export function reap(under: string = base): Leftover[] {
   const seen = new Map<number, Leftover>();
+  let last: Leftover[] = [];
   const scan = () => {
-    const now = leftovers(under);
-    for (const p of now) if (!seen.has(p.pid)) seen.set(p.pid, p);
-    return now;
+    last = leftovers(under);
+    for (const p of last) if (!seen.has(p.pid)) seen.set(p.pid, p);
+    return last;
   };
-  const first = scan();
-  if (first.length === 0) return first;
+  // A process that forks after /proc was listed and exits before it was read hides its child
+  // from that scan; the next one sees the child.
+  const settled = () => scan().length === 0 && (wait(20), scan().length === 0);
+  if (settled()) return [];
   const signal = (sig: NodeJS.Signals, list: Leftover[]) => {
     for (const p of list) { try { process.kill(p.pid, sig); } catch { /* gone, or not ours to signal */ } }
   };
-  signal("SIGTERM", first);
-  for (let t = 0; t < 1000 && scan().length > 0; t += 20) wait(20);
-  let rest = scan();
-  for (let i = 0; i < 50 && rest.length > 0; i++) {
-    signal("SIGKILL", rest);
+  signal("SIGTERM", last);
+  for (let t = 0; t < 1000 && !settled(); t += 20) wait(20);
+  for (let i = 0; i < 50 && last.length > 0; i++) {
+    signal("SIGKILL", last);
     wait(20);
-    rest = scan();
+    settled();
   }
-  const alive = new Set(rest.map((p) => p.pid));
+  const alive = new Set(last.map((p) => p.pid));
   return [...seen.values()].map((p) => (alive.has(p.pid) ? { ...p, alive: true } : p));
 }
 
 export const describeLeftovers = (list: Leftover[]) =>
   list.map((p) => `${p.pid}${p.alive ? " (still running)" : ""} ${p.cmd}`).join("\n  ");
 
-/** SIGKILL each child and wait for its exit, so the check at exit does not find it still dying. */
+/** SIGKILL each child and wait up to 5 s for its exit, so the check at exit does not find it still
+ *  dying. */
 export async function killAll(children: Iterable<ChildProcess | undefined>): Promise<void> {
-  await Promise.all([...children].map((c) => {
+  await Promise.all([...children].map(async (c) => {
     if (c?.pid === undefined || c.exitCode !== null || c.signalCode !== null) return;
-    const gone = once(c, "exit");
+    const gone = once(c, "exit").then(() => true);
     c.kill("SIGKILL");
-    return gone;
+    if (!await Promise.race([gone, delay(5000, false, { ref: false })])) throw new Error(`pid ${c.pid} did not exit 5 s after SIGKILL`);
   }));
 }
 
@@ -94,7 +99,6 @@ export async function killAll(children: Iterable<ChildProcess | undefined>): Pro
 // loop alive, so the test script runs with --test-force-exit to get here once the tests are done.
 // The base stays when something could not be stopped: it may still be using it.
 process.on("exit", () => {
-  if (base === undefined) return;
   const left = reap();
   if (left.length > 0) {
     process.stderr.write(`\nprocesses left running by the tests (${left.length}):\n  ${describeLeftovers(left)}\n`);

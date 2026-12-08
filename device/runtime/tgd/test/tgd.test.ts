@@ -9,7 +9,7 @@ import { dirname, join, resolve } from "node:path";
 import { linuxC } from "../../../../host/testing.ts";
 import { fileURLToPath } from "node:url";
 import { buildHostTgd, FAKE_HUB, FAKE_LINK, fakeEnv, fakeMem, makeFakeRoot, MEM_A, MEM_B } from "./hostbuild.ts";
-import { describeLeftovers, leftovers, reap, tmpDir } from "../../../../host/leftovers.ts";
+import { describeLeftovers, killAll, leftovers, reap, tmpDir } from "../../../../host/leftovers.ts";
 
 const { after, afterEach, before, describe, test } = linuxC;
 
@@ -29,7 +29,7 @@ const sessions: ChildProcess[] = [];
  *  (boot and start detach, so a session outlives the tgd the test spawned), SIGTERM and then
  *  SIGKILL after 5 s for the tgds it spawned. What is still alive after that (a UI orphaned by a
  *  tgd the test killed, a forgotten helper) is killed and fails the test, naming it; a test that
- *  orphans on purpose reaps in its own body. */
+ *  orphans the UI on purpose kills it in its own body (`killUi`). */
 afterEach(async () => {
   const dirs = roots.splice(0);
   for (const dir of dirs) spawnSync(TGD, ["stop"], { env: fakeEnv(dir), timeout: 10000 });
@@ -37,7 +37,7 @@ afterEach(async () => {
     if (c.exitCode !== null || c.signalCode !== null) continue;
     c.kill("SIGTERM");
     const gone = await Promise.race([exited(c).then(() => true), sleep(5000).then(() => false)]);
-    if (!gone) { c.kill("SIGKILL"); await exited(c); }
+    if (!gone) await killAll([c]);
   }
   const end = Date.now() + 3000;   // a stopping session needs a moment to wind down
   while (Date.now() < end && dirs.some((dir) => leftovers(dir).length > 0)) await sleep(50);
@@ -115,9 +115,20 @@ async function until(f: () => boolean, ms = 8000) {
 }
 
 function session(r: Root, mode: "boot" | "start"): ChildProcess {
+  // A boot session switches USB in a detached child that waits ~5 s for a tg-usbd no host test
+  // runs and would outlive the test; the USB mode is off unless a test turns it on.
+  const usb = join(r.dir, "data/vendor/tinkerglass/state/usb_mode");
+  if (mode === "boot" && existsSync(dirname(usb)) && !existsSync(usb)) writeFileSync(usb, "off\n");
   const c = spawn(TGD, [mode], { env: r.env, stdio: "ignore" });
   sessions.push(c);
   return c;
+}
+
+/** Kill the UI the root's last session started (its pid from ui.log); fails unless it still runs. */
+function killUi(r: Root, why: string) {
+  const pid = Number([...read(r, "ui.log").matchAll(/^start pid=(\d+)/gm)].at(-1)?.[1]);
+  assert.ok(pid > 0, "the UI started");
+  assert.doesNotThrow(() => process.kill(pid, "SIGKILL"), why);
 }
 
 const exited = (c: ChildProcess) => new Promise<number | null>((res) => {
@@ -685,7 +696,7 @@ describe("boot", () => {
     await until(() => read(r, "ui.log").includes("start"));
     c.kill("SIGKILL");   // like losing power: no cleanup at all
     await exited(c);
-    assert.ok(reap(r.dir).length > 0, "the UI outlives its killed tgd (and is killed here)");
+    killUi(r, "the UI outlives its killed tgd");
     assert.equal(read(r, "data/vendor/tinkerglass/state/attempts").trim(), "1");
   });
 
@@ -782,7 +793,7 @@ describe("start", () => {
       assert.equal(await exited(c), 0);
       assert.match(read(r, "data/vendor/tinkerglass/log/tinkerglass.log"), line);
       assert.doesNotMatch(ctl(r), /ctl\.start dji_glasses\s*$/, "the UI stays for the shutdown");
-      assert.match(describeLeftovers(reap(r.dir)), /dji_glasses/, "the UI outlives its tgd (init's shutdown would end it; killed here)");
+      killUi(r, "the UI outlives its tgd (init's shutdown would end it)");
       assert.ok(!existsSync(join(r.dir, "data/vendor/tinkerglass/run/power.req")), "the request is consumed");
     });
   }
