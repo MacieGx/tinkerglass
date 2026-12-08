@@ -581,6 +581,23 @@ describe("boot", () => {
     assert.equal(read(r, "data/vendor/tinkerglass/state/attempts").trim(), "0");
   });
 
+  test("the USB switch runs detached and holds no session lock", async () => {
+    const r = makeRoot();
+    installArmed(r);
+    writeFileSync(join(r.dir, "data/vendor/tinkerglass/state/usb_mode"), "on\n");   // anything but off; session() writes off
+    const c = session(r, "boot");
+    // no init answers the boot.rc ping on the host: the switch waits ~3.5 s, then gives up
+    await until(() => read(r, "props/dji.tinkerglass.ping") !== "");
+    assert.equal(tgd(r, "stop").ok, true);
+    assert.equal(await exited(c), 0);
+    const lock = spawnSync("flock", ["-n", join(r.dir, "data/vendor/tinkerglass/run/session.lock"), "true"]);
+    assert.equal(lock.status, 0, "the session's lock is free while the switch runs");
+    // the switch outlives the session by design and is the only process left
+    const left = leftovers(r.dir);
+    assert.deepEqual(left.map((p) => p.cmd), [`${TGD} boot`]);
+    process.kill(left[0].pid, "SIGKILL");   // rather than wait for it to give up
+  });
+
   test("an orderly shutdown (SIGTERM) after a healthy start resolves the attempt", async () => {
     const r = makeRoot();
     installArmed(r);
