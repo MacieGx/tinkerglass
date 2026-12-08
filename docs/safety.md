@@ -153,7 +153,7 @@ working there; nothing of tinkerglass is validated on them and boot start is off
 | Analog: the best of the four antennas, the slow DC correction | **validated on hardware** on the bench (2026-12-08): 120 starts and channel changes, 24 changes of gain and 60 s of picture without a lost sample, 1043 changes of antenna (before the changes for a running O4 aircraft, not repeated since); host-tested (`mods/analog/test/antenna.test.ts`) |
 | Analog: in flight | one short flight close to the pilot (2026-12-08, one battery): good picture |
 | Analog: from O4 to analog while the O4 aircraft stays on | **validated on hardware** (2026-12-08): 12 of 12 radio starts did not link with the aircraft; 5 of 5 switches from a running O4 picture needed one radio start, about 5 s; also by hand from the menu |
-| Analog: the screensaver (seen once with analog on), DJI's menu (gone once after many automated switches, back after a UI restart), the channel list and the Album with an O4 aircraft on | **open** |
+| Analog: no screensaver; the UI starting with analog on and no O4 aircraft; the radio staying off O4's channels while the picture is paused | **validated on hardware** (2026-12-08, over USB): a forced screensaver closed 3 of 3 times, 5 of 5 starts, 6 of 6 pauses. Not repeated with an O4 aircraft on, or without the cable |
 | Analog: at range, next to other transmitters, PAL, the latency from camera to eye | **not yet tested** |
 | Analog: service (crashes, hangs, a stop at any moment, a killed service), channel list, Select Aircraft row, decoder's masking of bursts | host-tested (`mods/analog/test`) |
 | Screenshots (`tg dev snap`) and buttons (`tg dev key`) | **validated on hardware** |
