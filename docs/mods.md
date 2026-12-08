@@ -65,13 +65,22 @@ The build currently validates the `sdk` range's syntax but does not check the bu
 Standalone release archives currently require their recorded SDK version to exactly match the
 current SDK when read.
 
+The build, bundle reader and mods page validate manifests against
+[`mod.schema.json`](../contract/mod.schema.json). The standalone release reader validates
+`release.json` against [`release.schema.json`](../contract/release.schema.json), including its
+manifest. Schema validation applies to legacy schema 2 as well as schema 3; malformed fields
+accepted by older readers may now be rejected. Unknown properties remain allowed. Runtime checks
+also enforce SemVer ranges and relationships that the schemas cannot express, and the release
+reader checks archive contents and integrity.
+
 Prerelease versions require a range that explicitly includes them. Schema 2 remains supported for
 existing bundles, with unversioned `requires` and `conflicts` arrays; its requirements are added
 automatically.
 
 A schema 3 mod is published as a release archive, `tinkerglass-mod.zip`: one archive carrying
 the release metadata (`release.json`, described by [release.schema.json](../contract/release.schema.json))
-and every file. A mod with `web.panel` also carries its
+and every file. The release metadata requires `"schema": 1`, independently of the embedded
+manifest's schema version. A mod with `web.panel` also carries its
 prebuilt panel, with `index.html` as entry point. The release tag is the mod's version,
 optionally prefixed with `v`.
 

@@ -2,6 +2,7 @@ import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { sha256Hex, type FileEntry } from "./bundle.ts";
 import { device } from "./contract.ts";
 import { validateManifest, type Manifest } from "./manifest.ts";
+import { validateReleaseSchema } from "./schema.ts";
 
 export const MOD_RELEASE_ASSET = "tinkerglass-mod.zip";
 
@@ -67,8 +68,9 @@ export async function readModRelease(zip: Uint8Array, tag?: string): Promise<Mod
   } });
   if (!raw["release.json"]) throw new Error("release.json missing");
   const value: unknown = JSON.parse(strFromU8(raw["release.json"]));
-  if (!object(value) || value.schema !== 1 || value.sdk !== device.sdk || !Array.isArray(value.files))
-    throw new Error("unsupported mod release format or SDK");
+  validateReleaseSchema(value);
+  if (value.sdk !== device.sdk)
+    throw new Error(`release.json: SDK ${value.sdk} does not match ${device.sdk}`);
   const manifest = validateManifest(value.manifest, "release manifest");
   if (manifest.schema !== 3) throw new Error("standalone mod requires a schema 3 manifest");
   if (tag !== undefined && tag !== manifest.version && tag !== `v${manifest.version}`)

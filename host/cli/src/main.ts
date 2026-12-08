@@ -6,6 +6,7 @@ import { build } from "./build.ts";
 import "./commands.ts";
 import "./devtest.ts";
 import { generateModProto, generateProto, generateProtoTs } from "./genproto.ts";
+import { VALIDATORS_PATH, writeValidators } from "./genschema.ts";
 import { alias, commands, DEV, register, ROOT, type Args, type Out } from "./registry.ts";
 import "./web.ts";
 
@@ -61,6 +62,18 @@ register(`${DEV}proto-mod`, {
     if (typeof dir !== "string" || !dir) throw new Error("--dir needs a mod checkout");
     const changed = generateModProto(dir);
     out(changed.map((file) => `updated ${file}`).join("\n"), { ok: true, changed });
+    return 0;
+  },
+});
+
+register(`${DEV}schema`, {
+  summary: "regenerate JSON Schema validators",
+  usage: "tg dev schema",
+  run: (a, out) => {
+    for (const flag of a.flags.keys())
+      if (flag !== "json") throw new Error(`unknown schema option --${flag}`);
+    const changed = writeValidators(ROOT);
+    out(changed ? `updated ${VALIDATORS_PATH}` : "up to date", { ok: true, changed });
     return 0;
   },
 });

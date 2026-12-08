@@ -119,6 +119,6 @@ test("standalone mod protobuf paths cannot escape the checkout", () => {
     { generated: ["schema.pb.c", "other.pb.h"] }, { options: "gen/schema.pb.c" },
   ]) {
     const invalid = { ...manifest, build: { ...manifest.build, protos: [{ ...manifest.build.protos[0], ...patch }] } };
-    assert.throws(() => validateManifest(invalid), /build.protos/);
+    assert.throws(() => validateManifest(invalid), /build[./]protos/);
   }
 });

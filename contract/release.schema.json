@@ -7,7 +7,7 @@
   "required": ["schema", "sdk", "manifest", "files"],
   "properties": {
     "$schema": { "type": "string" },
-    "schema": { "const": 1 },
+    "schema": { "const": 1, "description": "Release metadata schema version, independent of the embedded manifest schema." },
     "sdk": {
       "description": "SDK version used to build the release. The reader currently requires an exact match with its SDK version.",
       "type": "string",
@@ -46,7 +46,7 @@
         }
       },
       "then": { "required": ["panel"] },
-      "else": { "not": { "required": ["panel"] } }
+      "else": { "properties": { "panel": false } }
     }
   ],
   "$defs": {

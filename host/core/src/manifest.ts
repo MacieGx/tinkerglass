@@ -2,6 +2,7 @@
 // the install planner and the web app. See docs/mods.md.
 
 import { satisfies, valid, validRange } from "semver";
+import { validateModSchema } from "./schema.ts";
 
 export interface MenuEntry {
   label: string;
@@ -91,46 +92,22 @@ export type Manifest = ManifestFields & (
       requires?: Record<string, string>; conflicts?: Record<string, string> }
 );
 
-const ID = /^(core\.)?[a-z][a-z0-9_]{1,31}$/;
-const TOKEN = /^[A-Za-z0-9._+-]{1,63}$/;
-const ARG = /^[A-Za-z0-9._,:=/+-]{1,64}$/;
-const KEY = /^[a-z][a-z0-9_]{0,31}$/;
-
 /** Throws with a readable message when the manifest is invalid. */
 export function validateManifest(m: unknown, where = "mod.json"): Manifest {
   const fail = (msg: string): never => { throw new Error(`${where}: ${msg}`); };
-  if (!m || typeof m !== "object") fail("not an object");
-  const x = m as Manifest;
-  if (x.schema !== 2 && x.schema !== 3) fail("schema must be 2 or 3");
-  if (typeof x.id !== "string" || !ID.test(x.id)) fail(`bad id ${JSON.stringify(x.id)}`);
-  if (typeof x.name !== "string" || !x.name) fail("name missing");
-  if (typeof x.version !== "string" || !TOKEN.test(x.version)) fail("bad version");
-  if (typeof x.summary !== "string" || !x.summary) fail("summary missing");
+  validateModSchema(m, where);
+  const x = m;
   if (x.schema === 3) {
     if ("firmware" in x) fail("firmware is not supported in schema 3; use platforms");
-    if (!x.platforms || typeof x.platforms !== "object" || Array.isArray(x.platforms) || !Object.keys(x.platforms).length ||
-        Object.entries(x.platforms).some(([platform, range]) => !/^[a-z][a-z0-9_]*$/.test(platform) ||
-          typeof range !== "string" || !range.trim() || !validRange(range)))
-      fail("platforms must be a nonempty object mapping platform IDs to SemVer ranges");
-    if (x.maturity !== undefined && !["stable", "alpha", "beta", "eol"].includes(x.maturity))
-      fail("maturity must be stable, alpha, beta or eol");
     if ("experimental" in x) fail("experimental is not supported in schema 3; use maturity");
     if ("tinkerglass" in x) fail("tinkerglass is not supported in schema 3; use sdk");
-    if (x.authors !== undefined) {
-      if (!Array.isArray(x.authors)) fail("authors must be an array");
-      for (const author of x.authors) {
-        if (typeof author === "string") {
-          if (!author.trim()) fail("author name missing");
-          continue;
-        }
-        if (!author || typeof author !== "object" || Array.isArray(author) ||
-            typeof author.name !== "string" || !author.name.trim()) fail("author name missing");
-        if (author.email !== undefined && (typeof author.email !== "string" || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(author.email)))
-          fail("author email must be an email address");
+    if (Object.values(x.platforms).some((range) => !validRange(range)))
+      fail("platforms must be a nonempty object mapping platform IDs to SemVer ranges");
+    for (const author of x.authors ?? []) {
+      if (typeof author !== "string") {
         for (const field of ["github", "x", "mastodon", "website", "discord"] as const) {
           const value = author[field];
           if (value === undefined) continue;
-          if (typeof value !== "string") fail(`author ${field} must be an HTTP(S) URL`);
           let url: URL;
           try { url = new URL(value); } catch { fail(`author ${field} must be an HTTP(S) URL`); }
           if (!["http:", "https:"].includes(url!.protocol) || url!.username || url!.password)
@@ -138,41 +115,19 @@ export function validateManifest(m: unknown, where = "mod.json"): Manifest {
         }
       }
     }
-    if (x.capabilities !== undefined && (!Array.isArray(x.capabilities) ||
-        x.capabilities.some((capability) => typeof capability !== "string" || !capability.trim() || /[\x00-\x1f\x7f]/.test(capability))))
-      fail("capabilities must be an array of descriptions without control characters");
-    if (isCore(x.id)) fail("schema 3 is reserved for external mods");
     if (!/^\d/.test(x.version) || !valid(x.version)) fail("version must be a SemVer version");
-    if (typeof x.sdk !== "string" || !x.sdk.trim() || !validRange(x.sdk))
-      fail("sdk must be a SemVer range");
-    if (x.web !== undefined && (!x.web || typeof x.web !== "object" || Array.isArray(x.web) ||
-        typeof x.web.panel !== "string" || !/^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/.test(x.web.panel) ||
-        x.web.panel.split("/").some((part) => part === "." || part === "..")))
-      fail("web.panel must be a relative panel source path");
+    if (!validRange(x.sdk)) fail("sdk must be a SemVer range");
     for (const [field, constraints] of [["requires", x.requires], ["conflicts", x.conflicts]] as const) {
-      if (constraints === undefined) continue;
-      if (!constraints || typeof constraints !== "object" || Array.isArray(constraints))
-        fail(`${field} must be a map of mod ids to SemVer ranges`);
-      for (const [id, range] of Object.entries(constraints)) {
-        if (!ID.test(id)) fail(`${field}: bad mod id ${JSON.stringify(id)}`);
-        if (typeof range !== "string" || !range.trim() || !validRange(range))
-          fail(`${field}: ${id} must have a SemVer range`);
-      }
+      for (const [id, range] of Object.entries(constraints ?? {}))
+        if (!validRange(range)) fail(`${field}: ${id} must have a SemVer range`);
     }
   }
   const bins = Object.keys(x.build?.bins ?? {});
   if (x.build?.protos !== undefined) {
-    const path = (value: unknown) => typeof value === "string" &&
-      /^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/.test(value) &&
-      !value.split("/").some((part) => part === "." || part === "..");
-    if (!Array.isArray(x.build.protos) || x.build.protos.some((proto) => {
-      if (!proto || typeof proto !== "object" || Array.isArray(proto) || !path(proto.proto) ||
-          !path(proto.options) || !path(proto.out) || !Array.isArray(proto.generated)) return true;
+    if (x.build.protos.some((proto) => {
       const name = proto.proto.split("/").pop()!;
-      if (!name.endsWith(".proto") || name === ".proto") return true;
       const stem = name.slice(0, -6);
-      return proto.generated.length !== 2 ||
-        !proto.generated.includes(`${stem}.pb.c`) || !proto.generated.includes(`${stem}.pb.h`);
+      return !proto.generated.includes(`${stem}.pb.c`) || !proto.generated.includes(`${stem}.pb.h`);
     }))
       fail("build.protos must declare relative schema, options, output and generated filenames");
     // keep only the validated fields: anything else (e.g. a `ts` output) must stay inert
@@ -186,38 +141,23 @@ export function validateManifest(m: unknown, where = "mod.json"): Manifest {
         outputs.add(output);
       }
   }
-  for (const b of bins) if (!/^[a-z][a-z0-9_]{0,31}$/.test(b)) fail(`bad binary name ${b}`);
-  for (const u of [x.build?.preload, ...Object.values(x.build?.bins ?? {})])
-    for (const l of u?.use ?? []) if (!(SDK_LIBS as readonly string[]).includes(l)) fail(`unknown SDK library ${l}`);
-  for (const e of x.menu ?? []) {
-    if (!e.label) fail("menu entry without label");
+  for (const e of x.menu ?? [])
     if (!bins.includes(e.run)) fail(`menu entry runs unknown binary ${e.run}`);
-    for (const a of e.args ?? []) if (!ARG.test(a)) fail(`bad menu argument ${a}`);
-  }
   for (const [k, f] of Object.entries(x.config ?? {})) {
-    if (!KEY.test(k)) fail(`bad config key ${k}`);
-    if (!["bool", "string", "enum", "int"].includes(f.type)) fail(`config ${k}: bad type`);
-    // labels and values travel in the device's tab-separated settings file
-    const TEXT = /^[^\t\r\n|]{1,60}$/;
-    if (typeof f.label !== "string" || !TEXT.test(f.label)) fail(`config ${k}: bad label`);
-    if (f.live !== undefined && typeof f.live !== "boolean") fail(`config ${k}: live must be true or false`);
+    const text = /^[^\t\r\n|]{1,60}$/;
+    if (!text.test(f.label)) fail(`config ${k}: bad label`);
     if (f.type === "enum") {
-      if (!Array.isArray(f.options) || f.options.length < 2 || f.options.length > 12) fail(`config ${k}: 2 to 12 options`);
-      for (const o of f.options!) if (!TEXT.test(o) || o !== o.trim()) fail(`config ${k}: bad option ${JSON.stringify(o)}`);
+      for (const option of f.options!)
+        if (!text.test(option) || option !== option.trim()) fail(`config ${k}: bad option ${JSON.stringify(option)}`);
       if (!f.options!.includes(String(f.default))) fail(`config ${k}: default not in options`);
     }
     if (f.type === "int") {
-      const min = f.min ?? 0, max = f.max ?? 100, step = f.step ?? 1;
-      if (![min, max, step, f.default].every(Number.isInteger) || min >= max || step <= 0) fail(`config ${k}: bad int range`);
+      const min = f.min ?? 0, max = f.max ?? 100;
+      if (min >= max) fail(`config ${k}: bad int range`);
       if (Number(f.default) < min || Number(f.default) > max) fail(`config ${k}: default out of range`);
-      if (f.unit !== undefined && (typeof f.unit !== "string" || !/^[^\t\r\n|]{1,8}$/.test(f.unit))) fail(`config ${k}: bad unit`);
+      if (f.unit !== undefined && !/^[^\t\r\n|]{1,8}$/.test(f.unit)) fail(`config ${k}: bad unit`);
     }
   }
-  for (const [k, d] of Object.entries(x.data ?? {})) {
-    if (!KEY.test(k)) fail(`bad data slot ${k}`);
-    if (!/^[A-Za-z0-9._-]{1,64}$/.test(d.file)) fail(`data ${k}: bad file name`);
-  }
-  if (!x.build?.preload && !bins.length) fail("a mod needs build.preload (code in the stock UI) or build.bins (programs)");
   return x;
 }
 

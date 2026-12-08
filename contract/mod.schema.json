@@ -69,48 +69,54 @@
       "properties": { "panel": { "$ref": "#/$defs/relativePath" } }
     }
   },
-  "oneOf": [
+  "allOf": [
     {
-      "properties": {
-        "schema": { "const": 2 },
-        "authors": { "$ref": "#/$defs/strings" },
-        "experimental": { "type": "boolean" },
-        "firmware": { "$ref": "#/$defs/strings" },
-        "requires": { "type": "array", "items": { "$ref": "#/$defs/modId" } },
-        "conflicts": { "type": "array", "items": { "$ref": "#/$defs/modId" } }
+      "if": { "properties": { "schema": { "const": 2 } } },
+      "then": {
+        "properties": {
+          "authors": { "$ref": "#/$defs/strings" },
+          "experimental": { "type": "boolean" },
+          "firmware": { "$ref": "#/$defs/strings" },
+          "requires": { "type": "array", "items": { "$ref": "#/$defs/modId" } },
+          "conflicts": { "type": "array", "items": { "$ref": "#/$defs/modId" } }
+        }
       }
     },
     {
-      "required": ["sdk", "platforms"],
-      "not": { "anyOf": [{ "required": ["experimental"] }, { "required": ["firmware"] }, { "required": ["tinkerglass"] }] },
-      "properties": {
-        "schema": { "const": 3 },
-        "id": { "type": "string", "pattern": "^[a-z][a-z0-9_]{1,31}$" },
-        "version": {
-          "type": "string",
-          "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?(\\+[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?$"
-        },
-        "sdk": { "$ref": "#/$defs/semverRange" },
-        "platforms": {
-          "description": "Required, nonempty map of DJI internal platform IDs to SemVer ranges of the official firmware versions supported on them. Firmware versions are matched without leading zeros (01.00.1600 is 1.0.1600).",
-          "type": "object",
-          "minProperties": 1,
-          "propertyNames": { "pattern": "^[a-z][a-z0-9_]*$" },
-          "additionalProperties": { "$ref": "#/$defs/semverRange" }
-        },
-        "maturity": { "enum": ["stable", "alpha", "beta", "eol"], "default": "stable" },
-        "authors": {
-          "type": "array",
-          "items": {
-            "oneOf": [
-              { "type": "string", "pattern": "\\S" },
-              { "$ref": "#/$defs/author" }
-            ]
-          }
-        },
-        "requires": { "$ref": "#/$defs/constraints" },
-        "conflicts": { "$ref": "#/$defs/constraints" },
-        "web": { "required": ["panel"] }
+      "if": { "properties": { "schema": { "const": 3 } } },
+      "then": {
+        "required": ["sdk", "platforms"],
+        "properties": {
+          "experimental": false,
+          "firmware": false,
+          "tinkerglass": false,
+          "id": { "type": "string", "pattern": "^[a-z][a-z0-9_]{1,31}$" },
+          "version": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?(\\+[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?$"
+          },
+          "sdk": { "$ref": "#/$defs/semverRange" },
+          "platforms": {
+            "description": "Required, nonempty map of DJI internal platform IDs to SemVer ranges of the official firmware versions supported on them. Firmware versions are matched without leading zeros (01.00.1600 is 1.0.1600).",
+            "type": "object",
+            "minProperties": 1,
+            "propertyNames": { "pattern": "^[a-z][a-z0-9_]*$" },
+            "additionalProperties": { "$ref": "#/$defs/semverRange" }
+          },
+          "maturity": { "enum": ["stable", "alpha", "beta", "eol"], "default": "stable" },
+          "authors": {
+            "type": "array",
+            "items": {
+              "oneOf": [
+                { "type": "string", "pattern": "\\S" },
+                { "$ref": "#/$defs/author" }
+              ]
+            }
+          },
+          "requires": { "$ref": "#/$defs/constraints" },
+          "conflicts": { "$ref": "#/$defs/constraints" },
+          "web": { "required": ["panel"] }
+        }
       }
     }
   ],
