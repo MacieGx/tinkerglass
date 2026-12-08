@@ -182,7 +182,7 @@ modded UI (which is past its settle time), and starts the new version's UI at on
 stock UI in between. Health, finalize and rollback work as for a start. Not switched in place:
 a move between RAM and `/vendor` (the commit stops the session then), and a new `tgd` (the
 running one stays until the next start), so those stop and start as before. A boot session
-that is healthy but not yet stable counts as a good boot when it switches. Restarting a running
+that is not yet healthy counts as a good boot when it switches. Restarting a running
 session (`tg start`, the app's Restart) uses the reload request the same way.
 
 ### Starting apps from a host
@@ -392,8 +392,8 @@ validated on hardware):
 
 - **Lifecycle.** `tgd` starts `core/bin/tinkerglass_hub` from the resolved version dir right after
   `dji_glasses`, notices a death in its session loop (`WNOHANG`) and restarts it after 1 s,
-  doubling to 60 s while it keeps dying. A hub death is never a UI crash; the health check, the
-  attempt ladder and the stable period don't look at it, and a version without the hub runs
+  doubling to 60 s while it keeps dying. A hub death is never a UI crash; the health check and
+  the attempt ladder don't look at it, and a version without the hub runs
   without one. At the end of a session `tgd` sends SIGTERM before it stops the UI, waits up to
   5 s after the stock UI is back, then kills. The hub sets a parent-death signal, so it doesn't
   outlive `tgd`, and holds `run/hub/hub.lock` (one hub at a time).
