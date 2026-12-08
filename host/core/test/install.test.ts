@@ -2,7 +2,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { linuxC } from "../../testing.ts";
 import { fileURLToPath } from "node:url";
@@ -14,12 +13,13 @@ import { install, reloadSession, setBootMode, startSession, uninstall } from "..
 import { isRunning, sessionView } from "../src/session.ts";
 import { validateManifest } from "../src/manifest.ts";
 import { FakeGoggles } from "./fake.ts";
+import { tmpDir } from "../../leftovers.ts";
 import { connected } from "../src/selinux.ts";
 
 const { after, before, test } = linuxC;
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
-const TMP = mkdtempSync(join(tmpdir(), "install-"));
+const TMP = tmpDir("install-");
 const TGD = join(TMP, "tgd");
 const roots: string[] = [];
 before(() => buildHostTgd(REPO, TGD));
