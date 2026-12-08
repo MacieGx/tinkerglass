@@ -39,21 +39,29 @@ manifests, plans an install and transfers an extracted staging tree with a line-
 /data/tinkerglass/
   config/<id>.conf                      user settings (key=value), never touched by an install
   data/<id>/                            user data (images, ...), kept on uninstall unless purged
-  state/                                armed, attempts, disabled, build, last_boot, last_crash
-/cache/upgrade_test/                    derived state, re-planted by every boot start:
-  upgrade_info                          upgrade_tag:client_saved_cmd_size + its value
-  UP_INFO_BLK_UP_TEST_SAVED_CMD         the fixed command line init gets
+  state/                                armed, attempts, disabled, build, install_id, last_boot, last_crash
   log/tinkerglass.log(.1)                  ring log, 2 x 256 KiB, shared by all components
   run/                                  cleared on every start: health, breadcrumb, session, leases
   run/hub/                              the hub's socket and lock; imu_on (kept until a stop
                                        of the MCU attitude stream is confirmed)
-  stage/                                upload area of an install in progress
+  uploads/<uuid>/                       one install's upload, separate from older hosts' stage/
+/cache/upgrade_test/                    derived state, re-planted by every boot start:
+  upgrade_info                          upgrade_tag:client_saved_cmd_size + its value
+  UP_INFO_BLK_UP_TEST_SAVED_CMD         the fixed command line init gets
 ```
 
 Every directory above has the mode and SELinux label that `contract/device.json` (`tree`) gives
 its class; `tgd` creates and repairs them at every commit and session start (umask 022), so two
 units end up identical whatever created a folder first (the ADB shell has umask 000, init 077).
-Host code creates only `stage/`. A RAM try is a tmpfs that `tgd commit --ram` mounts over
+Host code creates the upload area before it has a `tgd` to run. Commit removes its own stage;
+on error the host tries to remove it. Losing the connection can leave an abandoned upload in
+`/data`. An installed `tgd` removes the upload area during uninstall. If a first install never
+published `tgd`, uninstall leaves all stages alone: another host may still be uploading. Once
+the failed uploader has stopped, remove **only** the exact `/data/tinkerglass/uploads/<uuid>`
+directory in that install's progress log or, with `--json`, in the error if cleanup could not be
+confirmed. If allocation itself was not confirmed, verify ownership before removing anything.
+Never sweep the parent or guess from age.
+A RAM try is a tmpfs that `tgd commit --ram` mounts over
 `/vendor/tinkerglass` itself (creating the empty mount point once); a real install or an uninstall
 unmounts it first.
 
@@ -203,14 +211,68 @@ extra safety.
 
 ### Previous version on `/vendor`
 
-An install writes the new version next to the running one and swaps `current`. The previous
-version is kept only until the new one has reported healthy once; the installer then deletes it
-(`tgd finalize`). If the new version never gets healthy, the installer swaps back
-(`tgd rollback`). There is no long-term rollback copy.
+An install writes the new version next to the running one (as `.build-<dir>` until it is
+complete) and swaps `current`. Each commit records and returns a fresh install ID, even if it
+reuses the same directory. Recommitting a version still awaiting health carries forward its
+rollback target; a RAM try cannot hide a real update while that target is pending. Once the
+healthy finish begins retiring the old files, an identical reinstall has no previous version. The
+two receipt files let a replacement prepare its own record without overwriting the current
+install's: `current` selects the matching record on either side of the swap. An identical retry
+instead replaces that record atomically without exchanging an unchanged symlink. If the
+receipt rename succeeded but its directory sync failed, the failure reports the new ID and
+rollback target; it is usable now but not confirmed durable. A changed fixed boot rc is staged
+first and published (or removed for a no-rc version) only after `current` is selected. If a
+power loss in between leaves an old rc on a no-rc version, `tgd boot` stays stock. The
+supervisor records the directory it actually launched, including after an in-place switch.
+The host waits for that directory's health before sending `tgd settle <new> <id> arm|disarm`.
+With `/vendor` locked, `tgd` checks the directory, install ID, target (RAM or real) and a live
+session's matching healthy report before it
+retires old versions and applies the requested boot setting. A retirement warning does not fail
+an install; failure to restore read-only or apply the boot setting does. The host reports that
+the version started healthy and does not roll it back for a failed finish. If health fails,
+`tgd revert <new> <id> <previous>` checks the same receipt and the previous version's directory
+and matching index before stopping the session and
+restoring the previous directory returned by commit. An older directory kept for a running
+process is not the rollback target.
 
-A version that a running program still comes from is kept until a later install: `tg-usbd`
-(below) runs through installs, and ext4 refuses the read-only remount while a deleted binary is
-in use.
+**Mixed versions:** bundles using this protocol have `bundle.json` schema 2. The old host
+accepts only schema 1; the new host accepts only schema 2. Both reject the incompatible zip
+when reading it locally, before staging, stopping a session or changing `/vendor`. Use the
+CLI or web installer from the same release as the bundle. Updating an already installed old
+version is supported: commit runs the **new staged binary**, not the one being replaced.
+There is no fallback from a refused `settle` or `revert` to unguarded commands.
+
+An in-place switch restarts the UI and mods, not the session's `tgd`. Its old executable, like
+`tg-usbd` or a mod library still mapped by a child, must stay linked: ext4 refuses to remount
+`/vendor` read-only with an open, unlinked inode. The supervisor opens the selected version's
+index under the shared install lock and keeps it open while that version is in use, including
+the wait before launching the new UI. A switch retries a busy lock on its next supervisor tick;
+it never waits behind an uninstall that needs the supervisor to stop. Before retiring a version, `tgd` probes each
+file for an exclusive Linux file lease. A busy file or failed check keeps the whole version at
+its published name (a session not yet switched launches from it by absolute path). An idle one
+is renamed to `.retired-<boot id>-<n>-<dir>`, which nothing launches from; its files are deleted
+only by a pruning command in a later boot, and only for a name exactly in that form. Not
+sooner: an open or exec that resolved a path before the rename becomes a reader the lease sees
+only later (`do_dentry_open` counts it after the lookup), with no time bound. A `.tmp-<dir>`
+left by an older build may be such a withdrawn version, so it is retired the same way.
+
+So versions replaced since the goggles started take `/vendor` space until a restart and the
+next install, finalize, rollback or uninstall. A commit short of space reclaims what an earlier
+boot retired. With a valid receipt it keeps `current` and its pending rollback target and can
+retire other idle versions. If a current install has no trustworthy receipt it keeps all
+published versions; with none current it can retire them. If retirement would free the space, it asks for
+a restart and a retry. An uninstall holds the exclusive `/vendor` lock from before stopping
+the session until `current` and the run tree are removed. A starting supervisor holds a shared
+lock until it holds `session.lock`, has cleared stale stop requests and resolved the version.
+Uninstall thus either sees a stoppable session or finishes before that start reads `current`.
+Boot never waits for this lock: on contention it leaves the stock UI running rather than
+sampling BACK late. It does not replant the consumed trigger while an installer may be disarming
+or uninstalling. The installer owns that decision; if it does not re-arm, a host can restore
+boot start explicitly. Manual session admission can wait.
+It retires idle versions and reports how many remain (no `current`, no boot rc).
+In a RAM try the same rules apply inside
+its tmpfs; what it replaced goes when the try ends. Start and boot never remount `/vendor` for
+cleanup.
 
 ### USB mode
 

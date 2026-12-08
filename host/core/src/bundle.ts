@@ -19,8 +19,10 @@ export interface BundleMod {
   files: FileEntry[];
 }
 
+export const BUNDLE_SCHEMA = 2;
+
 export interface BundleMeta {
-  schema: 1;
+  schema: typeof BUNDLE_SCHEMA;
   name: "tinkerglass";
   version: string;
   sdk: string;
@@ -57,7 +59,7 @@ export async function readBundle(zip: Uint8Array, source: Source): Promise<Bundl
   const metaBytes = raw["bundle.json"];
   if (!metaBytes) throw new Error("bundle.json missing — not a tinkerglass bundle");
   const meta = JSON.parse(strFromU8(metaBytes)) as BundleMeta;
-  if (meta.schema !== 1 || meta.name !== "tinkerglass") throw new Error("unsupported bundle format");
+  if (meta.schema !== BUNDLE_SCHEMA || meta.name !== "tinkerglass") throw new Error("unsupported bundle format: use the installer and bundle from the same release");
   if (typeof meta.sdk !== "string" || valid(meta.sdk) !== meta.sdk) throw new Error("invalid mod SDK version");
   for (const m of meta.mods) validateManifest(m.manifest, `bundle mod ${m.manifest?.id}`);
 

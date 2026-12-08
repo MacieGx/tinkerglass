@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { strToU8, zipSync } from "fflate";
 import { discoverMods } from "../../cli/src/build.ts";
 import { generateValidators, VALIDATORS_PATH } from "../../cli/src/genschema.ts";
-import { readBundle, sha256Hex } from "../src/bundle.ts";
+import { BUNDLE_SCHEMA, readBundle, sha256Hex } from "../src/bundle.ts";
 import { device } from "../src/contract.ts";
 import { validateMod, validateRelease } from "../src/gen/validators.js";
 import { validateManifest } from "../src/mod/manifest.ts";
@@ -73,7 +73,7 @@ test("build discovery and bundle reader reject schema-invalid manifests", async 
       const message = json ? JSON.parse(cli.stdout).error : cli.stdout;
       assert.match(message, /example.*\/build\/preload\/src.*must be array/);
     }
-    const bundle = { schema: 1, name: "tinkerglass", sdk: device.sdk, version: "1",
+    const bundle = { schema: BUNDLE_SCHEMA, name: "tinkerglass", sdk: device.sdk, version: "1",
       runtime: { files: [] }, mods: [{ manifest: invalid, files: [] }] };
     const zip = zipSync({ "bundle.json": strToU8(JSON.stringify(bundle)) });
     await assert.rejects(readBundle(zip, "local"), /bundle mod example.*\/build\/preload\/src/);
