@@ -152,7 +152,9 @@ working there; nothing of tinkerglass is validated on them and boot start is off
 | Analog (`analog`): loading the radio on the goggles, picture (NTSC, colour), search, channel change, leaving to O4 and back, recording, the Album, the no-signal message | **validated on hardware** on the bench (2026-12-08, one transmitter on R6): an O4 Pro air unit linked after analog. Since then the files moved to the data tree: there only the start and the picture are validated |
 | Analog: the best of the four antennas, the slow DC correction | **validated on hardware** on the bench (2026-12-08): 120 starts and channel changes, 24 changes of gain and 60 s of picture without a lost sample, 1043 changes of antenna; host-tested (`mods/analog/test/antenna.test.ts`) |
 | Analog: in flight | one short flight close to the pilot (2026-12-08, one battery): good picture |
-| Analog: at range, next to other transmitters, PAL, the latency from camera to eye, no screensaver without a signal | **not yet tested** |
+| Analog: from O4 to analog while the O4 aircraft stays on | **validated on hardware** (2026-12-08): 12 of 12 radio starts did not link with the aircraft; 5 of 5 switches from a running O4 picture needed one radio start, about 5 s |
+| Analog: no screensaver | **open**: seen once with analog on |
+| Analog: at range, next to other transmitters, PAL, the latency from camera to eye | **not yet tested** |
 | Analog: service (crashes, hangs, a stop at any moment, a killed service), channel list, Select Aircraft row, decoder's masking of bursts | host-tested (`mods/analog/test`) |
 | Screenshots (`tg dev snap`) and buttons (`tg dev key`) | **validated on hardware** |
 | Hub: lifecycle under `tgd`, IMU fan-out, the MCU stop on every exit path (I10) | host-tested with a fake MCU (`device/core/hub/test`); **not yet validated** on hardware |
