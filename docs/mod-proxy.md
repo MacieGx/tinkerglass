@@ -155,7 +155,8 @@ This is not authentication, a disk quota, or a global GitHub API quota.
 ## Refresh
 
 Every `refreshSeconds`, the proxy updates stars for cached repositories in the background. Failures are logged and
-retried next cycle, retaining the last value. The proxy does not search for repositories; announce them explicitly.
+retried next cycle, retaining the last value. Each release lookup also saves the star count from the repository object
+it fetches for the topic check, so a new mod has stars right away. The proxy does not search for repositories; announce them explicitly.
 
 ## Attestations
 

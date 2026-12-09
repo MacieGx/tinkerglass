@@ -221,6 +221,8 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
         }
       }
       store.touchMod({ key: ref.key, host: ref.host, url: ref.url }, iso(), tag === "latest" ? fr.tag : undefined);
+      // a new mod would otherwise have no stars until the next refresh
+      if (fr.stars !== undefined) store.setStars(ref.key, fr.stars);
       if (tag === "latest") { store.setLatest(ref.key, fr.tag, iso()); latestChecked.set(ref.key, now()); }
       return { row, fresh };
     });

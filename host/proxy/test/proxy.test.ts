@@ -736,6 +736,20 @@ test("refresh updates only cached repository stars and preserves counts on failu
   } finally { await proxy.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
+test("resolving a release saves the repository's stars without another request", async () => {
+  const zip = await archive("1.0.0");
+  const h = await harness({ "owner/any-name": [{ tag: "v1.0.0", id: 1, assetId: 11, zip }] });
+  const stars = async () => ((await (await h.call(REPO)).json()) as { stars: number | null }).stars;
+  try {
+    assert.equal((await h.call(REPO, { method: "POST" })).status, 200);
+    assert.equal(await stars(), 7);
+    assert.equal(h.gh.calls.filter(({ url }) => url === "https://api.github.com/repos/owner/any-name").length, 1);
+    (h.gh.state as { stars: unknown }).stars = "many";
+    assert.equal((await h.call(REPO, { method: "POST" })).status, 200, "a bad count does not fail the resolve");
+    assert.equal(await stars(), 7);
+  } finally { await h.done(); }
+});
+
 test("automatic refresh starts after the interval and only fetches stars", async () => {
   const zip = await archive("1.0.0");
   const h = await harness({ "owner/any-name": [{ tag: "v1.0.0", id: 1, assetId: 11, zip }] });

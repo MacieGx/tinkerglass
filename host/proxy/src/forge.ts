@@ -14,6 +14,8 @@ export interface ForgeRelease {
   size?: number;
   sha256?: string;
   download: string;
+  /** from the repository object fetched anyway; absent when GitHub sent no valid count */
+  stars?: number;
 }
 
 export interface Forge {
@@ -34,6 +36,10 @@ export const JSON_LIMIT = 2 * 1024 * 1024;
 const record = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === "object" && !Array.isArray(value);
 const id = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+const starsOf = (repository: unknown) => {
+  const n = record(repository) ? repository.stargazers_count : undefined;
+  return typeof n === "number" && Number.isSafeInteger(n) && n >= 0 ? n : undefined;
+};
 
 export function makeForge(ctx: ForgeContext): Forge {
   const api = GITHUB_API;
@@ -100,16 +106,16 @@ export function makeForge(ctx: ForgeContext): Forge {
       if (!id(asset.id) || asset.state !== "uploaded")
         throw new ProxyError(422, "release asset is not uploaded");
       const download = `${api}/repos/${path}/releases/assets/${asset.id}`;
+      const stars = starsOf(repository);
       return {
-        tag: r.tag_name, releaseId: r.id, assetId: asset.id, download,
+        tag: r.tag_name, releaseId: r.id, assetId: asset.id, download, ...(stars !== undefined ? { stars } : {}),
         ...(sizeOf(asset.size) !== undefined ? { size: sizeOf(asset.size)! } : {}),
         ...(shaOf(asset.digest) ? { sha256: shaOf(asset.digest)! } : {}),
       };
     },
     async stars(path) {
-      const r = await json(`${api}/repos/${path}`);
-      const n = record(r) ? r.stargazers_count : undefined;
-      if (typeof n !== "number" || !Number.isSafeInteger(n) || n < 0) throw new ProxyError(502, "invalid star count");
+      const n = starsOf(await json(`${api}/repos/${path}`));
+      if (n === undefined) throw new ProxyError(502, "invalid star count");
       return n;
     },
     async attestations(path, sha256) {
