@@ -274,6 +274,49 @@ test("--stop stops a bridge whose binary an install replaced", { timeout: 20000 
   }
 });
 
+test("a connection that never says HELO does not keep a viewer out; a second viewer is refused until the first leaves", { timeout: 20000 }, async () => {
+  const [port] = await freePorts(1);
+  const g = goggles();
+  g.save(port, null);
+  const bridge = g.tap();
+  const exited = once(bridge, "exit");
+  const socks: ReturnType<typeof connect>[] = [];
+  /** a viewer's first answer: "frame", or DONE's reason */
+  const watch = async (nonce: number) => {
+    const c = connect(port, loop);
+    socks.push(c);
+    await once(c, "connect");
+    const reader = new Reader(nonce);
+    const first = new Promise<string>((ok, fail) => {
+      c.on("data", (b: Buffer) => {
+        for (const m of reader.push(new Uint8Array(b))) if (m.type === "done" || m.type === "frame") ok(m.type === "done" ? m.reason : "frame");
+      });
+      c.on("close", () => fail(new Error(`closed: ${g.logText()}`)));
+    });
+    c.write(hello(nonce, { format: "h264" }));
+    return { c, first: await Promise.race([first, pause(5000, "nothing", { ref: false })]) };
+  };
+  try {
+    await g.until("startup", () => existsSync(g.ready));
+    const idle = connect(port, loop);
+    socks.push(idle);
+    await once(idle, "connect");
+    await g.until("the idle connection's session process", () => g.logText().includes("PC connected"));
+    const a = await watch(1);
+    assert.equal(a.first, "frame");
+    assert.equal((await watch(2)).first, "another PC is already casting: one at a time");
+    a.c.destroy();
+    await g.until("the first viewer gone", () => g.logText().includes("session ended"));
+    let next = "";
+    for (let i = 0; i < 20 && next !== "frame"; i++) next = (await watch(3 + i)).first;
+    assert.equal(next, "frame", g.logText());
+  } finally {
+    for (const c of socks) c.destroy();
+    bridge.kill();
+    await exited;
+  }
+});
+
 test("a request that names the network fails without a link and never falls back to USB", { timeout: 20000 }, async () => {
   const g = goggles();
   g.save(47800, null);
