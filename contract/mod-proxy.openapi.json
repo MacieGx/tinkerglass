@@ -709,6 +709,7 @@
       },
       "YankRequest": {
         "type": "object",
+        "description": "The complete UTF-8 encoded JSON request body, including keys and syntax, is limited to 4096 bytes. The reason also has a 4096-character limit.",
         "properties": { "reason": { "type": "string", "maxLength": 4096 } },
         "additionalProperties": false
       },
