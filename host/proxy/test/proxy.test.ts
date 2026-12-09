@@ -1044,6 +1044,47 @@ test("removing the mod topic prevents refreshes and blob recovery", async () => 
   } finally { await h.done(); }
 });
 
+test("blob repair flights remain scoped to their upstream repository", async () => {
+  const zip = await archive("1.0.0");
+  const digest = await sha256Hex(zip);
+  const releases = {
+    "owner/any-name": [{ tag: "v1.0.0", id: 1, assetId: 11, zip }],
+    "other/repo": [{ tag: "v1.0.0", id: 2, assetId: 12, zip }],
+  };
+  const gh = github(releases);
+  let entered!: () => void, release!: () => void;
+  const started = new Promise<void>((resolve) => { entered = resolve; });
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  let revokeOwner = false;
+  let delayed = false;
+  const h = await harness(releases, { fetch: async (input, init) => {
+    const url = String(input);
+    if (revokeOwner && url === "https://api.github.com/repos/owner/any-name") {
+      if (!delayed) { delayed = true; entered(); await gate; }
+      return Response.json({ stargazers_count: 7, topics: [] });
+    }
+    if (revokeOwner && url === "https://api.github.com/repos/other/repo")
+      return Response.json({ stargazers_count: 7, topics: ["tinkerglass-mod"] });
+    return gh.fetcher(input, init);
+  } });
+  const ownerArchive = `${REPO}/-/releases/v1.0.0/mods/alpha/variants/${digest}/archive`;
+  const otherArchive = `/repos/github.com/other/repo/-/releases/v1.0.0/mods/alpha/variants/${digest}/archive`;
+  try {
+    assert.equal((await h.call(`${REPO}/-/releases/v1.0.0`, { method: "POST" })).status, 200);
+    assert.equal((await h.call("/repos/github.com/other/repo/-/releases/v1.0.0", { method: "POST" })).status, 200);
+    rmSync(join(h.dir, "sha256", digest));
+    revokeOwner = true;
+    const ownerRequest = h.call(ownerArchive);
+    await within(started, "the owner repair started");
+    const otherRequest = h.call(otherArchive);
+    const otherResponse = await within(otherRequest, "the other repository's repair");
+    assert.equal(otherResponse.status, 200);
+    assert.deepEqual(new Uint8Array(await otherResponse.arrayBuffer()), zip);
+    release();
+    assert.equal((await ownerRequest).status, 422);
+  } finally { release(); await h.done(); }
+});
+
 test("concurrent tagged requests cache the same release", async () => {
   const zip = await archive("1.0.0");
   const h = await harness({ "owner/any-name": [{ tag: "v1.0.0", id: 1, assetId: 11, zip }] });

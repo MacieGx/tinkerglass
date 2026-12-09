@@ -258,7 +258,7 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
     const file = await store.openBlob(row.sha256);
     if (file) return file;
     beforeUpstream();
-    await flight(`b:${row.sha256}`, async () => {
+    await flight(`b:${ref.key}:${row.tag}:${row.release_id}:${row.asset_id}`, async () => {
       log(`blob ${row.sha256} missing or corrupt; downloading ${ref.key}@${row.tag} again`);
       const fr = await ref.forge.release(ref.path, row.tag);
       if (fr.tag !== row.tag) throw new ProxyError(502, "forge returned a different tag");
