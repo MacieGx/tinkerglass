@@ -317,6 +317,38 @@ test("concurrent latest and tagged requests cache the same release", async () =>
   } finally { await h.done(); }
 });
 
+test("a latest GET and an announcement share one lookup", async () => {
+  const first = await archive("1.0.0");
+  const second = await archive("2.0.0");
+  const releases: Record<string, Release[]> = { "owner/any-name": [{ tag: "v1.0.0", id: 1, assetId: 11, zip: first }] };
+  const gh = github(releases);
+  let entered!: () => void, release!: () => void;
+  const started = new Promise<void>((resolve) => { entered = resolve; });
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  let gated = false;
+  const h = await harness(releases, { fetch: async (input, init) => {
+    const response = await gh.fetcher(input, init);
+    if (String(input).endsWith("/releases/latest") && !gated) { gated = true; entered(); await gate; }
+    return response;
+  } });
+  try {
+    const download = h.call(`${REPO}/-/releases/latest/archive`);
+    await within(started, "the latest lookup started");
+    releases["owner/any-name"].push({ tag: "v2.0.0", id: 2, assetId: 12, zip: second });
+    const announce = h.call(REPO, { method: "POST" });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    release();
+    const [got, announced] = await Promise.all([download, announce]);
+    assert.equal(got.status, 200);
+    await got.arrayBuffer();
+    const view = await announced.json() as { latest: string };
+    const listing = await (await h.call(REPO)).json() as { latest: string };
+    assert.equal(listing.latest, view.latest, "an older lookup must not overwrite the announced latest");
+    assert.equal(gh.calls.filter(({ url }) => url.endsWith("/releases/latest")).length, 1);
+    assert.equal(gh.calls.filter(({ url }) => url.includes("/attestations/")).length, 1);
+  } finally { release(); await h.done(); }
+});
+
 test("failed release insertion does not leave an empty catalog entry", () => {
   const dir = mkdtempSync(join(tmpdir(), "tg-proxy-transaction-"));
   const store = new Store(dir);

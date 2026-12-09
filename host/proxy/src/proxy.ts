@@ -164,13 +164,14 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
       if (cached && !force && error instanceof RateLimitError) return cached;
       throw error;
     }
-    return flight(`r:${ref.key}:${tag}:${force}`, async () => {
+    // GETs and announcements share one flight, so a slow older lookup cannot overwrite a newer latest
+    const { row, fresh } = await flight(`r:${ref.key}:${tag}`, async () => {
       let fr: ForgeRelease;
       try { fr = await ref.forge.release(ref.path, tag === "latest" ? undefined : tag); }
       catch (error) {
         if (cached && error instanceof ProxyError && error.transient) {
           log(`forge ${ref.host} unavailable, serving cached ${ref.key}@${cached.tag}: ${error.message}`);
-          return cached;
+          return { row: cached, fresh: false };
         }
         throw error;
       }
@@ -214,9 +215,11 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
       }
       store.touchMod({ key: ref.key, host: ref.host, url: ref.url }, iso(), tag === "latest" ? fr.tag : undefined);
       if (tag === "latest") { store.setLatest(ref.key, fr.tag, iso()); latestChecked.set(ref.key, now()); }
-      if (fresh && !force && !store.check(row.sha256)) await lookup(ref, row.sha256);
-      return row;
+      return { row, fresh };
     });
+    // an announcement looks attestations up itself
+    if (fresh && !force && !store.check(row.sha256)) await lookup(ref, row.sha256);
+    return row;
   }
 
   async function ensureBlob(ref: Ref, row: ReleaseRow, beforeUpstream: () => void): Promise<FileHandle> {

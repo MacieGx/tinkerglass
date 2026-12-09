@@ -98,7 +98,8 @@ Counts are local to this proxy and do not include GitHub downloads or downloads 
 - `latest` is reused for 300 s, then the forge is asked; announce always asks.
 - Each explicitly requested or announced tag is cached independently and remains in `releases[]`; the proxy does not
   enumerate a repository's historical releases.
-- Concurrent identical resolves, downloads and lookups share one operation.
+- Concurrent identical resolves (an archive request and an announcement of the same tag included), downloads and
+  lookups share one operation.
 - If the forge fails and the release is cached, the cache is served.
 
 ## GitHub
