@@ -11,7 +11,10 @@ typedef struct {
     int combine;        /* antennas: 0 the best one, 1 the best two combined, 2 all four combined */
     int click_filter;   /* replace single-sample clicks (fm_cvbs_demod's despike) */
     int temporal;       /* mix still parts of the picture with the frame before (field_calm) */
+    int recording;      /* what Record makes: SETTINGS_REC_* (record.c reads the same setting) */
 } analog_settings_t;
+
+enum { SETTINGS_REC_DJI, SETTINGS_REC_H264, SETTINGS_REC_RAW };
 
 /* Defaults for what the file does not say, or when there is no file */
 void settings_read(const char *path, analog_settings_t *s);

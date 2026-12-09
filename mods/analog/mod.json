@@ -16,7 +16,7 @@
     "restarts the goggles' O4 radio with a small receive program in its RAM while analog is on, and with DJI's firmware afterwards",
     "adds an ANALOG row to the stock Select Aircraft menu",
     "records what the goggles show with their own recorder while analog is on",
-    "writes decoded fields beside the goggles' recording on the SD card when full-rate recording is enabled",
+    "writes decoded fields beside the goggles' recording on the SD card when full-rate recording is enabled, or records the analog picture alone as raw fields in a TINKERGLASS/ANALOG folder it makes on the SD card",
     "hides the O4 link, aircraft battery and connection messages while analog is on",
     "keeps the goggles awake while analog is on",
     "ignores the double tap for DJI's camera view while analog is on, and closes the view before analog starts",
@@ -36,6 +36,10 @@
     "antennas": { "type": "enum", "label": "Antennas", "default": "All four", "options": ["Best one", "Two combined", "All four"], "live": true, "help": "All four antennas combined on the goggles, the best two, or the best one alone. Simulated: about 6 dB less noise with four equal antennas (3 dB with two), nothing lost when some are weak. The picture starts again within a second." },
     "click_filter": { "type": "bool", "label": "Click filter", "default": true, "live": true, "help": "Replaces single-sample clicks of a weak signal (white and black dots). Applies at once." },
     "temporal_filter": { "type": "bool", "label": "Temporal filter", "default": true, "live": true, "help": "Mixes still parts of the picture with the frame before: less grain. Applies at once." },
+    "recording": {
+      "type": "enum", "label": "Recording", "default": "H.264 full rate", "options": ["H.264 full rate", "DJI 30 fps", "Raw full rate"], "live": true,
+      "help": "What Record makes while analog is on. H.264 full rate: records the fields (about 830 MB a minute) and turns them into an MP4 afterwards, about 75 MB a minute. DJI 30 fps: DJI's clip of the screen, with the fields beside it when Full-rate recording is on. Raw full rate: the fields alone. Applies to the next recording."
+    },
     "record_fields": {
       "type": "bool", "label": "Full-rate recording", "default": true, "live": true,
       "help": "Save decoded fields beside DJI's clip, about 830 MB per minute. Applies to the next recording."

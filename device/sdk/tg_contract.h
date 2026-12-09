@@ -34,6 +34,7 @@
 #define TG_PATH_ANALOG_DIR "/data/tinkerglass/data/analog"
 #define TG_PATH_ANALOG_RECORD "/data/tinkerglass/run/analog/record"
 #define TG_PATH_SD_MEDIA_DIR "/mnt/media_rw/sdcard0/DCIM/100MEDIA"
+#define TG_PATH_SD_ANALOG_DIR "/mnt/media_rw/sdcard0/TINKERGLASS/ANALOG"
 #define TG_PATH_RADIO_RESET "/sys/class/gpio/gpio0/value"
 #define TG_PATH_RADIO_POWER_1 "/sys/class/gpio/gpio96/value"
 #define TG_PATH_RADIO_POWER_2 "/sys/class/gpio/gpio99/value"
@@ -152,6 +153,7 @@
 #define TG_LIMIT_ANALOG_REC_NAME_WAIT_MS 10000
 #define TG_LIMIT_ANALOG_REC_GROWTH_MS 3000
 #define TG_LIMIT_ANALOG_REC_MIN_FREE_MB 2048
+#define TG_LIMIT_ANALOG_REC_PART_MB 3900
 
 #define TG_KEY_BACK_DEV "event0"
 #define TG_KEY_BACK_CODE 158

@@ -53,7 +53,9 @@ static int click(int on) {
 int main(void) {
     analog_settings_t s;
     settings_read("/nonexistent/analog.conf", &s);
-    CHECK(s.wide == 1 && s.combine == 2 && s.click_filter == 1 && s.temporal == 1);
+    CHECK(s.wide == 1 && s.combine == 2 && s.click_filter == 1 && s.temporal == 1 && s.recording == SETTINGS_REC_H264);
+    CHECK(from("recording=DJI 30 fps\n").recording == SETTINGS_REC_DJI && from("recording=Raw full rate\n").recording == SETTINGS_REC_RAW);
+    CHECK(from("recording=x\n").recording == SETTINGS_REC_H264);
     s = from("record_fields=1\nbandwidth=20 MHz\nclick_filter=0\ntemporal_filter=0\n");
     CHECK(s.wide == 1 && s.click_filter == 0 && s.temporal == 0 && s.combine == 2);
     s = from("bandwidth=20 MHz\nantennas=Two combined\n");

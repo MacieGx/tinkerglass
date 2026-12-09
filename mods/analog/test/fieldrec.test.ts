@@ -18,7 +18,7 @@ before(() => {
   execFileSync("cc", [
     "-O1", "-Wall", "-Wextra", "-Werror", "-std=gnu11", "-pthread", "-DFIELD_REC_TEST",
     "-I", join(ROOT, "device/sdk"), "-I", resolve(DIR, "../view"),
-    "-Wl,--wrap=fstatfs,--wrap=fstatvfs,--wrap=write,--wrap=sync_file_range,--wrap=posix_fadvise",
+    "-Wl,--wrap=fstatfs,--wrap=fstatvfs,--wrap=write,--wrap=sync_file_range,--wrap=posix_fadvise,--wrap=fdatasync",
     "-o", join(BIN, "fieldrec_test"), join(DIR, "fieldrec_test.c"), resolve(DIR, "../view/fieldrec.c"), "-lpthread",
   ], { stdio: "inherit" });
 });
@@ -39,14 +39,21 @@ const SCENARIOS: [string, string][] = [
   ["restart", "a request older than that while DJI's clip grows: kept, and the fields file joins the clip"],
   ["noname", "DJI's clip never appears: the recording ends by itself, no sidecar"],
   ["djistop", "DJI's clip stops growing: the recording ends with it and its sidecar gets the end"],
+  ["raw", "standalone raw takes the next TAKE- number in our own folder, never a DCF name, and needs no stock movie"],
+  ["avc", "H.264 records raw fields under its own name and asks for a conversion in the sidecar"],
+  ["preroll", "raw selected: the take starts with the field after the press, also those before the writer saw it"],
+  ["preroll-avc", "H.264 selected: the same, and the sidecar asks for a conversion"],
+  ["parts", "on FAT32 a take past analog_rec_part_mb goes on under the next number, each part with continues= and its own end"],
+  ["parts-exfat", "on exFAT the same take stays one file"],
 ];
 
 for (const [scenario, what] of SCENARIOS) {
   test(`${scenario}: ${what}`, () => {
     const dir = mkdtempSync(join(tmpdir(), `tg-fieldrec-${scenario}-`));
     try {
-      const r = spawnSync(join(BIN, "fieldrec_test"), [scenario, dir], { encoding: "utf8" });
+      const r = spawnSync(join(BIN, "fieldrec_test"), [scenario, dir], { encoding: "utf8", timeout: 15000 });
       assert.equal(r.status, 0, `${scenario} failed:\n${r.stdout ?? ""}${r.stderr ?? ""}`);
+      if (scenario === "avc") assert.match(r.stderr, /65 written, 0 dropped, ring peak [1-9]/);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

@@ -29,6 +29,7 @@
 #endif
 #include <dlfcn.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -233,7 +234,7 @@ EXPORT int DuQuickBarRecordCaptureItem_configFrameNumber(void *self)
 EXPORT void DuQuickBarRecordCaptureItem_OnSetActive(void *self, unsigned char active)
 {
     REAL(void, "DuQuickBarRecordCaptureItem_OnSetActive", void *, unsigned char);
-    if (real) real(self, stock_ui_analog() ? (unsigned char)record_runs() : active);
+    if (real) real(self, stock_ui_analog() ? (unsigned char)record_requested() : active);
 }
 
 EXPORT void DuQuickBarRecordCaptureItem_onTap(void *self, void *sender)
@@ -258,6 +259,7 @@ static struct {
     void *(*new_obj)(const void *, long);
     void *res_bmp;
     void (*rec_flicker)(void *, void *, unsigned char);
+    void (*push_time)(int);
     void *(*load_str)(const void *), *rec_literals;
     void *idle, *idle_class;
     void (*become_busy)(void *), (*leave_busy)(void *);
@@ -281,6 +283,32 @@ static void show_rec(void *indicators, int rec)
     g_rec = rec;
     if (rec) U.rec_flicker(indicators, U.load_str((char *)U.rec_literals + REC_OF_GOGGLES), 0);
     else DuOSDRecordIndicators_hideBothRec(indicators);
+}
+
+/* DJI's REC sign shows the seconds its recorder pushes to the UI (RecordManager::recTimeInfoChangeCb, libapp_util.so,
+ * fw 01.00.1600); the goggles' own sign follows DeviceMiscLiveviewRecordTime (seen ticking on 2026-12-09, the camera's
+ * DeviceCameraRecordTime_Push left it at 00:00). Our own takes leave that recorder idle, so a thread of ours pushes
+ * their seconds on each second after the press, on the UI thread, and 0 once they end. */
+static int64_t mono_ms(void);
+
+static void push_seconds(void *arg)
+{
+    U.push_time((int)(intptr_t)arg);
+}
+
+static void *rec_clock(void *unused)
+{
+    (void)unused;
+    int pushed = -1;
+    for (;;) {
+        long long wait;
+        const int s = record_tick(mono_ms(), &wait);
+        if (((s >= 0 && s != pushed) || (s < 0 && pushed >= 0)) && g_display->ui_post(push_seconds, (void *)(intptr_t)(s < 0 ? 0 : s)) == 0)
+            pushed = s;
+        const struct timespec t = { (time_t)(wait / 1000), (long)(wait % 1000) * 1000000 };
+        nanosleep(&t, NULL);
+    }
+    return NULL;
 }
 
 static void *vmt_of(void *o) { return o ? *(void **)o : NULL; }
@@ -513,10 +541,13 @@ void stock_ui_start(const tg_host *host)
     *(void **)&U.load_str = dlsym(RTLD_DEFAULT, "EwLoadString");
     U.rec_literals = dlsym(RTLD_DEFAULT, "__vmt_DuOSDRecStateGroup");
     if (U.load_str && U.rec_literals) *(void **)&U.rec_flicker = dlsym(RTLD_DEFAULT, "DuOSDRecordIndicators_flickerTopRec");
+    *(void **)&U.push_time = dlsym(RTLD_DEFAULT, "DeviceMiscLiveviewRecordTime_Push");
     for (int i = 0; i < NHIDE; i++) g_hide[i] = dlsym(RTLD_DEFAULT, HIDE[i]);
     const tg_display_api *d = host->service_get(TG_SERVICE_DISPLAY, 2);
     if (!ok || !d) { TG_LOG(H, TG_WARN, "the stock UI keeps its O4 parts: missing %s", d ? "symbols" : "core.display"); return; }
     g_toast_class = U.toast;
     icon_load();
     g_display = d;
+    pthread_t clock;
+    if (U.push_time && pthread_create(&clock, NULL, rec_clock, NULL) == 0) pthread_detach(clock);
 }

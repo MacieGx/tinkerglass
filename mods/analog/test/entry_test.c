@@ -42,11 +42,13 @@ static int logged;
 static void count_log(char level, const char *mod, const char *fmt, ...) { (void)level; (void)mod; (void)fmt; logged++; }
 
 static int fake_state = IDLE, fake_result, fake_fields = 1;
+static const char *setting = "DJI 30 fps";
 static void *fake_get(void) { return &fake_state; }
 static int get_state(void *p) { return *(int *)p; }
 static int fake_start(void *p) { if (!fake_result) *(int *)p = RECORDING; return fake_result; }
 static int fake_stop(void *p) { if (!fake_result) *(int *)p = IDLE; return fake_result; }
 static int get_fields(const char *mod, const char *key, char *buf, int n) {
+    if (!mod && !strcmp(key, "recording")) return snprintf(buf, n, "%s", setting);
     return !mod && !strcmp(key, "record_fields") ? snprintf(buf, n, "%d", fake_fields) : -1;
 }
 static void no_log(char level, const char *mod, const char *fmt, ...) { (void)level; (void)mod; (void)fmt; }
@@ -85,6 +87,44 @@ static void press_test(void) {
     record_press(BY_RC, 0); record_step(1);
     CHECK(fake_state == RECORDING && access(test_request, F_OK) < 0, "setting off keeps DJI alone");
     record_step(0);
+    setting = "H.264 full rate"; record_step(1);
+    record_press(BY_QUICK_BAR, 0); record_step(1);
+    char request[48], expect[48];
+    long long wait;
+    snprintf(expect, sizeof expect, "avc=1 %lld\n", atomic_load(&since_ms) * 1000);
+    CHECK(fake_state == IDLE && read_file(test_request, request, sizeof request) > 6 && !strcmp(request, expect), "H.264 suppresses the DJI DVR and names the press");
+    CHECK(!record_runs() && record_requested() && record_tick(now_ms(), &wait) < 0, "no REC and no time until the writer has a field");
+    int writer = open(test_request, O_RDWR);
+    CHECK(writer >= 0 && flock(writer, LOCK_EX | LOCK_NB) == 0 && pwrite(writer, "2", 1, 4) == 1, "writer confirms start");
+    usleep(1100000);
+    record_step(1); CHECK(record_runs() && record_tick(now_ms(), &wait) == 1, "the time counts from the press, not from the writer's answer");
+    const long long press = atomic_load(&since_ms);
+    CHECK(record_tick(press + 2300, &wait) == 2 && wait == 700, "the next second comes on the press's second boundary");
+    CHECK(record_tick(press - 5, &wait) == -1, "no time before the press");
+    setting = "DJI 30 fps"; record_step(1);
+    record_press(BY_RC, 0); record_step(1);
+    CHECK(!record_runs() && !record_requested(), "a stop takes REC and the shortcut's red away at once");
+    record_press(BY_RC, 0);
+    CHECK(fake_state == IDLE && read_file(test_request, request, sizeof request) == (int)strlen(expect) + 1 && request[strlen(expect)] == '!', "no DJI DVR while the take drains");
+    fake_analog = 0;
+    CHECK(record_press(BY_RC, 0) == 1, "drain still owns Record when the picture goes digital");
+    fake_analog = 1;
+    close(writer); record_step(1); CHECK(!record_runs() && record_tick(now_ms(), &wait) < 0, "end clears REC and its time");
+    setting = "Raw full rate"; record_step(1); record_press(BY_RC, 0); record_step(1);
+    CHECK(fake_state == IDLE && read_file(test_request, request, sizeof request) > 6 && !strncmp(request, "raw=1 ", 6), "raw suppresses the DJI DVR");
+    writer = open(test_request, O_RDWR);
+    CHECK(writer >= 0 && pwrite(writer, "0", 1, 4) == 1, "writer refuses full card");
+    close(writer); record_step(1); record_step(1);
+    CHECK(!record_runs() && access(test_request, F_OK) < 0, "refusal cancels request and REC");
+    setting = "DJI 30 fps"; record_step(1);
+    files_replace(test_request, "avc=2\n!", 7);
+    writer = open(test_request, O_RDWR);
+    CHECK(writer >= 0 && !flock(writer, LOCK_EX | LOCK_NB), "recording outlives its UI");
+    record_start(H);
+    R.get = fake_get; R.state = get_state; R.start = fake_start; R.stop = fake_stop;
+    record_step(1); record_press(BY_RC, 0);
+    CHECK(fake_state == IDLE && access(test_request, F_OK) == 0, "a restarted UI waits for the take it left draining");
+    close(writer); record_step(1);
     rmdir(dir);
     fake_fields = 1;
     record_press(BY_RC, 0); record_step(1);
