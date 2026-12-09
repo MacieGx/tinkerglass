@@ -15,10 +15,11 @@
  * USB: it takes the video interface (device/lib/usbvideo: one
  * program at a time; PC Display is not asked to exit), writes its pid to $TG_RUN_DIR/ready,
  * serves one PC and exits: when that PC leaves, or when none says HELO within FIRST_CLIENT_S.
- * Network: the network mod brings its link up (net_ask.c), the bridge listens on TCP on the
- * link's address and answers UDP discovery on its interface (net.c), writes ready, and serves
- * one PC at a time in a process of its own, until stopped or NET_IDLE_S without a casting PC or
- * a discovery request. The source runs only while a PC is there. The bridge leaves the display
+ * Network: the bridge reads the network mod's link with `network status` (net_ask.c; only the Network
+ * switch starts or stops it), listens on TCP on the link's address and answers UDP discovery on its
+ * interface (net.c), writes ready, and serves each connection in a process of its own, one casting
+ * PC at a time, until stopped or NET_IDLE_S without a casting PC or a discovery request. The source
+ * runs only while a PC is there. The bridge leaves the display
  * alone; it writes only its run dir. Wire format: bridge.h.
  */
 #ifndef _GNU_SOURCE
