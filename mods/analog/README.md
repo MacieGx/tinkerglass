@@ -59,10 +59,11 @@ Use the usual Record button or the shortcut bar. What it makes is the setting `r
 | `Raw full rate` | the fields alone, for `tg analog-export` on a PC |
 
 Budget about **830 MB/minute** on the SD card for fields, about 75 MB/minute for a converted take once its fields
-are deleted (`keep_raw` off; it is on for now). The card must write 13.8 MB/s: V30/U3 is fine, a U1 card may drop
+are deleted, which they are by default (**Keep raw fields**, `keep_raw`, off). The card must write 13.8 MB/s: V30/U3 is fine, a U1 card may drop
 fields.
 
-**`DJI 30 fps`.** In `DCIM/100MEDIA`, look for `DJI_0123.MOV`, `DJI_0123.TG.FLD` and `DJI_0123.TG.TXT`. Copy the
+**`DJI 30 fps`.** In the folder DJI is filling (`DCIM/100MEDIA`, then `101MEDIA` and on once DJI starts a new one),
+look for `DJI_0123.MOV`, `DJI_0123.TG.FLD` and `DJI_0123.TG.TXT`. Copy the
 fields and text files to the PC. The text file also marks the original MOV as analog for RotorCut. If there is too
 little space, only the fields recording stops; DJI's recorder goes on. The two recordings share a button, not a
 frame boundary: the viewer picks up recording requests asynchronously. An interrupted or unpaired take keeps a
@@ -93,7 +94,8 @@ it lost up to 16 fields per take, raw lost none.
 
 Any press of Record stops the conversion within a picture, and the next run goes on from where it stopped; so does
 one cut by switching the goggles off. The MP4 is checked on the card before it gets its name (its boxes, the number
-of pictures and their total time against the fields); only then, with `keep_raw` off, are the fields deleted. The
+of pictures and their total time against the fields); only then, with `keep_raw` off (the default), are the fields
+deleted, and a take whose MP4 does not check out keeps them. The
 text file then has `video=` and `converted=` with the pictures and holes. Each run that starts encoding a take adds
 `convert_try=` with the field it starts at, a stop adds `convert_stopped=`, a failure `convert_failed=`; after three
 tries that ended in neither a stop nor a result and made no progress, the take is left as raw fields and the
@@ -102,7 +104,9 @@ until the next take. The conversion is paced to 60 pictures a second. There is n
 yet: `service.log` gets a line per take with its time and speed.
 
 On the goggles a 36 s take took 60 s to convert with the picture on, 89 s with a Screen Cast and a viewer as well
-(about 0.4 to 0.6x real time); live view and the cast stayed at 30 fps.
+(about 0.4 to 0.6x real time); live view and the cast stayed at 30 fps. One MP4 held 2156 pictures for its 2156
+fields and decoded with `ffmpeg -xerror` without an error, so `keep_raw` is off by default; turn it on to keep the
+fields of every take.
 See [safety.md](../../docs/safety.md#analog-recording-and-flash-writes) for what has and has not run on the goggles.
 
 ```sh
