@@ -268,13 +268,25 @@ test("a successful settle reply must confirm the requested boot setting", async 
   assert.equal(res.rolledBack, false);
 });
 
+/** /data/local/tmp with what earlier dev tools and a cut-off uninstall left, and someone else's file. */
+function devTmp(dev: FakeGoggles): string {
+  const tmp = join(dev.root, "data/local/tmp");
+  mkdirSync(join(tmp, "tinkerglass-dev/sub"), { recursive: true });
+  writeFileSync(join(tmp, "tinkerglass-dev/sub/f"), "x");
+  writeFileSync(join(tmp, "tinkerglass-tgd.0123456789abcdef"), "x");
+  writeFileSync(join(tmp, "other"), "x");
+  return tmp;
+}
+
 test("uninstall keeps settings and removes everything on /vendor", async () => {
   const dev = await goggles();
   await install(dev, await bundle("0.1.0"), { mods: ["background"], bootStart: false }, { firmware: fw, target: "vendor", log: quiet });
   writeFileSync(join(dev.root, "data/tinkerglass/config/background.conf"), "picture=Aurora\n");
+  const tmp = devTmp(dev);
   const lines: string[] = [];
   await uninstall(dev, false, (s) => lines.push(s));
   assert.ok(!existsSync(join(dev.root, "vendor/tinkerglass")));
+  assert.deepEqual(readdirSync(tmp), ["other"], "dev tools' files and tgd copies go; others stay");
   assert.doesNotMatch(lines.join("\n"), /stay on \/vendor/);
   assert.ok(existsSync(join(dev.root, "data/tinkerglass/config/background.conf")));
   assert.equal(await status(dev), null);
@@ -301,11 +313,13 @@ test("uninstall keeps a version in use; after a restart, uninstall runs a copy o
   assert.ok(!existsSync(join(dev.root, "mounts/vendor.rw")), "/vendor read-only again");
   const run = dev.commands.slice(ran).filter((c) => / uninstall /.test(c));
   assert.equal(run.length, 1);
-  assert.match(run[0], /^'\/data\/local\/tmp\/[^/']+' uninstall /, "a copy outside /vendor runs");
+  assert.match(run[0], /^'\/data\/local\/tmp\/tinkerglass-tgd\.[0-9a-f]{16}' uninstall /, "a copy outside /vendor runs");
   assert.deepEqual(readdirSync(join(dev.root, "data/local/tmp")), [], "the copy is removed");
   lines.length = 0;
+  const tmp = devTmp(dev);
   assert.equal((await uninstall(dev, false, (s) => lines.push(s))).left, null);
   assert.match(lines.join("\n"), /nothing installed/);
+  assert.deepEqual(readdirSync(tmp), ["other"]);
 });
 
 test("a leftover's older tgd: never run from /vendor; dirs it leaves count as still in use", async () => {

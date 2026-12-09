@@ -317,6 +317,10 @@ async function requestSwitch(dev: Device, log: (s: string) => void): Promise<boo
   return false;
 }
 
+/** The only always-existing dir outside /vendor the host may write a single file to without
+ *  creating directories (the ADB shell's umask is 000): the leftover tgd's copy goes there. */
+const LOCAL_TMP = "/data/local/tmp";
+
 /** `left` counts versions still in use, kept on /vendor; null means unknown. */
 export async function uninstall(dev: Device, purge: boolean, log: (s: string) => void): Promise<{ left: number | null }> {
   requirePermissive(dev);
@@ -326,11 +330,13 @@ export async function uninstall(dev: Device, purge: boolean, log: (s: string) =>
   if (await status(dev)) {
     removing();
     r = await tgdOk(dev, args);
+    await removeLocalTmp(dev);
     left = typeof r.left === "number" ? r.left : null;
   } else {
     const dir = (await versionDirs(dev)).find((d) => d.tgd)?.name;
     if (!dir) {
       log("nothing installed");
+      await removeLocalTmp(dev);
       if ((await dev.sh(`[ -d ${shq(device.paths.uploads)} ]`)).code === 0)
         log("uploads left alone: remove an abandoned upload only by its exact upload stage path in the failed install log, after its host has stopped");
       return { left: null };
@@ -341,18 +347,23 @@ export async function uninstall(dev: Device, purge: boolean, log: (s: string) =>
     log(`${dir} is still on /vendor from an earlier uninstall`);
     removing();
     const hex = [...crypto.getRandomValues(new Uint8Array(8))].map((b) => b.toString(16).padStart(2, "0")).join("");
-    const copy = shq(`${device.paths.dev_tmp}-tgd.${hex}`);
+    const copy = shq(`${LOCAL_TMP}/tinkerglass-tgd.${hex}`);
     try {
       await shOk(dev, `cp ${shq(`${device.paths.vendor_root}/${dir}/${device.files.tgd}`)} ${copy} && chmod 755 ${copy}`);
       r = await tgdOk(dev, args, copy);
     } finally {
-      await dev.sh(`rm -f ${copy}`).catch(() => null);
+      await removeLocalTmp(dev);   // the copy too
     }
     left = (await versionDirs(dev)).length;   // older tgds report no `left`
   }
   log(`removed${r.ram ? " (including the RAM try)" : ""}; the stock UI is running`);
   if (left) log(`${left} old version(s) were still in use and stay on /vendor. They no longer run and are never started again; the next install deletes them.`);
   return { left };
+}
+
+/** Copies of a leftover's tgd from a cut-off run, and the `tinkerglass-dev` dir of earlier dev tools. */
+async function removeLocalTmp(dev: Device): Promise<void> {
+  await dev.sh(`rm -rf ${LOCAL_TMP}/tinkerglass*`).catch(() => null);
 }
 
 /** The version dirs on /vendor and whether each still has an executable tgd. */

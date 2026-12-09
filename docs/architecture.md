@@ -77,7 +77,7 @@ power-on; on another 01.00.1600 unit the labels survived, cause unknown). There 
 not open its own tree and every boot start ended in the stock UI. A commit moves such a tree over (config,
 data, state, log) and removes it. Libraries keep the default `/vendor` label (`vendor_file`),
 which `dji_services` may map and execute. Labels are set on our own files at install time; no
-policy or `file_contexts` file is edited. Nothing in the runtime uses `/data/local/tmp`; only the host runs a copy of a leftover `tgd` there to uninstall it.
+policy or `file_contexts` file is edited. Nothing in the runtime uses `/data/local/tmp`; only the host runs a copy of a leftover `tgd` there (`tinkerglass-tgd.<hex>`) to uninstall it, and every uninstall removes `/data/local/tmp/tinkerglass*` (such copies, and the `tinkerglass-dev` dir of earlier dev tools).
 
 ## Processes and SELinux domains
 
@@ -278,7 +278,7 @@ Uninstall thus either sees a stoppable session or finishes before that start rea
 use (the previous `tg-usbd`, an init service that keeps its version open and is not stopped,
 since that would cut USB and ADB) stays on `/vendor`; it no longer runs and is never started
 again, and the next install deletes it. With `current` gone, the host's next uninstall runs a
-copy of a leftover version's own `tgd` from `/data/local/tmp` (an older `tgd` run from `/vendor`
+copy of a leftover version's own `tgd` from `/data/local/tmp/tinkerglass-tgd.<hex>` (an older `tgd` run from `/vendor`
 deletes its own running binary, and the open inode keeps `/vendor` read-write until a reboot;
 seen on hardware). Its prune deletes every idle version; dirs still there count as in use.
 Boot never waits for this lock: on contention it leaves the stock UI running rather than
