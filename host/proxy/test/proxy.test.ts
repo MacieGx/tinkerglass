@@ -564,23 +564,36 @@ test("indexes mod IDs and digest-selected variants atomically", async () => {
 test("rejects incomplete, duplicate, and excessive multi-archive releases without catalog entries", async () => {
   const good = await archive("1.0.0");
   const invalid = await archive("2.0.0", "beta");
+  const shared = await archive("1.0.0", "beta");
   const release: Release = { tag: "v1.0.0", id: 1, assetId: 11, zip: good, variants: [
     { name: "tinkerglass-mod-good.zip", assetId: 11, zip: good },
     { name: "tinkerglass-mod-bad.zip", assetId: 12, zip: invalid },
   ] };
-  const h = await harness({ "owner/any-name": [release] });
+  const [goodDigest, sharedDigest] = await Promise.all([good, shared].map(sha256Hex));
+  const h = await harness({
+    "owner/any-name": [release],
+    "other/repo": [{ tag: "v1.0.0", id: 2, assetId: 20, zip: shared }],
+  });
   try {
+    assert.equal((await h.call("/repos/github.com/other/repo/-/releases/v1.0.0", { method: "POST" })).status, 200);
     assert.equal((await h.call(`${REPO}/-/releases/v1.0.0`, { method: "POST" })).status, 422);
-    assert.deepEqual(await (await h.call("/repos")).json(), { repos: [] });
-    release.variants![1].zip = good;
+    assert.ok(!existsSync(join(h.dir, "sha256", goodDigest)), "failed validation leaves no finalized blob");
+    const listed = await (await h.call("/repos")).json() as { repos: { url: string }[] };
+    assert.deepEqual(listed.repos.map(({ url }) => url), ["https://github.com/other/repo"]);
+
+    release.variants = [
+      { name: "tinkerglass-mod-shared-one.zip", assetId: 11, zip: shared },
+      { name: "tinkerglass-mod-shared-two.zip", assetId: 12, zip: shared },
+    ];
     assert.equal((await h.call(`${REPO}/-/releases/v1.0.0`, { method: "POST" })).status, 422, "duplicate mod ID and digest");
-    assert.deepEqual(await (await h.call("/repos")).json(), { repos: [] });
+    assert.ok(existsSync(join(h.dir, "sha256", sharedDigest)), "failed admission preserves a blob still referenced");
     release.variants = Array.from({ length: 33 }, (_, i) =>
       ({ name: `tinkerglass-mod-${i}.zip`, assetId: 100 + i, zip: good }));
     const before = h.gh.calls.length;
     assert.equal((await h.call(`${REPO}/-/releases/v1.0.0`, { method: "POST" })).status, 422);
     assert.ok(!h.gh.calls.slice(before).some((call) => call.url.includes("/releases/assets/")));
-    assert.deepEqual(await (await h.call("/repos")).json(), { repos: [] });
+    const afterLimit = await (await h.call("/repos")).json() as { repos: { url: string }[] };
+    assert.deepEqual(afterLimit.repos.map(({ url }) => url), ["https://github.com/other/repo"]);
   } finally { await h.done(); }
 });
 

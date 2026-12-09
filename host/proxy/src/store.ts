@@ -272,6 +272,34 @@ export class Store {
     try { writeFileSync(tmp, data); renameSync(tmp, path); }
     catch (error) { rmSync(tmp, { force: true }); throw error; }
   }
+  stageBlob(digest: string, bytes: Uint8Array): string {
+    if (!HEX.test(digest)) throw new Error("invalid digest");
+    const path = join(this.dir, "sha256", `${digest}.${process.pid}.${randomBytes(6).toString("hex")}.stage`);
+    writeFileSync(path, bytes, { flag: "wx" });
+    return path;
+  }
+  commitStagedBlob(digest: string, stagedPath: string) {
+    if (!HEX.test(digest)) throw new Error("invalid digest");
+    this.verifiedBlobs.delete(digest);
+    renameSync(stagedPath, join(this.dir, "sha256", digest));
+  }
+  discardStagedBlob(stagedPath: string) { rmSync(stagedPath, { force: true }); }
+  removeBlobIfUnreferenced(digest: string) {
+    if (!HEX.test(digest)) throw new Error("invalid digest");
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      if (this.db.prepare("SELECT 1 FROM releases WHERE sha256 = ? LIMIT 1").get(digest)) {
+        this.db.exec("ROLLBACK");
+        return;
+      }
+      this.verifiedBlobs.delete(digest);
+      rmSync(join(this.dir, "sha256", digest), { force: true });
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
   writeBlob(digest: string, bytes: Uint8Array) {
     if (!HEX.test(digest)) throw new Error("invalid digest");
     this.verifiedBlobs.delete(digest);

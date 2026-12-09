@@ -207,31 +207,40 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
         rows = existing;
       } else {
         rows = [];
-        for (const asset of fr.assets) {
-          const bytes = await download(ref, asset);
-          if (asset.size !== undefined && bytes.length !== asset.size) throw new ProxyError(502, "archive size differs from the forge's");
-          const digest = sha256(bytes);
-          if (asset.sha256 !== undefined && digest !== asset.sha256) throw new ProxyError(502, "archive digest differs from the forge's");
-          let manifest;
-          try { manifest = (await readModRelease(bytes, fr.tag)).meta.manifest; }
-          catch (error) { throw new ProxyError(422, `not a valid mod release: ${error instanceof Error ? error.message : error}`); }
-          if (rows.some((row) => row.mod_id === manifest.id && row.sha256 === digest))
-            throw new ProxyError(422, "duplicate mod variant");
-          store.writeBlob(digest, bytes);
-          rows.push({
-            mod: ref.key, tag: fr.tag, mod_id: manifest.id, release_id: fr.releaseId, asset_id: asset.assetId,
-            sha256: digest, size: bytes.length, manifest: JSON.stringify(manifest), downloads: 0, yanked: null,
-          });
-        }
-        fresh = store.addModRelease({ key: ref.key, host: ref.host, url: ref.url }, rows);
-        if (fresh) log(`cached ${ref.key}@${fr.tag} (${rows.length} archives)`);
-        else {
-          const concurrent = store.release(ref.key, fr.tag);
-          if (!concurrent.length) throw new Error("concurrent release disappeared");
-          pinned(concurrent, fr);
-          if (rows.some((row) => !concurrent.some((c) => c.asset_id === row.asset_id && c.size === row.size && c.sha256 === row.sha256)))
-            throw new ProxyError(502, "release changed upstream");
-          rows = concurrent;
+        const staged: { digest: string; path: string }[] = [];
+        try {
+          for (const asset of fr.assets) {
+            const bytes = await download(ref, asset);
+            if (asset.size !== undefined && bytes.length !== asset.size) throw new ProxyError(502, "archive size differs from the forge's");
+            const digest = sha256(bytes);
+            if (asset.sha256 !== undefined && digest !== asset.sha256) throw new ProxyError(502, "archive digest differs from the forge's");
+            let manifest;
+            try { manifest = (await readModRelease(bytes, fr.tag)).meta.manifest; }
+            catch (error) { throw new ProxyError(422, `not a valid mod release: ${error instanceof Error ? error.message : error}`); }
+            if (rows.some((row) => row.mod_id === manifest.id && row.sha256 === digest))
+              throw new ProxyError(422, "duplicate mod variant");
+            staged.push({ digest, path: store.stageBlob(digest, bytes) });
+            rows.push({
+              mod: ref.key, tag: fr.tag, mod_id: manifest.id, release_id: fr.releaseId, asset_id: asset.assetId,
+              sha256: digest, size: bytes.length, manifest: JSON.stringify(manifest), downloads: 0, yanked: null,
+            });
+          }
+          for (const blob of staged) store.commitStagedBlob(blob.digest, blob.path);
+          fresh = store.addModRelease({ key: ref.key, host: ref.host, url: ref.url }, rows);
+          if (fresh) log(`cached ${ref.key}@${fr.tag} (${rows.length} archives)`);
+          else {
+            const concurrent = store.release(ref.key, fr.tag);
+            if (!concurrent.length) throw new Error("concurrent release disappeared");
+            pinned(concurrent, fr);
+            if (rows.some((row) => !concurrent.some((c) => c.asset_id === row.asset_id && c.size === row.size && c.sha256 === row.sha256)))
+              throw new ProxyError(502, "release changed upstream");
+            rows = concurrent;
+          }
+        } catch (error) {
+          for (const blob of staged) store.removeBlobIfUnreferenced(blob.digest);
+          throw error;
+        } finally {
+          for (const blob of staged) store.discardStagedBlob(blob.path);
         }
       }
       store.touchMod({ key: ref.key, host: ref.host, url: ref.url });
