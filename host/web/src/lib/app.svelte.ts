@@ -16,7 +16,7 @@ import { tgd, isHealthy, suspect, type TgdStatus } from "#core/tgd.ts";
 import { enterUsbMode, install, maybeEnterUsbMode, reloadSession, setBootStart, setSafeMode, startSession, uninstall, type SessionOpts, type SessionResult } from "#core/install.ts";
 import { AdbGoggles, LinkGoggles, dataPath, type Goggles } from "#core/goggles.ts";
 import { Capability, Role, Topic, USB_CLASS, USB_PROTOCOL, USB_SUBCLASS, connectControl, type ControlLink, type LinkEvent } from "#core/link.ts";
-import { isCore } from "#core/manifest.ts";
+import { isCore } from "#core/mod/manifest.ts";
 import { detectLegacy, type LegacyInstall } from "#core/legacy.ts";
 import { defaultSelection, updateFor, type Update } from "#core/plan.ts";
 import { stayedEnforcing } from "#core/selinux.ts";

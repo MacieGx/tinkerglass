@@ -3,7 +3,10 @@
 #define TG_CONTRACT_H
 
 #define TG_NAME "tinkerglass"
-#define TG_SDK 1
+#define TG_SDK_MAJOR 1
+#define TG_SDK_MINOR 0
+#define TG_SDK_PATCH 0
+#define TG_SDK_VERSION "1.0.0"
 #define TG_INDEX_FORMAT 1
 
 #define TG_PATH_VENDOR_MOUNT "/vendor"
@@ -14,20 +17,21 @@
 #define TG_PATH_BOOTMODE "/sys/devices/platform/soc/soc:bootmode/bootmode"
 #define TG_PATH_AGING_STATE "/data/dji/amt/state"
 #define TG_PATH_BLACKBOX_LOG "/blackbox/system/system.log"
-#define TG_PATH_DATA_ROOT "/data/vendor/tinkerglass"
-#define TG_PATH_CONFIG "/data/vendor/tinkerglass/config"
-#define TG_PATH_DATA "/data/vendor/tinkerglass/data"
-#define TG_PATH_STATE "/data/vendor/tinkerglass/state"
-#define TG_PATH_LOG "/data/vendor/tinkerglass/log"
-#define TG_PATH_RUN "/data/vendor/tinkerglass/run"
-#define TG_PATH_STAGE "/data/vendor/tinkerglass/stage"
+#define TG_PATH_DATA_ROOT "/data/tinkerglass"
+#define TG_PATH_CONFIG "/data/tinkerglass/config"
+#define TG_PATH_DATA "/data/tinkerglass/data"
+#define TG_PATH_STATE "/data/tinkerglass/state"
+#define TG_PATH_LOG "/data/tinkerglass/log"
+#define TG_PATH_RUN "/data/tinkerglass/run"
+#define TG_PATH_STAGE "/data/tinkerglass/stage"
 #define TG_PATH_UI_BINARY "/system/bin/dji_glasses"
 #define TG_PATH_SHELL "/system/bin/sh"
 #define TG_PATH_INPUT_DIR "/dev/input"
 #define TG_PATH_DEV_MEM "/dev/mem"
 #define TG_PATH_LEGACY_NATARTOS "/vendor/natartos"
+#define TG_PATH_LEGACY_DATA_ROOT "/data/vendor/tinkerglass"
 #define TG_PATH_DEV_TMP "/data/local/tmp/tinkerglass-dev"
-#define TG_PATH_ANALOG_DIR "/data/vendor/tinkerglass/data/analog"
+#define TG_PATH_ANALOG_DIR "/data/tinkerglass/data/analog"
 #define TG_PATH_RADIO_RESET "/sys/class/gpio/gpio0/value"
 #define TG_PATH_RADIO_POWER_1 "/sys/class/gpio/gpio96/value"
 #define TG_PATH_RADIO_POWER_2 "/sys/class/gpio/gpio99/value"
@@ -115,7 +119,6 @@
 #define TG_LIMIT_HEALTH_REPORTS_S_COUNT 3
 #define TG_LIMIT_HEALTH_REPORTS_S { 10, 20, 30 }
 #define TG_LIMIT_HEALTH_CHECK_S 35
-#define TG_LIMIT_BOOT_STABLE_S 150
 #define TG_LIMIT_UI_SETTLE_S 15
 #define TG_LIMIT_BOOT_ATTEMPTS_MAX 2
 #define TG_LIMIT_BOOT_BLOCK_MAX 4096

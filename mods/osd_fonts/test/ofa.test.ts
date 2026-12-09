@@ -4,19 +4,19 @@
 // files are refused.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { validateManifest } from "../../../host/core/src/manifest.ts";
+import { validateManifest } from "../../../host/core/src/mod/manifest.ts";
 import { ccSanitized, hostC } from "../../../host/testing.ts";
 import { buildOfa, CHARS, FACES, ofaGlyphs, type Face } from "../web/ofa.ts";
+import { tmpDir } from "../../../host/leftovers.ts";
 
 const { after, before, test } = hostC;
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ASSETS = resolve(HERE, "../assets");
-const TMP = mkdtempSync(join(tmpdir(), "osd_fonts-ofa-"));
+const TMP = tmpDir("osd_fonts-ofa-");
 const BIN = join(TMP, "ofa");
 before(() => ccSanitized(BIN, resolve(HERE, "driver.c"), ["-O1", "-g", "-Wall", "-Wextra", "-Werror", "-std=gnu11"]));
 after(() => rmSync(TMP, { recursive: true, force: true }));
@@ -45,7 +45,7 @@ test("the bundled atlases are valid, sorted and cover what their settings promis
 
 test("every bundled goggles_font choice has its atlas, and the manifest is valid", () => {
   const m = validateManifest(JSON.parse(readFileSync(resolve(HERE, "../mod.json"), "utf8")));
-  assert.ok(!m.experimental);
+  assert.ok(m.schema === 3 && m.maturity === "stable");
   const choices = m.config?.goggles_font?.options ?? [];
   assert.deepEqual(choices, ["dji", "inav", "atkinson", "uploaded"]);
   for (const c of choices.filter((c) => c !== "dji" && c !== "uploaded")) assert.ok(existsSync(join(ASSETS, `goggles-${c}.ofa`)), c);

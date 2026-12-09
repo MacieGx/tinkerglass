@@ -36,7 +36,7 @@ manifests, plans an install and transfers an extracted staging tree with a line-
   core/bin/tinkerglass_hub                 the hub; core/bin/tinkerglass_settings the settings app
                                        (dji_services_exec)
   mods/<id>/...                         mod libraries, binaries, assets
-/data/vendor/tinkerglass/
+/data/tinkerglass/
   config/<id>.conf                      user settings (key=value), never touched by an install
   data/<id>/                            user data (images, ...), kept on uninstall unless purged
   state/                                armed, attempts, disabled, build, last_boot, last_crash
@@ -57,14 +57,19 @@ Host code creates only `stage/`. A RAM try is a tmpfs that `tgd commit --ram` mo
 `/vendor/tinkerglass` itself (creating the empty mount point once); a real install or an uninstall
 unmounts it first.
 
-Why `/data/vendor`, and why labeled `system_data_file`: under enforcing SELinux the stock UI
-domain `dji_services` may not write `/data/local/tmp`, and on the default label of `/data/vendor`
-(`vendor_data_file`) it may use files but not directories. `dji_domain`, which contains
-`dji_services`, has full rights on `core_data_file_type`, the label of DJI's own `/data/dji`
-(`system_data_file`), so the data tree carries that label. Libraries keep the default `/vendor`
-label (`vendor_file`), which `dji_services` may map and execute. Labels are set on our own files
-at install time; no policy or `file_contexts` file is edited. Nothing in the runtime uses
-`/data/local/tmp`.
+Why `/data/tinkerglass`, and why labeled `system_data_file`: under enforcing SELinux the stock UI
+domain `dji_services` may not write `/data/local/tmp`, and on `vendor_data_file` it may use files
+but not directories. `dji_domain`, which contains `dji_services`, has full rights on
+`core_data_file_type`, the label of DJI's own `/data/dji` (`system_data_file`), so the data tree
+carries that label. That is also the `file_contexts` default for `/data/tinkerglass`, so a
+relabel leaves it alone. Versions up to 0.3.0 used `/data/vendor/tinkerglass`. On some units
+init relabels everything under `/data/vendor` to `vendor_data_file` early in the boot (seen on
+one 01.00.1600 unit at every boot: the directories' change time is about a second after
+power-on; on another 01.00.1600 unit the labels survived, cause unknown). There `tgd boot` could
+not open its own tree and every boot start ended in the stock UI. A commit moves such a tree over (config,
+data, state, log) and removes it. Libraries keep the default `/vendor` label (`vendor_file`),
+which `dji_services` may map and execute. Labels are set on our own files at install time; no
+policy or `file_contexts` file is edited. Nothing in the runtime uses `/data/local/tmp`.
 
 ## Processes and SELinux domains
 
@@ -178,7 +183,7 @@ modded UI (which is past its settle time), and starts the new version's UI at on
 stock UI in between. Health, finalize and rollback work as for a start. Not switched in place:
 a move between RAM and `/vendor` (the commit stops the session then), and a new `tgd` (the
 running one stays until the next start), so those stop and start as before. A boot session
-that is healthy but not yet stable counts as a good boot when it switches. Restarting a running
+that is not yet healthy counts as a good boot when it switches. Restarting a running
 session (`tg start`, the app's Restart) uses the reload request the same way.
 
 ### Starting apps from a host
@@ -388,8 +393,8 @@ validated on hardware):
 
 - **Lifecycle.** `tgd` starts `core/bin/tinkerglass_hub` from the resolved version dir right after
   `dji_glasses`, notices a death in its session loop (`WNOHANG`) and restarts it after 1 s,
-  doubling to 60 s while it keeps dying. A hub death is never a UI crash; the health check, the
-  attempt ladder and the stable period don't look at it, and a version without the hub runs
+  doubling to 60 s while it keeps dying. A hub death is never a UI crash; the health check and
+  the attempt ladder don't look at it, and a version without the hub runs
   without one. At the end of a session `tgd` sends SIGTERM before it stops the UI, waits up to
   5 s after the stock UI is back, then kills. The hub sets a parent-death signal, so it doesn't
   outlive `tgd`, and holds `run/hub/hub.lock` (one hub at a time).

@@ -9,7 +9,7 @@
   // typeface, and any font file turned into an atlas (.ofa). The goggles cannot rasterise a font:
   // both files hold the finished pixels.
   import { app } from "#web/app.svelte.ts";
-  import type { Manifest } from "#core/manifest.ts";
+  import type { Manifest } from "#core/mod/manifest.ts";
   import { dataPath } from "#core/goggles.ts";
   import { drawRow, fontToTextLayer, loadFontFace, readSheets } from "./dpf.ts";
   import { buildOfa, drawSample, fontToFaces, ofaGlyphs } from "./ofa.ts";

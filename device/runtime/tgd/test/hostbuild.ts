@@ -43,12 +43,15 @@ export function buildHostLink(repo: string, out: string): void {
   ], { stdio: "inherit" });
 }
 
+// The fake daemons below loop while their root exists, so a test that removes its root (or whose
+// run's temp base goes) ends them.
+
 // Fake link (core/bin/tinkerglass_link): logs its argument (the version dir), stops on SIGTERM.
 export const FAKE_LINK = `#!/bin/sh
 R="$TG_ROOT"
 echo "start pid=$$ dir=$1" >> "$R/link.log"
 trap 'echo "stop pid=$$" >> "$R/link.log"; exit 0' TERM
-while true; do sleep 0.05; done
+while [ -d "$R" ]; do sleep 0.05; done
 `;
 
 // Fake UI. Behaviour from $TG_ROOT/ui.mode: ok | crash | crash-in-init | silent | late-crash
@@ -56,7 +59,7 @@ while true; do sleep 0.05; done
 export const FAKE_UI = `#!/bin/sh
 R="$TG_ROOT"
 echo "start pid=$$ preload=$LD_PRELOAD expect=$TG_EXPECT" >> "$R/ui.log"
-RUN="$R/data/vendor/tinkerglass/run"
+RUN="$R/data/tinkerglass/run"
 case "$(cat "$R/ui.mode" 2>/dev/null)" in
   crash) kill -SEGV $$ ;;
   crash-in-init) echo "init $R/vendor/tinkerglass/vX/mods/bad/bad.so" > "$RUN/breadcrumb"; kill -SEGV $$ ;;
@@ -65,7 +68,7 @@ case "$(cat "$R/ui.mode" 2>/dev/null)" in
   *) echo "pid=$$ loaded=$TG_EXPECT expected=$TG_EXPECT frames=12 t=30" > "$RUN/health" ;;
 esac
 trap 'echo "stop pid=$$" >> "$R/ui.log"; exit 0' TERM
-while true; do sleep 0.05; done
+while [ -d "$R" ]; do sleep 0.05; done
 `;
 
 // Fake hub (core/bin/tinkerglass_hub). Behaviour from $TG_ROOT/hub.mode: ok | crash | stubborn
@@ -73,7 +76,7 @@ while true; do sleep 0.05; done
 // `-Z` is its stopper: logged, and it removes the marker.
 export const FAKE_HUB = `#!/bin/sh
 R="$TG_ROOT"
-M="$R/data/vendor/tinkerglass/run/hub/imu_on"
+M="$R/data/tinkerglass/run/hub/imu_on"
 if [ "$1" = "-Z" ]; then echo "stopper $*" >> "$R/hub.log"; rm -f "$M"; exit 0; fi
 echo "start pid=$$" >> "$R/hub.log"
 case "$(cat "$R/hub.mode" 2>/dev/null)" in
@@ -81,7 +84,7 @@ case "$(cat "$R/hub.mode" 2>/dev/null)" in
   stubborn) echo "helper 1" > "$M"; trap '' TERM ;;
   *) trap 'echo "stop pid=$$" >> "$R/hub.log"; exit 0' TERM ;;
 esac
-while true; do sleep 0.05; done
+while [ -d "$R" ]; do sleep 0.05; done
 `;
 
 // /dev/mem as a sparse file: physical address = file offset. The matrix's addresses
@@ -103,7 +106,7 @@ export function fakeMem(dir: string, words: Record<number, number>) {
  *  selinux_state is at a matrix address (tgd boot's switch succeeds). */
 export function makeFakeRoot(dir: string): void {
   mkdirSync(join(dir, "vendor/etc"), { recursive: true });   // stock; tgd never creates it
-  mkdirSync(join(dir, "data/vendor"), { recursive: true });  // created by Android's init
+  mkdirSync(join(dir, "data"), { recursive: true });  // the data partition
   mkdirSync(join(dir, "system/bin"), { recursive: true });
   writeFileSync(join(dir, "system/bin/dji_glasses"), FAKE_UI);
   chmodSync(join(dir, "system/bin/dji_glasses"), 0o755);
@@ -120,5 +123,5 @@ export function makeFakeRoot(dir: string): void {
 
 /** Short timers so sessions become healthy within ~1 s. */
 export function fakeEnv(dir: string): NodeJS.ProcessEnv {
-  return { ...process.env, TG_ROOT: dir, TG_TEST_HEALTH_MS: "1200", TG_TEST_BOOT_STABLE_MS: "600", TG_TEST_SETTLE_MS: "0", TG_TEST_BYPASS_MS: "200", TG_TEST_RESPAWN_MS: "50", TG_TEST_HUB_RESTART_MS: "100" };
+  return { ...process.env, TG_ROOT: dir, TG_TEST_HEALTH_MS: "1200", TG_TEST_SETTLE_MS: "0", TG_TEST_BYPASS_MS: "200", TG_TEST_RESPAWN_MS: "50", TG_TEST_HUB_RESTART_MS: "100" };
 }

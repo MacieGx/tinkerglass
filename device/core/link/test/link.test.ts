@@ -5,19 +5,19 @@
 // Run: pnpm test (or tsx --test device/core/link/test/link.test.ts); Linux and a C compiler (mkfifo, /proc; skipped elsewhere).
 import assert from "node:assert/strict";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { copyFileSync, createReadStream, createWriteStream, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync, type ReadStream, type WriteStream } from "node:fs";
-import { tmpdir } from "node:os";
+import { copyFileSync, createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync, type ReadStream, type WriteStream } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { linuxC } from "../../../../host/testing.ts";
 import { fileURLToPath } from "node:url";
 import { buildHostLink } from "../../../runtime/tgd/test/hostbuild.ts";
 import { ClientMessage, Code, ControlLink, FILE_CHUNK, FRAME_HEADER, LinkError, PowerAction, Role, ServerMessage, Topic, frame, settings, type LinkEvent, type Pipe } from "../../../../host/core/src/link.ts";
 import { LinkGoggles } from "../../../../host/core/src/goggles.ts";
+import { killAll, tmpDir } from "../../../../host/leftovers.ts";
 
 const { after, before, describe, test } = linuxC;
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
-const BIN = mkdtempSync(join(tmpdir(), "link-bin-"));
+const BIN = tmpDir("link-bin-");
 const LINK = join(BIN, "tinkerglass_link");
 // the apps: our own programs, compiled here. Not copies of sleep/true: where coreutils is one
 // multi-call binary (uutils, Ubuntu 26.04) a copy named "app" is neither.
@@ -41,8 +41,8 @@ before(() => {
     execFileSync("cc", ["-O1", "-o", out, `${out}.c`], { stdio: "inherit" });
   }
 });
-after(() => {
-  for (const p of procs) p.kill("SIGKILL");
+after(async () => {
+  await killAll(procs);
   rmSync(BIN, { recursive: true, force: true });
 });
 
@@ -69,11 +69,11 @@ const SETTINGS = [
 ];
 
 function makeRoot(): Root {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), "link-")));
+  const dir = realpathSync(tmpDir("link-"));
   const version = join(dir, "vendor/tinkerglass/v1-test");
-  const run = join(dir, "data/vendor/tinkerglass/run");
+  const run = join(dir, "data/tinkerglass/run");
   for (const d of ["menu", "link", "demo", "quick"]) mkdirSync(join(run, d), { recursive: true });
-  mkdirSync(join(dir, "data/vendor/tinkerglass/log"), { recursive: true });
+  mkdirSync(join(dir, "data/tinkerglass/log"), { recursive: true });
   for (const f of ["tgc0", "tgc1"]) {
     mkdirSync(join(dir, "dev/usb-ffs", f), { recursive: true });
     for (const ep of ["ep1", "ep2"]) execFileSync("mkfifo", [join(dir, "dev/usb-ffs", f, ep)]);
@@ -87,8 +87,8 @@ function makeRoot(): Root {
   writeFileSync(join(version, "menu"), MENU.join("\n") + "\n");
   writeFileSync(join(version, "settings"), SETTINGS.join("\n") + "\n");
   symlinkSync(version, join(dir, "vendor/tinkerglass/current"));
-  mkdirSync(join(dir, "data/vendor/tinkerglass/config"), { recursive: true });
-  mkdirSync(join(dir, "data/vendor/tinkerglass/state"), { recursive: true });
+  mkdirSync(join(dir, "data/tinkerglass/config"), { recursive: true });
+  mkdirSync(join(dir, "data/tinkerglass/state"), { recursive: true });
   writeFileSync(join(run, "session"), "mode=boot tgd=1 ui=2 started=3 healthy=1\n");
   return { dir, version, run, env: { ...process.env, TG_ROOT: dir } };
 }
@@ -159,7 +159,7 @@ describe("core.link", { timeout: 60_000 }, () => {
       assert.deepEqual(w, { protocol: 1, version: "test", interface: n, capabilities: [1, 2, 3, 4, 5, 6, 7] });
       await l.close();
     }
-    assert.match(readFileSync(join(r.dir, "data/vendor/tinkerglass/log/tinkerglass.log"), "utf8"), /control 1: hello from "test 1.0" \(role 2, protocol 1\)/);
+    assert.match(readFileSync(join(r.dir, "data/tinkerglass/log/tinkerglass.log"), "utf8"), /control 1: hello from "test 1.0" \(role 2, protocol 1\)/);
   });
 
   test("status: version, session, the installed apps and which of them run", async () => {
@@ -257,7 +257,7 @@ describe("core.link", { timeout: 60_000 }, () => {
   test("settings: defaults from the schema, values checked, merged key by key, other lines kept", async () => {
     const r = makeRoot();
     startLink(r);
-    const conf = join(r.dir, "data/vendor/tinkerglass/config/demo.conf");
+    const conf = join(r.dir, "data/tinkerglass/config/demo.conf");
     writeFileSync(conf, "colour=amber\nlegacy=1\n");
     const l = await connect(r);
     await l.hello(Role.WEB_APP, "test", 4000);
@@ -301,9 +301,10 @@ describe("core.link", { timeout: 60_000 }, () => {
     await l.hello(Role.WEB_APP, "test", 4000);
     await assert.rejects(l.power(false), (e: LinkError) => e.code === Code.NO_UI && /no session runs/.test(e.message));
     assert.ok(!existsSync(req), "nobody would take it");
-    // the session's lock, held as tgd start holds it
+    // the session's lock, held as tgd start holds it; one process (flock's command would be a
+    // child that killing flock leaves running)
     const lock = join(r.run, "session.lock");
-    const holder = spawn("flock", ["-x", lock, "sleep", "30"], { stdio: "ignore" });
+    const holder = spawn("sh", ["-c", 'exec 9>"$1" && flock -x 9 && exec sleep 30', "sh", lock], { stdio: "ignore" });
     procs.push(holder);
     const held = () => { try { execFileSync("flock", ["-xn", lock, "true"]); return false; } catch { return true; } };
     await until(held, 2000, "the session lock");
@@ -320,7 +321,7 @@ describe("core.link", { timeout: 60_000 }, () => {
     const l = await connect(r);
     await l.hello(Role.WEB_APP, "test", 4000);
     const big = Uint8Array.from({ length: FILE_CHUNK * 2 + 100 }, (_, i) => i % 251);
-    const path = "/data/vendor/tinkerglass/data/demo/pic.jpg";
+    const path = "/data/tinkerglass/data/demo/pic.jpg";
     await l.writeFile(path, big);
     const real = join(r.dir, path);
     assert.deepEqual(new Uint8Array(readFileSync(real)), big);
@@ -329,8 +330,8 @@ describe("core.link", { timeout: 60_000 }, () => {
     const end = await l.readFile(path, -10);
     assert.deepEqual([end.size, end.offset, end.data.length], [big.length, big.length - 10, 10]);
     assert.equal((await l.readFile("/data/nothing/here")).exists, false);
-    await l.writeFile("/data/vendor/tinkerglass/data/demo/empty", new Uint8Array());
-    assert.equal(readFileSync(join(r.dir, "data/vendor/tinkerglass/data/demo/empty")).length, 0);
+    await l.writeFile("/data/tinkerglass/data/demo/empty", new Uint8Array());
+    assert.equal(readFileSync(join(r.dir, "data/tinkerglass/data/demo/empty")).length, 0);
     await l.removeFile(path);
     assert.ok(!existsSync(real));
     await assert.rejects(l.writeFile("/vendor/tinkerglass/x", new Uint8Array([1])), (e: LinkError) => e.code === Code.DENIED);
@@ -351,7 +352,7 @@ describe("core.link", { timeout: 60_000 }, () => {
     execFileSync("chmod", ["755", tgd]);
     const p = spawn(LINK, [r.version], { env: { ...r.env, TG_LINK_TGD: tgd }, stdio: "ignore" });
     procs.push(p);
-    const log = join(r.dir, "data/vendor/tinkerglass/log/tinkerglass.log");
+    const log = join(r.dir, "data/tinkerglass/log/tinkerglass.log");
     await until(() => existsSync(log), 3000, "the link's first log line");
     const l = await connect(r);
     await l.hello(Role.WEB_APP, "test", 4000);
@@ -378,7 +379,7 @@ describe("core.link", { timeout: 60_000 }, () => {
     l.onEvent((e) => seen.push(e));
     await l.subscribe([Topic.STATUS, Topic.CONFIG]);
     await sleep(700);
-    writeFileSync(join(r.dir, "data/vendor/tinkerglass/config/quick.conf"), "on=0\n");
+    writeFileSync(join(r.dir, "data/tinkerglass/config/quick.conf"), "on=0\n");
     await until(() => seen.some((e) => e.$case === "config" && e.value.mod === "quick"), 3000, "the config event");
     writeFileSync(join(r.run, "session"), "mode=boot tgd=1 ui=5 started=4 healthy=0\n");
     await until(() => seen.some((e) => e.$case === "status"), 3000, "the status event");
@@ -390,7 +391,7 @@ describe("core.link", { timeout: 60_000 }, () => {
   test("SIGTERM stops it while it waits in its endpoints", async () => {
     const r = makeRoot();
     const p = startLink(r);
-    const log = join(r.dir, "data/vendor/tinkerglass/log/tinkerglass.log");
+    const log = join(r.dir, "data/tinkerglass/log/tinkerglass.log");
     await until(() => existsSync(log) && readFileSync(log, "utf8").includes("started"), 3000, "start");
     await sleep(200);
     const t0 = Date.now();

@@ -256,6 +256,31 @@ static void prune_versions(const char *keep1, const char *keep2) {
     closedir(d);
 }
 
+/* Earlier versions kept the data tree in /data/vendor. On some units init relabels it to
+ * vendor_data_file early in the boot (seen on one 01.00.1600 unit, not on another), and `tgd
+ * boot` in dji_services then cannot open it; /data/tinkerglass doesn't depend on that.
+ * The tree a version before this one left there moves over once: config, data, state and log
+ * (run and stage are rebuilt). An entry the new tree already has stays where it is and goes
+ * with the old tree. */
+static void move_legacy_data(void) {
+    char old[TGC_PATH_MAX], from[TGC_PATH_MAX], to[TGC_PATH_MAX];
+    tgc_path(old, sizeof old, TG_PATH_LEGACY_DATA_ROOT);
+    if (!tgc_is_dir(old)) return;
+    static const char *const keep[][2] = {
+        { "config", TG_PATH_CONFIG }, { "data", TG_PATH_DATA },
+        { "state", TG_PATH_STATE }, { "log", TG_PATH_LOG },
+    };
+    for (size_t i = 0; i < sizeof keep / sizeof keep[0]; i++) {
+        tgc_join(from, sizeof from, old, keep[i][0]);
+        tgc_path(to, sizeof to, keep[i][1]);
+        if (!tgc_is_dir(from) || tgc_exists(to)) continue;
+        if (rename(from, to) < 0)
+            tgc_log('W', "tgd", "move %s to %s: %s", from, to, strerror(errno));
+    }
+    if (tgc_rm_rf(old) < 0) tgc_log('W', "tgd", "cannot remove the old data tree %s", old);
+    else tgc_log('I', "tgd", "data tree moved from %s to %s", TG_PATH_LEGACY_DATA_ROOT, TG_PATH_DATA_ROOT);
+}
+
 int cmd_commit(const char *stage_arg, int ram) {
     char stage[TGC_PATH_MAX], index_src[TGC_PATH_MAX], err[300];
     tgc_log_echo(0);
@@ -324,6 +349,7 @@ int cmd_commit(const char *stage_arg, int ram) {
     int ro_fail = vendor_ro() < 0;
 
     char terr[300] = "";
+    if (!fail) move_legacy_data();
     if (!fail && tgd_tree_ensure(&x, terr, sizeof terr) != 0) tgc_log('E', "tgd", "data tree: %s", terr);
     if (!fail) {
         char b[300], p[TGC_PATH_MAX];
@@ -443,6 +469,8 @@ int cmd_uninstall(int purge) {
     if (purge) {
         char p[TGC_PATH_MAX];
         tgc_path(p, sizeof p, TG_PATH_DATA_ROOT);
+        tgc_rm_rf(p);
+        tgc_path(p, sizeof p, TG_PATH_LEGACY_DATA_ROOT);
         tgc_rm_rf(p);
     } else {
         tgc_log('I', "tgd", "uninstalled (config and data kept)");

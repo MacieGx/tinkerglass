@@ -1,10 +1,11 @@
 # Template (`template`)
 
 The smallest useful tinkerglass mod; copy it to start a new one.
+Set `platforms` in `mod.json` to the DJI platforms the mod supports, each with a SemVer range of firmware versions.
 
 ```sh
 cp -r mods/template mods/my_mod        # then set "id" in mod.json and TG_MOD("my_mod")
-./tg dev build --experimental              # template-like mods are "experimental" until ready
+./tg dev build --experimental              # alpha and beta mods need opt-in
 ./tg dev push my_mod                       # RAM install on the goggles, gone after a reboot
 ./tg logs -f --mod my_mod
 ```

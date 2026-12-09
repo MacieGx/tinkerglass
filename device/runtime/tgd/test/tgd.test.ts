@@ -4,17 +4,17 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, readSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, closeSync, openSync, readSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { linuxC } from "../../../../host/testing.ts";
 import { fileURLToPath } from "node:url";
 import { buildHostTgd, FAKE_HUB, FAKE_LINK, fakeEnv, fakeMem, makeFakeRoot, MEM_A, MEM_B } from "./hostbuild.ts";
+import { describeLeftovers, killAll, leftovers, reap, tmpDir } from "../../../../host/leftovers.ts";
 
-const { after, before, describe, test } = linuxC;
+const { after, afterEach, before, describe, test } = linuxC;
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
-const BIN_DIR = mkdtempSync(join(tmpdir(), "tgd-bin-"));
+const BIN_DIR = tmpDir("tgd-bin-");
 const TGD = join(BIN_DIR, "tgd");
 
 before(() => buildHostTgd(REPO, TGD));
@@ -22,8 +22,32 @@ after(() => rmSync(BIN_DIR, { recursive: true, force: true }));
 
 // ---- fixtures ----------------------------------------------------------------
 
+const roots: string[] = [];
+const sessions: ChildProcess[] = [];
+
+/** After each test its sessions are stopped as init would stop them: `tgd stop` for each root
+ *  (boot and start detach, so a session outlives the tgd the test spawned), SIGTERM and then
+ *  SIGKILL after 5 s for the tgds it spawned. What is still alive after that (a UI orphaned by a
+ *  tgd the test killed, a forgotten helper) is killed and fails the test, naming it; a test that
+ *  orphans the UI on purpose kills it in its own body (`killUi`). */
+afterEach(async () => {
+  const dirs = roots.splice(0);
+  for (const dir of dirs) spawnSync(TGD, ["stop"], { env: fakeEnv(dir), timeout: 10000 });
+  for (const c of sessions.splice(0)) {
+    if (c.exitCode !== null || c.signalCode !== null) continue;
+    c.kill("SIGTERM");
+    const gone = await Promise.race([exited(c).then(() => true), sleep(5000).then(() => false)]);
+    if (!gone) await killAll([c]);
+  }
+  const end = Date.now() + 3000;   // a stopping session needs a moment to wind down
+  while (Date.now() < end && dirs.some((dir) => leftovers(dir).length > 0)) await sleep(50);
+  const left = dirs.flatMap((dir) => reap(dir));
+  if (left.length > 0) assert.fail(`left running by the test:\n  ${describeLeftovers(left)}`);
+});
+
 function makeRoot(): Root {
-  const dir = mkdtempSync(join(tmpdir(), "tgd-root-"));
+  const dir = tmpDir("tgd-root-");
+  roots.push(dir);
   makeFakeRoot(dir);
   return { dir, env: fakeEnv(dir) };
 }
@@ -38,8 +62,8 @@ const sha = (b: Buffer | string) => createHash("sha256").update(b).digest("hex")
 interface StageFile { path: string; data: string; mode?: string; label?: string }
 
 /** Write a stage dir and return its device path. */
-function stage(r: Root, opts: { version?: string; rc?: boolean; extra?: string[]; files?: StageFile[]; corrupt?: string; hub?: string; link?: string } = {}) {
-  const st = join(r.dir, "data/vendor/tinkerglass/stage");
+function stage(r: Root, opts: { version?: string; sdk?: string; rc?: boolean; extra?: string[]; files?: StageFile[]; corrupt?: string; hub?: string; link?: string } = {}) {
+  const st = join(r.dir, "data/tinkerglass/stage");
   rmSync(st, { recursive: true, force: true });
   const files: StageFile[] = opts.files ?? [
     { path: "bin/tgd", data: "tgd-binary", mode: "0755", label: "exec" },
@@ -52,7 +76,7 @@ function stage(r: Root, opts: { version?: string; rc?: boolean; extra?: string[]
   if (opts.hub !== undefined) files.push({ path: "core/bin/tinkerglass_hub", data: opts.hub, mode: "0755", label: "exec" });
   if (opts.link !== undefined) files.push({ path: "core/bin/tinkerglass_link", data: opts.link, mode: "0755", label: "exec" });
   const lines = ["tinkerglass-index 1", `version ${opts.version ?? "0.1.0"}`];
-  lines.push(`id ${sha(files.map((f) => f.path + f.data).join()).slice(0, 8)}`, "sdk 1");
+  lines.push(`id ${sha(files.map((f) => f.path + f.data).join()).slice(0, 8)}`, `sdk ${opts.sdk ?? "1.0.0"}`);
   for (const f of files) {
     const p = join(st, "files", f.path);
     mkdirSync(dirname(p), { recursive: true });
@@ -66,7 +90,7 @@ function stage(r: Root, opts: { version?: string; rc?: boolean; extra?: string[]
   if (opts.rc !== false) lines.push("boot_rc boot.rc");
   lines.push(...(opts.extra ?? []));
   writeFileSync(join(st, "index"), lines.join("\n") + "\n");
-  return "/data/vendor/tinkerglass/stage";
+  return "/data/tinkerglass/stage";
 }
 
 function tgd(r: Root, ...args: string[]): { ok: boolean; [k: string]: unknown } {
@@ -91,7 +115,24 @@ async function until(f: () => boolean, ms = 8000) {
 }
 
 function session(r: Root, mode: "boot" | "start"): ChildProcess {
-  return spawn(TGD, [mode], { env: r.env, stdio: "ignore" });
+  // A boot session switches USB in a detached child that waits ~5 s for a tg-usbd no host test
+  // runs and would outlive the test; the USB mode is off unless a test turns it on.
+  const usb = join(r.dir, "data/tinkerglass/state/usb_mode");
+  if (mode === "boot" && existsSync(dirname(usb)) && !existsSync(usb)) writeFileSync(usb, "off\n");
+  const c = spawn(TGD, [mode], { env: r.env, stdio: "ignore" });
+  sessions.push(c);
+  return c;
+}
+
+/** Kill the UI the root's last session started (its pid from ui.log); fails unless that pid is
+ *  still this root's fake UI. */
+function killUi(r: Root, why: string) {
+  const pid = Number([...read(r, "ui.log").matchAll(/^start pid=(\d+)/gm)].at(-1)?.[1]);
+  assert.ok(pid > 0, "the UI started");
+  const left = leftovers(r.dir);
+  const argv = (() => { try { return readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0"); } catch { return []; } })();
+  assert.ok(left.some((p) => p.pid === pid) && argv.includes(join(r.dir, "system/bin/dji_glasses")), `${why}: pid ${pid} not among\n  ${describeLeftovers(left)}`);
+  process.kill(pid, "SIGKILL");
 }
 
 const exited = (c: ChildProcess) => new Promise<number | null>((res) => {
@@ -130,14 +171,22 @@ describe("commit", () => {
     assert.equal(read(r, `vendor/tinkerglass/${cur}/mods/demo/demo.so`), "demo 1");
     assert.ok(vendorRo(r));
     for (const d of ["config", "data/demo", "state", "log", "run/display", "run/demo"])
-      assert.ok(existsSync(join(r.dir, "data/vendor/tinkerglass", d)), d);
-    assert.match(read(r, "data/vendor/tinkerglass/state/build"), /10\.00\.67\.17\|test-build/);
+      assert.ok(existsSync(join(r.dir, "data/tinkerglass", d)), d);
+    assert.match(read(r, "data/tinkerglass/state/build"), /10\.00\.67\.17\|test-build/);
     assert.ok(existsSync(join(r.dir, "vendor/tinkerglass/boot.rc")), "the boot rc is part of every version");
-    assert.ok(!existsSync(join(r.dir, "data/vendor/tinkerglass/stage")), "stage removed");
+    assert.ok(!existsSync(join(r.dir, "data/tinkerglass/stage")), "stage removed");
     const s = tgd(r, "status");
     assert.equal(s.installed, true);
     assert.equal(s.version, "0.1.0");
     assert.equal(s.vendor_ro, true);
+  });
+
+  test("refuses an index built for a different SDK version", () => {
+    const r = makeRoot();
+    const res = tgd(r, "commit", stage(r, { sdk: "1.1.0" }));
+    assert.equal(res.ok, false);
+    assert.match(String(res.error), /index SDK 1\.1\.0, runtime SDK 1\.0\.0/);
+    assert.ok(!existsSync(join(r.dir, "vendor/tinkerglass")));
   });
 
   test("refuses a staged file with the wrong hash and changes nothing", () => {
@@ -219,7 +268,7 @@ describe("commit", () => {
 
   test("usb switch: refused while the mode is off, a no-op when it is active", () => {
     const r = makeRoot();
-    mkdirSync(join(r.dir, "data/vendor/tinkerglass/state"), { recursive: true });
+    mkdirSync(join(r.dir, "data/tinkerglass/state"), { recursive: true });
     assert.equal(tgd(r, "usb", "off").enabled, false);
     const off = tgd(r, "usb", "switch");
     assert.equal(off.ok, false);
@@ -287,14 +336,38 @@ describe("commit", () => {
   test("uninstall removes /vendor files and state, keeps config and data", () => {
     const r = makeRoot();
     installArmed(r);
-    writeFileSync(join(r.dir, "data/vendor/tinkerglass/config/demo.conf"), "x=1\n");
+    writeFileSync(join(r.dir, "data/tinkerglass/config/demo.conf"), "x=1\n");
     const res = tgd(r, "uninstall");
     assert.equal(res.ok, true);
     assert.ok(!existsSync(join(r.dir, "vendor/tinkerglass")));
     assert.equal(triggerFiles(r).tag + triggerFiles(r).block, "", "no trigger left for the next boot");
-    assert.ok(!existsSync(join(r.dir, "data/vendor/tinkerglass/state")));
-    assert.equal(read(r, "data/vendor/tinkerglass/config/demo.conf"), "x=1\n");
+    assert.ok(!existsSync(join(r.dir, "data/tinkerglass/state")));
+    assert.equal(read(r, "data/tinkerglass/config/demo.conf"), "x=1\n");
     assert.ok(vendorRo(r));
+    tgd(r, "uninstall", "--purge");
+    assert.ok(!existsSync(join(r.dir, "data/tinkerglass")));
+  });
+
+  test("commit moves a data tree left in /data/vendor (relabeled at boot on some units) and removes it", () => {
+    const r = makeRoot();
+    const old = join(r.dir, "data/vendor/tinkerglass");
+    for (const d of ["config", "data/demo", "state", "log", "run/hub"]) mkdirSync(join(old, d), { recursive: true });
+    writeFileSync(join(old, "config/demo.conf"), "x=1\n");
+    writeFileSync(join(old, "data/demo/pic"), "p");
+    writeFileSync(join(old, "log/tinkerglass.log"), "earlier\n");
+    const res = tgd(r, "commit", stage(r));
+    assert.equal(res.ok, true, JSON.stringify(res));
+    assert.equal(read(r, "data/tinkerglass/config/demo.conf"), "x=1\n");
+    assert.equal(read(r, "data/tinkerglass/data/demo/pic"), "p");
+    assert.match(read(r, "data/tinkerglass/log/tinkerglass.log"), /^earlier\n[\s\S]*data tree moved/);
+    assert.match(read(r, "data/tinkerglass/state/build"), /test-build/);
+    assert.ok(!existsSync(old), "old tree removed");
+  });
+
+  test("uninstall --purge also removes a data tree left in /data/vendor", () => {
+    const r = makeRoot();
+    installArmed(r);
+    mkdirSync(join(r.dir, "data/vendor/tinkerglass/config"), { recursive: true });
     tgd(r, "uninstall", "--purge");
     assert.ok(!existsSync(join(r.dir, "data/vendor/tinkerglass")));
   });
@@ -322,7 +395,7 @@ describe("config", () => {
     const r = makeRoot();
     withSettings(r);
     assert.deepEqual(tgd(r, "config", "get", "demo").config, { colour: "teal", level: "5", on: "1" });
-    const conf = join(r.dir, "data/vendor/tinkerglass/config/demo.conf");
+    const conf = join(r.dir, "data/tinkerglass/config/demo.conf");
     writeFileSync(conf, "kept=yes\n");
     let res = tgd(r, "config", "set", "demo", "colour=amber");
     assert.deepEqual([res.ok, res.reload], [true, false], "a live setting");
@@ -353,7 +426,7 @@ describe("boot", () => {
     const r = makeRoot();
     tgd(r, "commit", stage(r));
     assert.equal(tgd(r, "arm").ok, true);
-    rmSync(join(r.dir, "data/vendor/tinkerglass/state/armed"));   // state lost, trigger still there
+    rmSync(join(r.dir, "data/tinkerglass/state/armed"));   // state lost, trigger still there
     assert.equal(triggerPresent(r), true);
     await exited(session(r, "boot"));
     assert.equal(triggerFiles(r).tag, "");
@@ -392,12 +465,12 @@ describe("boot", () => {
     assert.equal(tgd(r, "disarm").ok, true);
     assert.deepEqual(triggerFiles(r), { tag, block }, "arm and disarm left it byte for byte");
     // armed earlier, DJI's command appears later: the boot yields, nothing is planted over it
-    writeFileSync(join(r.dir, "data/vendor/tinkerglass/state/armed"), "armed\n");
-    writeFileSync(join(r.dir, "data/vendor/tinkerglass/state/attempts"), "0\n");
+    writeFileSync(join(r.dir, "data/tinkerglass/state/armed"), "armed\n");
+    writeFileSync(join(r.dir, "data/tinkerglass/state/attempts"), "0\n");
     writeFileSync(join(r.dir, "ui.mode"), "crash");          // the session ends by itself
     await exited(session(r, "boot"));
     assert.deepEqual(triggerFiles(r), { tag, block });
-    assert.match(read(r, "data/vendor/tinkerglass/log/tinkerglass.log"), /not ours is pending/);
+    assert.match(read(r, "data/tinkerglass/log/tinkerglass.log"), /not ours is pending/);
   });
 
   test("our trigger from an older version is replaced, not taken for DJI's", () => {
@@ -431,9 +504,9 @@ describe("boot", () => {
     await exited(session(r, "boot"));
     assert.equal(ctl(r), "");
     assert.equal(read(r, "ui.log"), "");
-    assert.equal(read(r, "data/vendor/tinkerglass/state/attempts").trim(), "0", "a charger boot is not an attempt");
+    assert.equal(read(r, "data/tinkerglass/state/attempts").trim(), "0", "a charger boot is not an attempt");
     assert.equal(triggerPresent(r), true, "the next normal boot still starts us");
-    assert.match(read(r, "data/vendor/tinkerglass/state/last_boot"), /not a normal boot/);
+    assert.match(read(r, "data/tinkerglass/state/last_boot"), /not a normal boot/);
   });
 
   test("the kill switch keeps the trigger: the next boot proves the handoff and cleans it", async () => {
@@ -445,7 +518,7 @@ describe("boot", () => {
     assert.equal(ctl(r), "", "no UI work at all");
     assert.equal(read(r, "ui.log"), "");
     assert.equal(triggerPresent(r), false, "tgd boot removed it on the way out");
-    assert.match(read(r, "data/vendor/tinkerglass/log/tinkerglass.log"), /boot: started in host/);
+    assert.match(read(r, "data/tinkerglass/log/tinkerglass.log"), /boot: started in host/);
     assert.equal(tgd(r, "safe", "off").ok, true);
     assert.equal(triggerPresent(r), true, "safe off re-plants for the next boot");
   });
@@ -458,7 +531,7 @@ describe("boot", () => {
     await exited(session(r, "boot"));
     assert.equal(ctl(r), "");
     assert.equal(triggerPresent(r), true);
-    assert.match(read(r, "data/vendor/tinkerglass/state/last_boot"), /aging mode/);
+    assert.match(read(r, "data/tinkerglass/state/last_boot"), /aging mode/);
   });
 
   test("an unreadable bootmode keeps the platform out and retries next boot", async () => {
@@ -498,8 +571,8 @@ describe("boot", () => {
     const r = makeRoot();
     installArmed(r);
     const c = session(r, "boot");
-    await until(() => read(r, "data/vendor/tinkerglass/state/last_boot").includes("ok"));
-    assert.equal(read(r, "data/vendor/tinkerglass/state/attempts").trim(), "0");
+    await until(() => read(r, "data/tinkerglass/state/last_boot").includes("ok"));
+    assert.equal(read(r, "data/tinkerglass/state/attempts").trim(), "0");
     assert.match(ctl(r), /^ctl\.stop dji_glasses/);
     const start = read(r, "ui.log").split("\n")[0];
     assert.match(start, /preload=[^:]*\/lib\/loader\.so:[^:]*\/core\/display\.so:[^:]*\/mods\/demo\/demo\.so expect=2/);
@@ -511,48 +584,44 @@ describe("boot", () => {
     assert.match(ctl(r), /ctl\.start dji_glasses\n$/);
   });
 
-  test("a healthy boot stays counted until it has been stable", async () => {
-    const r = makeRoot();
-    installArmed(r);
-    r.env.TG_TEST_BOOT_STABLE_MS = "60000";
-    const c = session(r, "boot");
-    try {
-      await until(() => read(r, "data/vendor/tinkerglass/state/last_boot").includes("not yet stable"));
-      assert.equal(read(r, "data/vendor/tinkerglass/state/attempts").trim(), "1",
-        "a panic now (no code of ours runs) must still count on the next boot");
-    } finally {
-      tgd(r, "stop");
-      await exited(c);
-    }
-    assert.equal(read(r, "data/vendor/tinkerglass/state/attempts").trim(), "0", "a host's stop is not a failed start");
-    assert.match(read(r, "data/vendor/tinkerglass/state/last_boot"), /stopped from a host/);
-  });
-
   test("a host's stop before the boot is healthy resolves the attempt too", async () => {
     const r = makeRoot();
     installArmed(r);
     r.env.TG_TEST_HEALTH_MS = "60000";
     const c = session(r, "boot");
     await until(() => read(r, "ui.log").includes("start"));
-    assert.equal(read(r, "data/vendor/tinkerglass/state/attempts").trim(), "1");
+    assert.equal(read(r, "data/tinkerglass/state/attempts").trim(), "1");
     tgd(r, "stop");
     await exited(c);
-    assert.equal(read(r, "data/vendor/tinkerglass/state/attempts").trim(), "0");
+    assert.equal(read(r, "data/tinkerglass/state/attempts").trim(), "0");
   });
 
-  test("an orderly shutdown (SIGTERM) after a healthy start resolves the attempt", async () => {
+  test("the USB switch runs detached and holds no session lock", async () => {
     const r = makeRoot();
     installArmed(r);
-    r.env.TG_TEST_BOOT_STABLE_MS = "60000";
+    writeFileSync(join(r.dir, "data/tinkerglass/state/usb_mode"), "on\n");   // anything but off; session() writes off
     const c = session(r, "boot");
-    try {
-      await until(() => read(r, "data/vendor/tinkerglass/state/last_boot").includes("not yet stable"));
-    } finally {
-      c.kill("SIGTERM");
-      await exited(c);
-    }
-    assert.equal(read(r, "data/vendor/tinkerglass/state/attempts").trim(), "0");
-    assert.match(read(r, "data/vendor/tinkerglass/state/last_boot"), /shut down before the stable period/);
+    // no init answers the boot.rc ping on the host: the switch waits ~3.5 s, then gives up
+    await until(() => read(r, "props/dji.tinkerglass.ping") !== "");
+    assert.equal(tgd(r, "stop").ok, true);
+    assert.equal(await exited(c), 0);
+    const lock = spawnSync("flock", ["-n", join(r.dir, "data/tinkerglass/run/session.lock"), "true"]);
+    assert.equal(lock.status, 0, "the session's lock is free while the switch runs");
+    // the switch outlives the session by design and is the only process left
+    const left = leftovers(r.dir);
+    assert.deepEqual(left.map((p) => p.cmd), [`${TGD} boot`]);
+    process.kill(left[0].pid, "SIGKILL");   // rather than wait for it to give up
+  });
+
+  test("a shutdown (SIGTERM) before the boot is healthy stays counted", async () => {
+    const r = makeRoot();
+    installArmed(r);
+    r.env.TG_TEST_HEALTH_MS = "60000";
+    const c = session(r, "boot");
+    await until(() => read(r, "ui.log").includes("start"));
+    c.kill("SIGTERM");
+    await exited(c);
+    assert.equal(read(r, "data/tinkerglass/state/attempts").trim(), "1");
   });
 
   test("a boot past every gate makes SELinux permissive: one byte, at the address with the signature", async () => {
@@ -568,7 +637,7 @@ describe("boot", () => {
     }
     assert.equal(memWord(r, MEM_B), 0x01000000, "the enforce byte (offset 1) cleared");
     assert.equal(memWord(r, MEM_A), 0x12345678, "no signature: never written");
-    const log = read(r, "data/vendor/tinkerglass/log/tinkerglass.log");
+    const log = read(r, "data/tinkerglass/log/tinkerglass.log");
     assert.match(log, /boot: SELinux permissive \(selinux_state at 0x17e6888\)/);
     assert.ok(log.indexOf("SELinux permissive") < log.indexOf("starting dji_glasses"), "before the modded session");
   });
@@ -583,10 +652,10 @@ describe("boot", () => {
       if (mem) assert.deepEqual([memWord(r, MEM_A), memWord(r, MEM_B)], [0x01000101, 0], "nothing written");
       assert.equal(read(r, "ui.log"), "", "no modded UI");
       assert.doesNotMatch(ctl(r), /ctl\.stop dji_glasses/, "the stock UI was never stopped");
-      assert.equal(read(r, "data/vendor/tinkerglass/state/attempts").trim(), "1", "counted like any failed start");
-      assert.match(read(r, "data/vendor/tinkerglass/state/last_boot"), /skipped: SELinux switch failed/);
+      assert.equal(read(r, "data/tinkerglass/state/attempts").trim(), "1", "counted like any failed start");
+      assert.match(read(r, "data/tinkerglass/state/last_boot"), /skipped: SELinux switch failed/);
       assert.equal(triggerPresent(r), true, "the next boot tries again");
-      const log = read(r, "data/vendor/tinkerglass/log/tinkerglass.log");
+      const log = read(r, "data/tinkerglass/log/tinkerglass.log");
       assert.match(log, why);
       assert.match(log, /boot: SELinux switch failed, stock UI/);
     }
@@ -610,7 +679,7 @@ describe("boot", () => {
       await exited(c);
     }
     assert.equal(memWord(r, MEM_B), 0x01000100, "still enforcing");
-    assert.doesNotMatch(read(r, "data/vendor/tinkerglass/log/tinkerglass.log"), /SELinux/);
+    assert.doesNotMatch(read(r, "data/tinkerglass/log/tinkerglass.log"), /SELinux/);
   });
 
   test("bypass key held: stock UI untouched", async () => {
@@ -619,7 +688,7 @@ describe("boot", () => {
     r.env.TG_TEST_KEY_HELD = "158";
     await exited(session(r, "boot"));
     assert.equal(ctl(r), "");
-    assert.match(read(r, "data/vendor/tinkerglass/state/last_boot"), /bypassed/);
+    assert.match(read(r, "data/tinkerglass/state/last_boot"), /bypassed/);
     assert.equal(triggerPresent(r), true, "one boot only: the next one starts us");
   });
 
@@ -629,7 +698,7 @@ describe("boot", () => {
     writeFileSync(join(r.dir, "props/ro.build.display.id"), "new-build");
     await exited(session(r, "boot"));
     assert.equal(ctl(r), "");
-    assert.match(read(r, "data/vendor/tinkerglass/state/last_boot"), /build changed/);
+    assert.match(read(r, "data/tinkerglass/state/last_boot"), /build changed/);
     assert.equal(triggerPresent(r), false, "a firmware update invalidates the arm");
   });
 
@@ -638,16 +707,16 @@ describe("boot", () => {
     installArmed(r);
     writeFileSync(join(r.dir, "ui.mode"), "silent");
     for (let i = 0; i < 2; i++) await exited(session(r, "boot"));
-    assert.equal(read(r, "data/vendor/tinkerglass/state/attempts").trim(), "2");
-    assert.match(read(r, "data/vendor/tinkerglass/state/last_boot"), /paused until/);
+    assert.equal(read(r, "data/tinkerglass/state/attempts").trim(), "2");
+    assert.match(read(r, "data/tinkerglass/state/last_boot"), /paused until/);
     assert.equal(triggerPresent(r), false, "the ladder removes the trigger");
     const uiStarts = read(r, "ui.log").split("\n").filter((l) => l.startsWith("start")).length;
     await exited(session(r, "boot"));
-    assert.match(read(r, "data/vendor/tinkerglass/state/last_boot"), /paused/);
+    assert.match(read(r, "data/tinkerglass/state/last_boot"), /paused/);
     assert.equal(read(r, "ui.log").split("\n").filter((l) => l.startsWith("start")).length, uiStarts);
-    rmSync(join(r.dir, "data/vendor/tinkerglass/state/attempts"));
+    rmSync(join(r.dir, "data/tinkerglass/state/attempts"));
     await exited(session(r, "boot"));
-    assert.match(read(r, "data/vendor/tinkerglass/state/last_boot"), /paused/);
+    assert.match(read(r, "data/tinkerglass/state/last_boot"), /paused/);
   });
 
   test("power cut before health keeps the attempt counted", async () => {
@@ -659,7 +728,8 @@ describe("boot", () => {
     await until(() => read(r, "ui.log").includes("start"));
     c.kill("SIGKILL");   // like losing power: no cleanup at all
     await exited(c);
-    assert.equal(read(r, "data/vendor/tinkerglass/state/attempts").trim(), "1");
+    killUi(r, "the UI outlives its killed tgd");
+    assert.equal(read(r, "data/tinkerglass/state/attempts").trim(), "1");
   });
 
   test("crash loop falls back to stock and names the suspect", async () => {
@@ -671,10 +741,22 @@ describe("boot", () => {
     const starts = read(r, "ui.log").split("\n").filter((l) => l.startsWith("start")).length;
     assert.equal(starts, 3);
     assert.match(ctl(r), /ctl\.start dji_glasses\n$/);
-    const crash = read(r, "data/vendor/tinkerglass/state/last_crash");
+    const crash = read(r, "data/tinkerglass/state/last_crash");
     assert.match(crash, /signal 11; suspect=bad; died during init/);
-    assert.match(read(r, "data/vendor/tinkerglass/state/last_boot"), /crash loop/);
-    assert.equal(read(r, "data/vendor/tinkerglass/state/attempts").trim(), "1");
+    assert.match(read(r, "data/tinkerglass/state/last_boot"), /crash loop/);
+    assert.equal(read(r, "data/tinkerglass/state/attempts").trim(), "1");
+  });
+
+  test("a crash loop after the boot was healthy falls back to stock but is not counted", async () => {
+    const r = makeRoot();
+    installArmed(r);
+    r.env.TG_TEST_HEALTH_MS = "300";
+    writeFileSync(join(r.dir, "ui.mode"), "late-crash");   // healthy, then dies, three times
+    const c = session(r, "boot");
+    assert.equal(await exited(c), 1);
+    assert.match(ctl(r), /ctl\.start dji_glasses\n$/);
+    assert.match(read(r, "data/tinkerglass/state/last_boot"), / ok\n$/);
+    assert.equal(read(r, "data/tinkerglass/state/attempts").trim(), "0");
   });
 });
 
@@ -696,7 +778,7 @@ describe("start", () => {
     r.env.TG_TEST_STOCK_AGE_MS = "300";        // the stock UI was just (re)started
     const c = session(r, "start");
     await until(() => read(r, "ui.log").includes("start"));
-    const log = () => read(r, "data/vendor/tinkerglass/log/tinkerglass.log");
+    const log = () => read(r, "data/tinkerglass/log/tinkerglass.log");
     assert.match(log(), /the stock UI started 300 ms ago; waiting 1200 ms before stopping it/);
     const t0 = Date.now();
     assert.equal(tgd(r, "stop").ok, true);       // right after the start
@@ -710,10 +792,10 @@ describe("start", () => {
     installArmed(r);
     r.env.TG_TEST_SETTLE_MS = "20000";          // longer than a stop used to wait
     r.env.TG_TEST_STOCK_AGE_MS = "300";
-    const logPath = join(r.dir, "data/vendor/tinkerglass/log/tinkerglass.log");
-    const log = () => read(r, "data/vendor/tinkerglass/log/tinkerglass.log");
+    const logPath = join(r.dir, "data/tinkerglass/log/tinkerglass.log");
+    const log = () => read(r, "data/tinkerglass/log/tinkerglass.log");
     for (const mode of ["start", "boot"] as const) {
-      const before = read(r, "data/vendor/tinkerglass/state/attempts").trim();
+      const before = read(r, "data/tinkerglass/state/attempts").trim();
       writeFileSync(logPath, "");
       const c = session(r, mode);
       await until(() => /the stock UI started 300 ms ago/.test(log()));
@@ -724,7 +806,7 @@ describe("start", () => {
       assert.match(log(), new RegExp(`${mode}: stop requested before the stock UI was stopped; it stays`));
       assert.equal(read(r, "ui.log"), "", "no modded UI started");
       assert.doesNotMatch(ctl(r), /ctl\.stop dji_glasses/, "the stock UI was never stopped");
-      assert.equal(read(r, "data/vendor/tinkerglass/state/attempts").trim(), before, "not counted as an attempt");
+      assert.equal(read(r, "data/tinkerglass/state/attempts").trim(), before, "not counted as an attempt");
       assert.equal((tgd(r, "status") as unknown as { session: { running: boolean } }).session.running, false);
     }
   });
@@ -753,9 +835,10 @@ describe("start", () => {
       await until(() => read(r, "ui.log").includes("start"));
       assert.equal(tgd(r, "power", what).ok, true);
       assert.equal(await exited(c), 0);
-      assert.match(read(r, "data/vendor/tinkerglass/log/tinkerglass.log"), line);
+      assert.match(read(r, "data/tinkerglass/log/tinkerglass.log"), line);
       assert.doesNotMatch(ctl(r), /ctl\.start dji_glasses\s*$/, "the UI stays for the shutdown");
-      assert.ok(!existsSync(join(r.dir, "data/vendor/tinkerglass/run/power.req")), "the request is consumed");
+      killUi(r, "the UI outlives its tgd (init's shutdown would end it)");
+      assert.ok(!existsSync(join(r.dir, "data/tinkerglass/run/power.req")), "the request is consumed");
     });
   }
 
@@ -764,12 +847,12 @@ describe("start", () => {
     tgd(r, "commit", stage(r));
     const c = session(r, "start");
     await until(() => read(r, "ui.log").includes("start"));
-    const req = join(r.dir, "data/vendor/tinkerglass/run/power.req");
+    const req = join(r.dir, "data/tinkerglass/run/power.req");
     writeFileSync(req, "off-anyway\n");
-    await until(() => read(r, "data/vendor/tinkerglass/log/tinkerglass.log").includes("ignoring invalid power request"));
+    await until(() => read(r, "data/tinkerglass/log/tinkerglass.log").includes("ignoring invalid power request"));
     assert.equal((tgd(r, "status") as unknown as { session: { running: boolean } }).session.running, true);
     assert.ok(!existsSync(req), "the invalid request is removed");
-    assert.doesNotMatch(read(r, "data/vendor/tinkerglass/log/tinkerglass.log"), /powering the goggles off|rebooting the goggles/);
+    assert.doesNotMatch(read(r, "data/tinkerglass/log/tinkerglass.log"), /powering the goggles off|rebooting the goggles/);
     assert.equal(tgd(r, "stop").ok, true);
     await exited(c);
   });
@@ -777,7 +860,7 @@ describe("start", () => {
   test("a stop request written before the session took its lock is stale", async () => {
     const r = makeRoot();
     tgd(r, "commit", stage(r));
-    writeFileSync(join(r.dir, "data/vendor/tinkerglass/run/stop.req"), "stop\n");
+    writeFileSync(join(r.dir, "data/tinkerglass/run/stop.req"), "stop\n");
     const c = session(r, "start");
     try {
       await until(() => read(r, "ui.log").includes("start"));
@@ -805,7 +888,7 @@ describe("start", () => {
     assert.equal(tgd(r, "stop").ok, true);
     await exited(c);
     assert.equal(await Promise.race([appExit.then(() => "gone"), sleep(1000).then(() => "running")]), "gone");
-    const log = read(r, "data/vendor/tinkerglass/log/tinkerglass.log");
+    const log = read(r, "data/tinkerglass/log/tinkerglass.log");
     assert.match(log, /stopping fake_app \(pid \d+\), started from the menu/);
     assert.doesNotMatch(log, /ignored SIGTERM/);
     assert.ok(log.indexOf("stopping fake_app") < log.indexOf("starting the stock UI"), "the app stops before the stock UI is back");
@@ -837,10 +920,10 @@ describe("start", () => {
     tgd(r, "commit", stage(r));
     assert.equal(tgd(r, "start", "--detach").ok, true);
     await until(() => read(r, "ui.log").includes("start"));
-    writeFileSync(join(r.dir, "data/vendor/tinkerglass/run/reload.req"), "settings\n");
+    writeFileSync(join(r.dir, "data/tinkerglass/run/reload.req"), "settings\n");
     await until(() => read(r, "ui.log").split("\n").filter((l) => l.startsWith("start")).length === 2);
-    assert.ok(!existsSync(join(r.dir, "data/vendor/tinkerglass/run/reload.req")), "request consumed");
-    assert.equal(read(r, "data/vendor/tinkerglass/state/last_crash"), "", "not a crash");
+    assert.ok(!existsSync(join(r.dir, "data/tinkerglass/run/reload.req")), "request consumed");
+    assert.equal(read(r, "data/tinkerglass/state/last_crash"), "", "not a crash");
     await until(() => (tgd(r, "status") as unknown as { session: { info: string | null } }).session.info?.includes("healthy=1") ?? false);
     assert.equal(tgd(r, "stop").ok, true);
   });
@@ -848,7 +931,7 @@ describe("start", () => {
   test("a healthy session forgets an earlier crash", async () => {
     const r = makeRoot();
     tgd(r, "commit", stage(r));
-    const crash = join(r.dir, "data/vendor/tinkerglass/state/last_crash");
+    const crash = join(r.dir, "data/tinkerglass/state/last_crash");
     writeFileSync(crash, "2026-01-01T00:00:00Z killed by signal 11; suspect=demo\n");
     const c = session(r, "start");
     await until(() => (tgd(r, "status") as unknown as { session: { info: string | null } }).session.info?.includes("healthy=1") ?? false);
@@ -870,7 +953,7 @@ describe("start", () => {
   test("log: NUL bytes from a power cut don't hide the lines after them", () => {
     const r = makeRoot();
     tgd(r, "commit", stage(r));
-    const f = join(r.dir, "data/vendor/tinkerglass/log/tinkerglass.log");
+    const f = join(r.dir, "data/tinkerglass/log/tinkerglass.log");
     writeFileSync(f, "a before\n\0\0\0\0b after\n", { flag: "a" });
     const log = String(tgd(r, "log", "-n", "1000").log);
     assert.match(log, /a before\nb after\n$/);
@@ -951,7 +1034,7 @@ describe("ram", () => {
     tgd(r, "commit", stage(r), "--ram");
     const before = remounts(r);
     rmSync(join(r.dir, "vendor/tinkerglass"), { recursive: true });   // like a reboot without the mount point
-    mkdirSync(join(r.dir, "data/vendor/tinkerglass/state"), { recursive: true });
+    mkdirSync(join(r.dir, "data/tinkerglass/state"), { recursive: true });
     assert.equal(tgd(r, "uninstall").ok, true);
     assert.equal(remounts(r), before);
   });
@@ -962,12 +1045,12 @@ describe("tree", () => {
 
   test("commit creates every data dir with the contract mode, also over dirs a umask-000 shell made", () => {
     const r = makeRoot();
-    mkdirSync(join(r.dir, "data/vendor/tinkerglass/log"), { recursive: true, mode: 0o777 });
-    chmodSync(join(r.dir, "data/vendor/tinkerglass"), 0o777);
-    chmodSync(join(r.dir, "data/vendor/tinkerglass/log"), 0o777);
+    mkdirSync(join(r.dir, "data/tinkerglass/log"), { recursive: true, mode: 0o777 });
+    chmodSync(join(r.dir, "data/tinkerglass"), 0o777);
+    chmodSync(join(r.dir, "data/tinkerglass/log"), 0o777);
     assert.equal(tgd(r, "commit", stage(r)).ok, true);
     for (const d of ["", "/config", "/data", "/state", "/log", "/run", "/run/demo", "/data/demo", "/run/display"])
-      assert.equal(mode(r, `data/vendor/tinkerglass${d}`), "771", d || "data_root");
+      assert.equal(mode(r, `data/tinkerglass${d}`), "771", d || "data_root");
     const cur = readlinkSync(join(r.dir, "vendor/tinkerglass/current"));
     for (const d of ["vendor/tinkerglass", `vendor/tinkerglass/${cur}`, `vendor/tinkerglass/${cur}/mods/demo`])
       assert.equal(mode(r, d), "755", d);
@@ -977,23 +1060,23 @@ describe("tree", () => {
   test("a session start repairs a deleted dir; status reports problems without fixing them", async () => {
     const r = makeRoot();
     tgd(r, "commit", stage(r));
-    rmSync(join(r.dir, "data/vendor/tinkerglass/log"), { recursive: true });
-    chmodSync(join(r.dir, "data/vendor/tinkerglass/config"), 0o777);
+    rmSync(join(r.dir, "data/tinkerglass/log"), { recursive: true });
+    chmodSync(join(r.dir, "data/tinkerglass/config"), 0o777);
     assert.match(String(tgd(r, "status").tree), /log missing/);
-    assert.ok(!existsSync(join(r.dir, "data/vendor/tinkerglass/log")), "status changes nothing");
+    assert.ok(!existsSync(join(r.dir, "data/tinkerglass/log")), "status changes nothing");
     const res = tgd(r, "start", "--detach");
     assert.equal(res.ok, true, JSON.stringify(res));
-    await until(() => existsSync(join(r.dir, "data/vendor/tinkerglass/log")));
-    assert.equal(mode(r, "data/vendor/tinkerglass/config"), "771");
+    await until(() => existsSync(join(r.dir, "data/tinkerglass/log")));
+    assert.equal(mode(r, "data/tinkerglass/config"), "771");
     tgd(r, "stop");
   });
 
   test("a symlink where a dir belongs is refused, not followed", () => {
     const r = makeRoot();
     tgd(r, "commit", stage(r));
-    rmSync(join(r.dir, "data/vendor/tinkerglass/log"), { recursive: true });
+    rmSync(join(r.dir, "data/tinkerglass/log"), { recursive: true });
     mkdirSync(join(r.dir, "elsewhere"));
-    symlinkSync(join(r.dir, "elsewhere"), join(r.dir, "data/vendor/tinkerglass/log"));
+    symlinkSync(join(r.dir, "elsewhere"), join(r.dir, "data/tinkerglass/log"));
     const res = tgd(r, "start");
     assert.equal(res.ok, false);
     assert.match(String(res.error), /not a directory \(symlink\)/);
@@ -1003,9 +1086,9 @@ describe("tree", () => {
   test("boot does not touch the tree when not armed", async () => {
     const r = makeRoot();
     tgd(r, "commit", stage(r));
-    rmSync(join(r.dir, "data/vendor/tinkerglass/log"), { recursive: true });
+    rmSync(join(r.dir, "data/tinkerglass/log"), { recursive: true });
     assert.equal(await exited(session(r, "boot")), 0);
-    assert.ok(!existsSync(join(r.dir, "data/vendor/tinkerglass/log")));
+    assert.ok(!existsSync(join(r.dir, "data/tinkerglass/log")));
   });
 });
 
@@ -1014,12 +1097,12 @@ describe("hub", () => {
   const hubStarts = (r: Root) => hubLog(r).filter((l) => l.startsWith("start"));
   const pidOf = (line: string) => Number(line.match(/pid=(\d+)/)![1]);
   const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
-  const tgLog = (r: Root) => read(r, "data/vendor/tinkerglass/log/tinkerglass.log");
+  const tgLog = (r: Root) => read(r, "data/tinkerglass/log/tinkerglass.log");
 
   test("starts with the session, after the UI, and stops with it", async () => {
     const r = makeRoot();
     assert.equal(tgd(r, "commit", stage(r, { hub: FAKE_HUB })).ok, true);
-    assert.ok(existsSync(join(r.dir, "data/vendor/tinkerglass/run/hub")), "its run dir comes from the index");
+    assert.ok(existsSync(join(r.dir, "data/tinkerglass/run/hub")), "its run dir comes from the index");
     const c = session(r, "start");
     await until(() => hubStarts(r).length === 1);
     assert.match(read(r, "ui.log"), /^start /);
@@ -1044,7 +1127,7 @@ describe("hub", () => {
       await until(() => hubStarts(r).length === 2);
       assert.match(tgLog(r), /hub killed by signal 9 after \d+ ms; restarting in 100 ms/);
       assert.equal(read(r, "ui.log").split("\n").filter((l) => l.startsWith("start")).length, 1, "one UI start");
-      assert.equal(read(r, "data/vendor/tinkerglass/state/last_crash"), "");
+      assert.equal(read(r, "data/tinkerglass/state/last_crash"), "");
     } finally {
       tgd(r, "stop");
       await exited(c);
@@ -1058,13 +1141,13 @@ describe("hub", () => {
     writeFileSync(join(r.dir, "hub.mode"), "crash");
     const c = session(r, "boot");
     try {
-      await until(() => read(r, "data/vendor/tinkerglass/state/last_boot").includes("ok"));
-      assert.equal(read(r, "data/vendor/tinkerglass/state/attempts").trim(), "0", "the boot counts as good");
+      await until(() => read(r, "data/tinkerglass/state/last_boot").includes("ok"));
+      assert.equal(read(r, "data/tinkerglass/state/attempts").trim(), "0", "the boot counts as good");
       await sleep(600);
       const n = hubStarts(r).length;
       assert.ok(n >= 3 && n <= 7, `${n} starts in ~2.5 s with 100, 200, 400, 800 ms between them`);
       assert.match(tgLog(r), /restarting in 800 ms/);
-      assert.equal(read(r, "data/vendor/tinkerglass/state/last_crash"), "");
+      assert.equal(read(r, "data/tinkerglass/state/last_crash"), "");
     } finally {
       tgd(r, "stop");
       await exited(c);
@@ -1078,14 +1161,14 @@ describe("hub", () => {
     r.env.TG_TEST_HUB_STOP_MS = "300";
     const c = session(r, "start");
     await until(() => hubStarts(r).length === 1);
-    await until(() => existsSync(join(r.dir, "data/vendor/tinkerglass/run/hub/imu_on")));
+    await until(() => existsSync(join(r.dir, "data/tinkerglass/run/hub/imu_on")));
     const pid = pidOf(hubStarts(r)[0]);
     assert.equal(tgd(r, "stop").ok, true);
     assert.equal(await exited(c), 0);
     assert.ok(!alive(pid), "killed");
     assert.match(tgLog(r), /hub did not stop in 300 ms, killed/);
     assert.ok(hubLog(r).includes("stopper -Z"), "the stopper ran");
-    assert.ok(!existsSync(join(r.dir, "data/vendor/tinkerglass/run/hub/imu_on")));
+    assert.ok(!existsSync(join(r.dir, "data/tinkerglass/run/hub/imu_on")));
     assert.match(ctl(r), /ctl\.start dji_glasses\n$/, "the stock UI is back");
   });
 

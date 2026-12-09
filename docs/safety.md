@@ -11,7 +11,7 @@ menu.
 
 | # | Invariant | Enforced by |
 |---|---|---|
-| I1 | We write only `/vendor/tinkerglass/**` (including the fixed `boot.rc`), `/data/vendor/tinkerglass/**`, and exactly the two boot-trigger files in `/cache/upgrade_test/`. No stock file is changed, so there is nothing to back up or restore. | `tgd commit` writes only below the version dir plus `boot.rc`; index paths are validated; `boot.c` writes only the trigger pair; tests |
+| I1 | We write only `/vendor/tinkerglass/**` (including the fixed `boot.rc`), `/data/tinkerglass/**` (and the removal of `/data/vendor/tinkerglass/**`, where versions up to 0.3.0 kept it), and exactly the two boot-trigger files in `/cache/upgrade_test/`. No stock file is changed, so there is nothing to back up or restore. | `tgd commit` writes only below the version dir plus `boot.rc`; index paths are validated; `boot.c` writes only the trigger pair; tests |
 | I2 | No code of ours runs in `init`, `dji_sys`, `dji_network`, `adbd`, `dji_upgrade`. | the loader does nothing outside `dji_glasses`; only `tgd` sets `LD_PRELOAD`, only for `dji_glasses`; apps get none; `core.display`'s `read`/`ioctl` interposers are inactive in any process where it was not initialised (`dji_glasses`' children may inherit `LD_PRELOAD`); the boot trigger is one fixed command line that runs in `start_dji_system`'s domain and only calls `setprop` |
 | I3 | Every failure of our code ends with the stock `dji_glasses` running. | `tgd` supervisor; tests |
 | I4 | Missing or unreadable state means "not armed" / "paused". | `tgd boot`; tests |
@@ -30,16 +30,18 @@ menu.
 |---|---|---|---|
 | 1 | `dji_glasses` crashes | nothing | restarted; 3 crashes in 120 s → stock menu |
 | 2 | the start never becomes healthy (35 s) | nothing | stock menu; the log names the suspected module |
-| 3 | 2 boots in a row that never ran stably: not healthy, a crash loop, a hang, power-cycling within 35 s, or anything that ends the boot within 2.5 min of a healthy start without an orderly shutdown (a kernel panic, a hard reset); a stop, reboot, power-off or update from a host never counts | nothing | boot start pauses until re-armed |
+| 3 | 2 boots in a row that never became healthy: not healthy, a crash loop, a hang, or anything that ends the boot within the 35 s before the health check (a power cut, a switch-off, a kernel panic); a stop, reboot, power-off or update from a host never counts | nothing | boot start pauses until re-armed |
 | 4 | tap BACK repeatedly from power-on until about 25 s in (the stock menu shows from ~10 s, `tgd boot` looks for BACK at ~17–20 s; under enforcing it sees key events, not a held key, since the policy blocks `EVIOCGKEY` and the keys have no autorepeat) | the goggles | stock menu for this boot |
 | 5 | the app: Stop, start at power-on off, Uninstall; `tg boot never` (the kill switch: no start at all, also refused from the host, until `tg boot on` or `off`) | PC/phone + USB | stock menu |
 
 **Health** = 35 s after start, the `dji_glasses` that `tgd` started is still running and the loader
 reports that every expected module initialised. Frames pushed by the UI are logged but not
-required: with the screens off (presence sensor) the UI may not render. A boot session stays counted as a boot attempt until it has run 150 s after the health check (2.5 min, shorter than DJI's 3-minute idle timeout; time asleep counts)
-(`boot_stable_s`), the unit shuts down in order (init's SIGTERM) or a host stops, reboots, switches off or updates it: a failure that shows only
-minutes later still moves the ladder (a kernel panic once followed a UI kill by about two
-minutes, see Known gaps).
+required: with the screens off (presence sensor) the UI may not render. A boot session counts
+as a boot attempt until it is healthy or a host stops, reboots, switches off or updates it. After
+the health check, everything `tgd` sees falls back by itself; what ends a boot with none of our
+code left to notice (a panic, a hang, a power cut) no longer moves the ladder. Such a failure
+(see Known gaps) would loop without pausing boot start, but each boot runs long enough to turn
+tinkerglass off on the goggles (the settings menu), from the app, or with BACK at power-on.
 
 **Suspect** = the module whose `tg_mod_init` was running when the process died (breadcrumb), else
 the library that contains the crash address (best effort, recorded by the loader's signal
@@ -99,12 +101,13 @@ until a host session (`tg arm`, `tg start`) plants it again. Safe, but boot star
 stops. Also: the unit once panicked (`hung_task`, the only panic in more than a hundred recorded
 boots) about two minutes after an install had restarted the UI twice within two seconds: DJI
 daemons hung in `optee_open_session` from 10 s after a stock `dji_glasses` was SIGKILLed 1.5 s
-into its start. Not reproduced, cause not proven. Hence the stable period above, and `tgd` never
-stops a `dji_glasses` (stock or ours) that started less than 15 s ago (`ui_settle_s`): it waits,
-except on an orderly power-off. In-process mods need the restart: `LD_PRELOAD` is read only at
-exec, and the trigger runs ~11 s after the stock UI started. If `tgd` itself dies after stopping
+into its start. Not reproduced, cause not proven. A panic that late in a boot does not pause
+boot start (see Health). `tgd` never stops a `dji_glasses` (stock or ours) that started less than
+15 s ago (`ui_settle_s`): it waits, except on an orderly power-off. In-process mods need the
+restart: `LD_PRELOAD` is read only at exec, and the trigger runs ~11 s after the stock UI started. If `tgd` itself dies after stopping
 the stock UI, nothing restarts the stock UI for that boot (the counter catches it on later
-boots); stop sessions with `tgd stop`, never `setprop ctl.stop tinkerglass` (init kills the whole
+boots when it happens before the health check; later, it is a failure none of our code is left to
+notice, see Health); stop sessions with `tgd stop`, never `setprop ctl.stop tinkerglass` (init kills the whole
 process group and the UI stays down until a restart). An rc failure can't loop the unit: the
 services are not `critical`, syntax errors are skipped, a missing or mislabeled `tgd` is simply
 not started. The one write that could stop a boot is damage to `/vendor` during an rw window
@@ -121,6 +124,7 @@ working there; nothing of tinkerglass is validated on them and boot start is off
 |---|---|
 | tgd install transaction, boot decisions, supervisor, fallback, RAM installs, directory tree | host tests (`device/runtime/tgd/test`, `host/core/test`) |
 | TS planner ↔ C index parser | host test |
+| Schema 3 platform / firmware compatibility gate | host-tested, including rejection before device operations; uses the build's fixed platform target, not device detection; **not yet validated** on hardware |
 | ADB enable over DUML (`tg adb`) | **validated on hardware** |
 | SELinux mode detection and the host's permissive switch (busybox `devmem`) | **validated on hardware** (while enforcing, reading the mode is denied: that denial is what "enforcing" looks like) |
 | `tgd boot`'s permissive switch (I8) | **validated on hardware** (a normal boot switches before the modded UI; a charger boot and a BACK-bypassed boot write nothing and stay enforcing); host-tested against a fake `/dev/mem` |
@@ -131,7 +135,7 @@ working there; nothing of tinkerglass is validated on them and boot start is off
 | Mods and host sessions in `dji_services` | **validated on hardware**, under enforcing (before sessions became permissive) |
 | Boot start: `ctl.loadrc` of the runtime rc, its `on property:` action, `tgd boot` in `dji_services` | **validated on hardware** (kill-switch boot; a boot that takes over the UI, 2026-12-06) |
 | `tg boot on\|off\|never` (the order of arm, disarm and the kill switch) | host-tested (`host/core/test/install.test.ts`, against the host `tgd`); **not yet validated** on hardware |
-| Labels persisting across a reboot, nothing starting by itself | **not yet tested** |
+| Labels persisting across a reboot, nothing starting by itself | the old tree in `/data/vendor` did **not** keep them on one unit (01.00.1600: relabeled to `vendor_data_file` at every boot, boot start fell back to the stock UI) but did on another 01.00.1600 unit (cause unknown); `/data/tinkerglass` keeps them: **validated on hardware** (01.00.1600, 2026-12-08: a 0.3.0 tree moved by the commit, then a power-cycle started the platform by itself) |
 | `tg reboot` / `tg shutdown` from a host session (hub, link and apps stop first; `sys.powerctl reboot`, or SysMode level 6 as the power button) | **validated on hardware** (2026-12-01): back on USB ~20 s after a reboot; switched off like the stock power-off (charger mode on USB), on again with a normal press. A kernel power-off (`sys.powerctl shutdown`) is not used: the power MCU then ignored the button until a 30 s press |
 | Reboot / power-off over the control link, the web app's only way (core.link's `power` writes the same `run/power.req` as `tgd power`) | host-tested (`device/core/link/test`); **not yet validated** on hardware |
 | Bypass key at boot | **validated on hardware** (BACK taps at power-on: stock menu for that boot; tested by hand, recorded 2026-12-01) |

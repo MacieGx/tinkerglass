@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack, type Component } from "svelte";
   import { app } from "#web/app.svelte.ts";
-  import { needsReload, parseConfig, type Manifest } from "#core/manifest.ts";
+  import { needsReload, parseConfig, type Manifest } from "#core/mod/manifest.ts";
   import Icon, { type IconName } from "./Icon.svelte";
 
   let { id, version, manifest, ondirty }: { id: string; version: string; manifest?: Manifest; ondirty?: (dirty: boolean) => void } = $props();
@@ -185,7 +185,7 @@
       <div class="stack tight details-body">
         {#if manifest.description}<p>{manifest.description}</p>{/if}
         {#if manifest.capabilities?.length}<p>Does: {manifest.capabilities.join(" · ")}</p>{/if}
-        {#if manifest.firmware}<p>Tested on firmware {manifest.firmware.join(", ")}</p>{/if}
+        {#if manifest.schema === 2 && manifest.firmware}<p>Tested on firmware {manifest.firmware.join(", ")}</p>{/if}
         {#if manifest.links?.source}<p><a href={manifest.links.source}>Source code</a></p>{/if}
       </div>
     </details>
