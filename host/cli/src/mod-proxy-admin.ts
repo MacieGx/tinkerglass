@@ -7,6 +7,7 @@ import { GITHUB_HOST } from "../../proxy/src/forge.ts";
 import { MOD, register, type Args, type Command, type Out } from "./registry.ts";
 
 const KEY_TTL_SECONDS = 60;
+const ADMIN_REQUEST_TIMEOUT_MS = 60_000;
 const SEGMENT = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$/;
 const MOD_ID = /^[a-z][a-z0-9_]{1,31}$/;
 const DIGEST = /^[0-9a-f]{64}$/;
@@ -80,6 +81,7 @@ async function requestProxy(url: string, method: "POST" | "DELETE", token: strin
       authorization: `Bearer ${token}`,
       ...(body === undefined ? {} : { "content-type": "application/json" }),
     },
+    signal: AbortSignal.timeout(ADMIN_REQUEST_TIMEOUT_MS),
     ...(body === undefined ? {} : { body }),
   });
   const text = await response.text();

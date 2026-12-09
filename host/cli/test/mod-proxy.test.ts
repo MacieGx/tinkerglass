@@ -82,6 +82,7 @@ test("proxy admin commands use scoped JWTs and send matching requests", async ()
   writeFileSync(keyPath, privateKey, { mode: 0o600 });
   writeFileSync(bundlePath, JSON.stringify({ bundle: true }));
   const requests: { method?: string; url?: string; authorization?: string; body: string }[] = [];
+  const originalFetch = globalThis.fetch;
   const server = createServer((req, res) => {
     let body = "";
     req.setEncoding("utf8");
@@ -98,6 +99,10 @@ test("proxy admin commands use scoped JWTs and send matching requests", async ()
     });
   });
   try {
+    globalThis.fetch = (input, init) => {
+      assert.ok(init?.signal instanceof AbortSignal, "admin requests have a deadline");
+      return originalFetch(input, init);
+    };
     server.listen(0, "127.0.0.1");
     await once(server, "listening");
     const address = server.address() as AddressInfo;
@@ -171,6 +176,7 @@ test("proxy admin commands use scoped JWTs and send matching requests", async ()
     assert.equal(JSON.parse(stdout).ok, true);
     assert.equal(requests[8]?.url, "/mounted/repos/github.com/owner/repo");
   } finally {
+    globalThis.fetch = originalFetch;
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
     rmSync(dir, { recursive: true, force: true });
   }
