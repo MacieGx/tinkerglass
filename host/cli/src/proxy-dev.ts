@@ -2,13 +2,14 @@ import { resolve } from "node:path";
 import type { Plugin } from "vite";
 import { serveProxy, type RunningProxy } from "../../proxy/src/server.ts";
 
+/** Starts a local mod proxy with the dev server when TG_MOD_PROXY_LOCAL=1 (`./tg web --local-proxy`). */
 export function modProxy(): Plugin {
   let running: RunningProxy | undefined;
   return {
     name: "tinkerglass-mod-proxy",
     apply: "serve",
     configureServer(server) {
-      if (process.env.TG_MOD_PROXY_DISABLED === "1") return;
+      if (process.env.TG_MOD_PROXY_LOCAL !== "1") return;
       const port = Number(process.env.TG_MOD_PROXY_PORT ?? "8787");
       if (!Number.isInteger(port) || port < 0 || port > 65535)
         throw new Error("invalid TG_MOD_PROXY_PORT");

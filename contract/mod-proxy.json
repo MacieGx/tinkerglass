@@ -1,5 +1,6 @@
 {
-  "$comment": "Non-device mod proxy limits consumed by host/proxy.",
+  "$comment": "Mod proxy values: the public proxy the web app uses by default (./tg web), limits consumed by host/proxy.",
+  "public_url": "https://api.tinkerglass.org",
   "limits": {
     "attestation_bundles": 100,
     "attestation_bundle_bytes": 1048576
