@@ -446,6 +446,12 @@ describe("commit", () => {
     assert.equal(s.vendor_ro, true);
   });
 
+  test("skips an index line of spaces as it skips an empty one", () => {
+    const r = makeRoot();
+    const res = tgd(r, "commit", stage(r, { extra: ["   "] }));
+    assert.equal(res.ok, true, String(res.error));
+  });
+
   test("refuses an index built for a different SDK version", () => {
     const r = makeRoot();
     const res = tgd(r, "commit", stage(r, { sdk: "1.1.0" }));
