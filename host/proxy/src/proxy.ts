@@ -103,6 +103,7 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
   if (env.TG_PROXY_TOKEN_GITHUB_COM || env.GITHUB_TOKEN)
     log("warning: forge tokens configured; releases they can read may be exposed to anyone who can reach this unauthenticated proxy");
   const flights = new Map<string, Promise<unknown>>();
+  const lookupVersions = new Map<string, number>();
   let closed = false;
 
   function flight<T>(key: string, run: () => Promise<T>): Promise<T> {
@@ -111,6 +112,10 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
     const promise = run().finally(() => flights.delete(key));
     flights.set(key, promise);
     return promise;
+  }
+
+  function invalidateLookups(digests: Iterable<string>) {
+    for (const digest of digests) lookupVersions.set(digest, (lookupVersions.get(digest) ?? 0) + 1);
   }
 
   function makeRef(host: string, segments: string[]): Ref {
@@ -142,9 +147,11 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
 
   async function lookup(ref: Ref, digest: string): Promise<void> {
     // GitHub scopes attestations to a repository, so the same bytes elsewhere need a lookup of their own
-    await flight(`a:${ref.key}:${digest}`, async () => {
+    const version = lookupVersions.get(digest) ?? 0;
+    await flight(`a:${ref.key}:${digest}:${version}`, async () => {
       try {
         const found = (await ref.forge.attestations(ref.path, digest)).map((b) => parseAttestationBundle(b, digest));
+        if ((lookupVersions.get(digest) ?? 0) !== version) return;
         const items = new Map<string, string>();
         for (const b of found) items.set(bundleId(b), canonicalJson(b));
         const known = new Set(store.bundleIds(digest));
@@ -153,6 +160,7 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
         if (fresh.length) store.addBundles(digest, fresh);
         store.setCheck(digest, iso(), null);
       } catch (error) {
+        if ((lookupVersions.get(digest) ?? 0) !== version) return;
         const message = error instanceof Error ? error.message : String(error);
         log(`attestations ${ref.key} ${digest}: ${message}`);
         store.setCheck(digest, iso(), message);
@@ -347,7 +355,9 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
           if (!bearer(request, CACHE_DELETE_SCOPE)) throw new ProxyError(401, "invalid admin token");
           const tag = checkTag(tail[1]);
           const ref = makeRef(host, rest.slice(0, dash));
+          const digests = store.release(ref.key, tag).map((row) => row.sha256);
           if (!store.deleteRelease(ref.key, tag)) throw new ProxyError(404, "release not found");
+          invalidateLookups(digests);
           return deletedResponse();
         }
         allow(request, ["POST"]);
@@ -365,7 +375,9 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
         const ref = makeRef(host, rest.slice(0, dash));
         if (adminPublicKey === undefined) throw new ProxyError(404, "admin operations are disabled");
         if (!bearer(request, CACHE_DELETE_SCOPE)) throw new ProxyError(401, "invalid admin token");
+        const digests = store.release(ref.key, tag).filter((row) => row.mod_id === tail[3]).map((row) => row.sha256);
         if (!store.deleteMod(ref.key, tag, tail[3])) throw new ProxyError(404, "mod not found");
+        invalidateLookups(digests);
         return deletedResponse();
       }
       if (tail.length === 6 && tail[0] === "releases" && tail[2] === "mods" && tail[4] === "variants") {
@@ -377,6 +389,7 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
         if (adminPublicKey === undefined) throw new ProxyError(404, "admin operations are disabled");
         if (!bearer(request, CACHE_DELETE_SCOPE)) throw new ProxyError(401, "invalid admin token");
         if (!store.deleteVariant(ref.key, tag, tail[3], tail[5])) throw new ProxyError(404, "mod variant not found");
+        invalidateLookups([tail[5]]);
         return deletedResponse();
       }
       if (tail.length === 1 && tail[0] === "stars") {
@@ -430,7 +443,9 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
     if (request.method === "DELETE") {
       if (adminPublicKey === undefined) throw new ProxyError(404, "admin operations are disabled");
       if (!bearer(request, CACHE_DELETE_SCOPE)) throw new ProxyError(401, "invalid admin token");
+      const digests = store.releases(ref.key).map((row) => row.sha256);
       if (!store.deleteRepo(ref.key)) throw new ProxyError(404, "repository not found");
+      invalidateLookups(digests);
       return deletedResponse();
     }
     allow(request, ["GET"]);
@@ -453,6 +468,7 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
       throw new ProxyError(404, "mod variant not found");
     if (request.method === "DELETE") {
       store.deleteAttestations(digest);
+      invalidateLookups([digest]);
       return deletedResponse();
     }
     if (request.method === "GET") {

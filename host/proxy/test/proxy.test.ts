@@ -1524,6 +1524,47 @@ test("fresh announcements query attestations once", async () => {
   } finally { await h.done(); }
 });
 
+test("a stale attestation lookup cannot restore a cleared digest", async () => {
+  const zip = await archive("1.0.0");
+  const digest = await sha256Hex(zip);
+  const releases = { "owner/any-name": [{ tag: "v1.0.0", id: 1, assetId: 11, zip }] };
+  const gh = github(releases);
+  let entered!: () => void, release!: () => void;
+  const started = new Promise<void>((resolve) => { entered = resolve; });
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  let delayed = false;
+  const oldBundle = bundle(digest, "old");
+  const newBundle = bundle(digest, "new");
+  gh.state.attestations.push(oldBundle);
+  const h = await harness(releases, {
+    config: { adminPublicKey: ADMIN_PUBLIC_KEY },
+    fetch: async (input, init) => {
+      const response = await gh.fetcher(input, init);
+      if (!delayed && String(input).includes(`/attestations/sha256:${digest}`)) {
+        delayed = true;
+        entered();
+        await gate;
+      }
+      return response;
+    },
+  });
+  try {
+    const stale = h.call(`${REPO}/-/releases/v1.0.0`, { method: "POST" });
+    await within(started, "the first attestation lookup started");
+    assert.equal((await h.call(attestations(digest), { method: "DELETE",
+      headers: { authorization: `Bearer ${DELETE_TOKEN}` } })).status, 204);
+    gh.state.attestations = [newBundle];
+
+    assert.equal((await h.call(`${REPO}/-/releases/v1.0.0`, { method: "POST" })).status, 200);
+    const afterFresh = await h.call(attestations(digest));
+    assert.deepEqual((await afterFresh.json() as { bundles: unknown[] }).bundles, [newBundle]);
+    release();
+    assert.equal((await stale).status, 200);
+    const afterStale = await h.call(attestations(digest));
+    assert.deepEqual((await afterStale.json() as { bundles: unknown[] }).bundles, [newBundle]);
+  } finally { release(); await h.done(); }
+});
+
 test("attestation lookups for the same bytes in two repositories both run", async () => {
   const zip = await archive("1.0.0");
   const releases = {
