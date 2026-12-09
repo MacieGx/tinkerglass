@@ -46,11 +46,14 @@ export class Store {
         CREATE TABLE IF NOT EXISTS release_pins (
           mod TEXT NOT NULL, tag TEXT NOT NULL, release_id INTEGER NOT NULL, asset_id INTEGER NOT NULL,
           sha256 TEXT NOT NULL, size INTEGER NOT NULL, PRIMARY KEY (mod, tag, asset_id));
+        CREATE TABLE IF NOT EXISTS pending_blob_cleanup (
+          mod TEXT NOT NULL, tag TEXT NOT NULL, mod_id TEXT NOT NULL, sha256 TEXT NOT NULL,
+          PRIMARY KEY (mod, tag, mod_id, sha256));
         CREATE TABLE IF NOT EXISTS bundles (digest TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY (digest, id));
         CREATE TABLE IF NOT EXISTS checks (digest TEXT PRIMARY KEY, checked_at TEXT NOT NULL, error TEXT);
       `);
       let currentVersion = (this.db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
-      if (currentVersion > 4) throw new Error(`unsupported proxy database version ${currentVersion}`);
+      if (currentVersion > 5) throw new Error(`unsupported proxy database version ${currentVersion}`);
       if (currentVersion < 2) {
         const columns = this.db.prepare("PRAGMA table_info(releases)").all() as unknown as { name: string }[];
         if (!columns.some((column) => column.name === "mod_id")) {
@@ -96,6 +99,10 @@ export class Store {
         this.db.exec(`INSERT OR IGNORE INTO release_pins (mod, tag, release_id, asset_id, sha256, size)
           SELECT mod, tag, release_id, asset_id, sha256, size FROM releases`);
         this.db.exec("PRAGMA user_version = 4");
+        currentVersion = 4;
+      }
+      if (currentVersion < 5) {
+        this.db.exec("PRAGMA user_version = 5");
       }
       this.db.exec("COMMIT");
     } catch (error) {
@@ -207,13 +214,13 @@ export class Store {
 
   private deleteCached(where: string, values: (string | number)[], repoKey?: string): boolean {
     this.db.exec("BEGIN IMMEDIATE");
-    let digests: string[];
     try {
-      const rows = this.db.prepare(`SELECT mod, tag, sha256 FROM releases WHERE ${where}`).all(...values) as unknown as
-        { mod: string; tag: string; sha256: string }[];
+      const rows = this.db.prepare(`SELECT mod, tag, mod_id, sha256 FROM releases WHERE ${where}`).all(...values) as unknown as
+        { mod: string; tag: string; mod_id: string; sha256: string }[];
+      const pending = this.db.prepare(`SELECT 1 FROM pending_blob_cleanup WHERE ${where}`).all(...values);
       const repoExists = repoKey !== undefined &&
         this.db.prepare("SELECT 1 FROM mods WHERE key = ?").get(repoKey) !== undefined;
-      if (!rows.length && !repoExists) {
+      if (!rows.length && !repoExists && !pending.length) {
         this.db.exec("ROLLBACK");
         return false;
       }
@@ -222,36 +229,53 @@ export class Store {
         this.db.prepare(`DELETE FROM release_pins WHERE mod = ? AND tag = ?
           AND NOT EXISTS (SELECT 1 FROM releases WHERE mod = ? AND tag = ?)`)
           .run(mod, tag, mod, tag);
+      for (const row of new Map(rows.map((r) => [r.sha256, r])).values()) {
+        if (!this.db.prepare("SELECT 1 FROM releases WHERE sha256 = ? LIMIT 1").get(row.sha256))
+          this.db.prepare(`INSERT OR IGNORE INTO pending_blob_cleanup (mod, tag, mod_id, sha256)
+            VALUES (?, ?, ?, ?)`).run(row.mod, row.tag, row.mod_id, row.sha256);
+      }
       if (repoKey !== undefined) this.db.prepare("DELETE FROM mods WHERE key = ?").run(repoKey);
       this.db.exec("COMMIT");
-      digests = [...new Set(rows.map((row) => row.sha256))];
     } catch (error) {
       this.db.exec("ROLLBACK");
       throw error;
     }
-    for (const digest of digests) this.removeDigestIfUnreferenced(digest);
+    this.cleanupPending(where, values);
     return true;
   }
 
-  private removeDigestIfUnreferenced(digest: string) {
-    this.db.exec("BEGIN IMMEDIATE");
-    let ids: string[];
-    try {
-      if (this.db.prepare("SELECT 1 FROM releases WHERE sha256 = ? LIMIT 1").get(digest)) {
+  private cleanupPending(where: string, values: (string | number)[]) {
+    const pending = this.db.prepare(`SELECT mod, tag, mod_id, sha256
+      FROM pending_blob_cleanup WHERE ${where}`).all(...values) as unknown as
+      { mod: string; tag: string; mod_id: string; sha256: string }[];
+    for (const item of pending) {
+      this.db.exec("BEGIN IMMEDIATE");
+      try {
+        if (this.db.prepare("SELECT 1 FROM releases WHERE sha256 = ? LIMIT 1").get(item.sha256)) {
+          this.db.prepare(`DELETE FROM pending_blob_cleanup
+            WHERE mod = ? AND tag = ? AND mod_id = ? AND sha256 = ?`)
+            .run(item.mod, item.tag, item.mod_id, item.sha256);
+          this.db.exec("COMMIT");
+          continue;
+        }
+        const ids = this.bundleIds(item.sha256);
+        rmSync(join(this.dir, "sha256", item.sha256), { force: true });
+        this.db.prepare("DELETE FROM bundles WHERE digest = ?").run(item.sha256);
+        this.db.prepare("DELETE FROM checks WHERE digest = ?").run(item.sha256);
+        for (const id of ids) {
+          if (!this.db.prepare("SELECT 1 FROM bundles WHERE id = ? LIMIT 1").get(id))
+            rmSync(join(this.dir, "bundles", id), { force: true });
+        }
+        this.db.prepare(`DELETE FROM pending_blob_cleanup
+          WHERE mod = ? AND tag = ? AND mod_id = ? AND sha256 = ?`)
+          .run(item.mod, item.tag, item.mod_id, item.sha256);
+        this.db.exec("COMMIT");
+        this.verifiedBlobs.delete(item.sha256);
+      } catch (error) {
         this.db.exec("ROLLBACK");
-        return;
+        throw error;
       }
-      ids = this.bundleIds(digest);
-      this.db.prepare("DELETE FROM bundles WHERE digest = ?").run(digest);
-      this.db.prepare("DELETE FROM checks WHERE digest = ?").run(digest);
-      this.db.exec("COMMIT");
-    } catch (error) {
-      this.db.exec("ROLLBACK");
-      throw error;
     }
-    this.verifiedBlobs.delete(digest);
-    rmSync(join(this.dir, "sha256", digest), { force: true });
-    this.removeUnreferencedBundles(ids);
   }
 
   private removeUnreferencedBundles(ids: string[]) {

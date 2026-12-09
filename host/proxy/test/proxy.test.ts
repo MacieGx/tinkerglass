@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { generateKeyPairSync, sign } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { open } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -808,6 +808,28 @@ test("JWT-protected deletes cascade and retain digest data while shared", async 
   } finally { await h.done(); }
 });
 
+test("failed archive cleanup remains retryable after metadata deletion", async () => {
+  const zip = await archive("1.0.0");
+  const digest = await sha256Hex(zip);
+  const h = await harness({ "owner/any-name": [{ tag: "v1.0.0", id: 1, assetId: 11, zip }] },
+    { config: { adminPublicKey: ADMIN_PUBLIC_KEY } });
+  const path = `${REPO}/-/releases/v1.0.0/mods/alpha/variants/${digest}`;
+  const blob = join(h.dir, "sha256", digest);
+  try {
+    assert.equal((await h.call(`${REPO}/-/releases/v1.0.0`, { method: "POST" })).status, 200);
+    rmSync(blob);
+    mkdirSync(blob);
+    const failed = await h.call(path, { method: "DELETE", headers: { authorization: `Bearer ${DELETE_TOKEN}` } });
+    assert.equal(failed.status, 500);
+    assert.equal((await h.call(`${REPO}/-/releases/v1.0.0/mods`)).status, 404);
+
+    rmSync(blob, { recursive: true });
+    const retried = await h.call(path, { method: "DELETE", headers: { authorization: `Bearer ${DELETE_TOKEN}` } });
+    assert.equal(retried.status, 204);
+    assert.ok(!existsSync(blob));
+  } finally { await h.done(); }
+});
+
 test("attestation uploads recheck variant and yank eligibility after reading the body", async () => {
   const zip = await archive("1.0.0");
   const digest = await sha256Hex(zip);
@@ -912,7 +934,7 @@ test("migrates legacy cache metadata and rolls back invalid manifests", async ()
         const columns = migrated.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
         assert.ok(!columns.some(({ name }) => name === "first_seen" || name === "last_seen"), table);
       }
-      assert.equal((migrated.prepare("PRAGMA user_version").get() as { user_version: number }).user_version, 4);
+      assert.equal((migrated.prepare("PRAGMA user_version").get() as { user_version: number }).user_version, 5);
       assert.equal((migrated.prepare("SELECT COUNT(*) AS count FROM release_pins").get() as { count: number }).count, 1);
       assert.equal((migrated.prepare("SELECT yanked FROM releases").get() as { yanked: string | null }).yanked, null);
     } finally { migrated.close(); }
@@ -961,7 +983,7 @@ test("concurrent proxy starts recheck migration state after acquiring the lock",
     await Promise.all([first, second]);
     const migrated = new Store(dir);
     try {
-      assert.equal((migrated.db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version, 4);
+      assert.equal((migrated.db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version, 5);
       assert.equal((migrated.db.prepare("SELECT COUNT(*) AS count FROM releases").get() as { count: number }).count, 1000);
     } finally { migrated.close(); }
   } finally { rmSync(dir, { recursive: true, force: true }); }
@@ -994,7 +1016,7 @@ test("removes timestamps from current proxy databases without losing cached data
         const columns = store.db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
         assert.ok(!columns.some(({ name }) => name === "first_seen" || name === "last_seen"), table);
       }
-      assert.equal((store.db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version, 4);
+      assert.equal((store.db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version, 5);
       assert.equal(store.release("github.com/a/b", "v1.0.0")[0].yanked, null);
     } finally { store.close(); }
   } finally { rmSync(dir, { recursive: true, force: true }); }
