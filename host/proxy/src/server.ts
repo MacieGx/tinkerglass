@@ -34,6 +34,7 @@ export async function serveProxy(options: ServeOptions = {}): Promise<RunningPro
       const response = await proxy.handle(new Request(url, {
         method: req.method, headers, signal: abort.signal, ...(body ? { body, duplex: "half" } : {}),
       } as RequestInit), remoteAddress);
+      if (response.status === 413 && !req.complete) res.setHeader("connection", "close");
       res.writeHead(response.status, Object.fromEntries(response.headers));
       if (req.method === "HEAD" || !response.body) res.end();
       else await pipeline(Readable.fromWeb(response.body as NodeReadableStream<Uint8Array<ArrayBuffer>>), res, { signal: abort.signal });

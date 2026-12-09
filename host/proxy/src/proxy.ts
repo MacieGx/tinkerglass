@@ -79,7 +79,7 @@ async function readLimited(request: Request, max: number): Promise<Uint8Array> {
     const { value, done } = await reader.read();
     if (done) break;
     size += value.length;
-    if (size > max) { await reader.cancel(); throw new ProxyError(413, "request body too large"); }
+    if (size > max) { reader.releaseLock(); throw new ProxyError(413, "request body too large"); }
     chunks.push(value);
   }
   return Buffer.concat(chunks);

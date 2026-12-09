@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { generateKeyPairSync, sign } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { request as httpRequest } from "node:http";
 import { open } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1780,6 +1781,42 @@ test("server answers over HTTP and shuts down", async () => {
     assert.deepEqual(await res.json(), { status: "ok" });
     assert.equal((await fetch(`http://127.0.0.1:${running.port}/health`)).status, 404);
   } finally { await running.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("server sends 413 before an oversized request body finishes", async () => {
+  const zip = await archive("1.0.0");
+  const digest = await sha256Hex(zip);
+  const h = await harness({ "owner/any-name": [{ tag: "v1.0.0", id: 1, assetId: 11, zip }] },
+    { config: { adminPublicKey: ADMIN_PUBLIC_KEY } });
+  const token = createAdminToken(ADMIN_PRIVATE_KEY, Date.now(), 300, [YANKS_WRITE_SCOPE]);
+  let running: Awaited<ReturnType<typeof serveProxy>> | undefined;
+  let client: ReturnType<typeof httpRequest> | undefined;
+  try {
+    assert.equal((await h.call(`${REPO}/-/releases/v1.0.0`, { method: "POST" })).status, 200);
+    await h.proxy.close();
+    running = await serveProxy({ dir: h.dir, port: 0, refresh: false, env: {},
+      config: { adminPublicKey: ADMIN_PUBLIC_KEY }, log: () => {} });
+    const response = await within(new Promise<{ status: number; body: string }>((resolve, reject) => {
+      client = httpRequest({
+        hostname: "127.0.0.1", port: running!.port,
+        path: yankRoute(digest), method: "POST",
+        headers: { authorization: `Bearer ${token}` },
+      }, (res) => {
+        let body = "";
+        res.setEncoding("utf8");
+        res.on("data", (chunk: string) => { body += chunk; });
+        res.on("end", () => resolve({ status: res.statusCode ?? 0, body }));
+      });
+      client.on("error", reject);
+      client.write(JSON.stringify({ reason: "x".repeat(4096) }));
+    }), "streamed oversized request rejection");
+    assert.equal(response.status, 413);
+    assert.match(response.body, /request body too large/);
+  } finally {
+    client?.destroy();
+    await running?.close();
+    await h.done();
+  }
 });
 
 test("closing the proxy lets running handlers finish before it closes the store", async () => {
