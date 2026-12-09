@@ -1,16 +1,22 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import proxyContract from "../../../contract/mod-proxy.json" with { type: "json" };
 import {
-  CACHE_DELETE_SCOPE, YANKS_WRITE_SCOPE, readAdminPublicKey, verifyAdminToken,
+  ATTESTATIONS_WRITE_SCOPE, CACHE_DELETE_SCOPE, createAdminToken, YANKS_WRITE_SCOPE,
+  readAdminPublicKey, verifyAdminToken,
 } from "../../proxy/src/admin-auth.ts";
 import { modProxy } from "../src/proxy-dev.ts";
+import "../src/mod-proxy-admin.ts";
+import { commands, type Args } from "../src/registry.ts";
 import { setProxyEnv } from "../src/web.ts";
 
 const cli = fileURLToPath(new URL("../src/main.ts", import.meta.url));
@@ -19,6 +25,9 @@ test("tg mod proxy is registered and validates its options", () => {
   const help = spawnSync(process.execPath, [cli, "help"], { encoding: "utf8" });
   assert.equal(help.status, 0, help.stderr);
   assert.match(help.stdout, /tg mod proxy/);
+  assert.match(help.stdout, /tg mod proxy yank add/);
+  assert.match(help.stdout, /tg mod proxy attestation remove/);
+  assert.match(help.stdout, /tg mod proxy drop variant/);
   assert.match(help.stdout, /\$XDG_CACHE_HOME\/tinkerglass\/mods if absolute, otherwise ~\/\.cache\/tinkerglass\/mods/);
   const invalid = spawnSync(process.execPath, [cli, "mod", "proxy", "--unexpected", "--json"], { encoding: "utf8" });
   assert.equal(invalid.status, 1, invalid.stderr);
@@ -61,6 +70,110 @@ test("tg mod proxy token creates a one-hour Ed25519 JWT", () => {
     assert.ok(verifyAdminToken(yankResponse.token, publicKeyObject, Date.now(), YANKS_WRITE_SCOPE));
     assert.ok(!verifyAdminToken(yankResponse.token, publicKeyObject));
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("proxy admin commands use scoped JWTs and send matching requests", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "tg-proxy-admin-"));
+  const keys = generateKeyPairSync("ed25519");
+  const privateKey = keys.privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+  const publicKey = keys.publicKey.export({ type: "spki", format: "pem" }).toString();
+  const keyPath = join(dir, "admin-private.pem");
+  const bundlePath = join(dir, "bundle.json");
+  writeFileSync(keyPath, privateKey, { mode: 0o600 });
+  writeFileSync(bundlePath, JSON.stringify({ bundle: true }));
+  const requests: { method?: string; url?: string; authorization?: string; body: string }[] = [];
+  const server = createServer((req, res) => {
+    let body = "";
+    req.setEncoding("utf8");
+    req.on("data", (chunk: string) => { body += chunk; });
+    req.on("end", () => {
+      requests.push({ method: req.method, url: req.url, authorization: req.headers.authorization, body });
+      if (req.method === "POST") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ ok: true }));
+      } else {
+        res.writeHead(204);
+        res.end();
+      }
+    });
+  });
+  try {
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const address = server.address() as AddressInfo;
+    const url = `http://127.0.0.1:${address.port}/mounted/`;
+    const publicKeyObject = readAdminPublicKey(publicKey);
+    const sha256 = "a".repeat(64);
+    const shared = {
+      url, repo: "owner/repo", tag: "v1.2.3", mod: "example", sha256,
+    };
+    const invoke = async (name: string, flags: Record<string, string | true>) => {
+      const command = commands[name];
+      assert.ok(command, `missing CLI command: ${name}`);
+      const args: Args = { cmd: name, pos: [], flags: new Map(Object.entries(flags)), json: true };
+      assert.equal(await command.run(args, () => {}), 0);
+    };
+    const verifyScope = (index: number, scope: typeof ATTESTATIONS_WRITE_SCOPE | typeof CACHE_DELETE_SCOPE | typeof YANKS_WRITE_SCOPE) => {
+      const token = requests[index]?.authorization?.replace(/^Bearer /, "");
+      assert.ok(token);
+      assert.ok(verifyAdminToken(token, publicKeyObject, Date.now(), scope));
+    };
+
+    await invoke("mod proxy yank add", { ...shared, key: keyPath, reason: "superseded" });
+    assert.equal(requests[0]?.method, "POST");
+    assert.equal(requests[0]?.url, `/mounted/repos/github.com/owner/repo/-/releases/v1.2.3/mods/example/variants/${sha256}/yank`);
+    assert.deepEqual(JSON.parse(requests[0]?.body ?? ""), { reason: "superseded" });
+    verifyScope(0, YANKS_WRITE_SCOPE);
+
+    const yanksToken = createAdminToken(privateKey, Date.now(), 300, [YANKS_WRITE_SCOPE]);
+    await invoke("mod proxy yank remove", { ...shared, token: yanksToken });
+    assert.equal(requests[1]?.method, "DELETE");
+    assert.equal(requests[1]?.url, `/mounted/repos/github.com/owner/repo/-/releases/v1.2.3/mods/example/variants/${sha256}/yank`);
+    verifyScope(1, YANKS_WRITE_SCOPE);
+
+    const attestationToken = createAdminToken(privateKey, Date.now(), 300, [ATTESTATIONS_WRITE_SCOPE]);
+    await invoke("mod proxy attestation add", { ...shared, token: attestationToken, bundle: bundlePath });
+    assert.equal(requests[2]?.method, "POST");
+    assert.deepEqual(JSON.parse(requests[2]?.body ?? ""), { bundle: true });
+    verifyScope(2, ATTESTATIONS_WRITE_SCOPE);
+
+    await invoke("mod proxy attestation remove", { ...shared, key: keyPath });
+    assert.equal(requests[3]?.method, "DELETE");
+    assert.equal(requests[3]?.url, `/mounted/repos/github.com/owner/repo/-/releases/v1.2.3/mods/example/variants/${sha256}/attestations`);
+    verifyScope(3, CACHE_DELETE_SCOPE);
+
+    const deleteToken = createAdminToken(privateKey, Date.now(), 300, [CACHE_DELETE_SCOPE]);
+    await invoke("mod proxy drop repo", { url, repo: "owner/repo", token: deleteToken });
+    await invoke("mod proxy drop release", { url, repo: "owner/repo", tag: "v1.2.3", key: keyPath });
+    await invoke("mod proxy drop mod", { url, repo: "owner/repo", tag: "v1.2.3", mod: "example", token: deleteToken });
+    await invoke("mod proxy drop variant", { ...shared, key: keyPath });
+    assert.deepEqual(requests.slice(4).map(({ method, url: path }) => [method, path]), [
+      ["DELETE", "/mounted/repos/github.com/owner/repo"],
+      ["DELETE", "/mounted/repos/github.com/owner/repo/-/releases/v1.2.3"],
+      ["DELETE", "/mounted/repos/github.com/owner/repo/-/releases/v1.2.3/mods/example"],
+      ["DELETE", `/mounted/repos/github.com/owner/repo/-/releases/v1.2.3/mods/example/variants/${sha256}`],
+    ]);
+    verifyScope(4, CACHE_DELETE_SCOPE);
+    verifyScope(5, CACHE_DELETE_SCOPE);
+    verifyScope(6, CACHE_DELETE_SCOPE);
+    verifyScope(7, CACHE_DELETE_SCOPE);
+
+    const child = spawn(process.execPath, [
+      cli, "mod", "proxy", "drop", "repo", `--url=${url}`, `--token=${deleteToken}`,
+      "--repo=owner/repo", "--json",
+    ], { stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.setEncoding("utf8").on("data", (chunk: string) => { stdout += chunk; });
+    child.stderr.setEncoding("utf8").on("data", (chunk: string) => { stderr += chunk; });
+    const [code] = await once(child, "close") as [number | null];
+    assert.equal(code, 0, stderr);
+    assert.equal(JSON.parse(stdout).ok, true);
+    assert.equal(requests[8]?.url, "/mounted/repos/github.com/owner/repo");
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("tg web uses the public proxy unless --local-proxy asks for one", () => {

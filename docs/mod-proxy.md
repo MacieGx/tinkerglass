@@ -226,6 +226,32 @@ the digest. Deleting attestations clears every bundle and lookup status for that
 Treat the printed token as a secret. Never copy the private key to the proxy. Remove legacy `uploadToken` and
 `TG_PROXY_UPLOAD_TOKEN` settings; the old config key is rejected and the old environment variable now fails proxy startup.
 
+The CLI can run every admin operation directly using either a private key or an existing JWT:
+Set `SHA256` to the lowercase 64-character artifact digest before running commands that need it.
+
+```sh
+# Set SHA256 to the lowercase 64-character artifact digest.
+./tg mod proxy yank add --key=admin-private.pem --url=https://proxy.example \
+  --repo=owner/repo --tag=v1.2.3 --mod=example --sha256="$SHA256" --reason="superseded"
+./tg mod proxy yank remove --token="$TG_PROXY_ADMIN_TOKEN" --url=https://proxy.example \
+  --repo=owner/repo --tag=v1.2.3 --mod=example --sha256="$SHA256"
+./tg mod proxy attestation add --key=admin-private.pem --url=https://proxy.example \
+  --repo=owner/repo --tag=v1.2.3 --mod=example --sha256="$SHA256" --bundle=bundle.json
+./tg mod proxy attestation remove --token="$TG_PROXY_ADMIN_TOKEN" --url=https://proxy.example \
+  --repo=owner/repo --tag=v1.2.3 --mod=example --sha256="$SHA256"
+./tg mod proxy drop repo --token="$TG_PROXY_ADMIN_TOKEN" --url=https://proxy.example --repo=owner/repo
+./tg mod proxy drop release --token="$TG_PROXY_ADMIN_TOKEN" --url=https://proxy.example \
+  --repo=owner/repo --tag=v1.2.3
+./tg mod proxy drop mod --token="$TG_PROXY_ADMIN_TOKEN" --url=https://proxy.example \
+  --repo=owner/repo --tag=v1.2.3 --mod=example
+./tg mod proxy drop variant --token="$TG_PROXY_ADMIN_TOKEN" --url=https://proxy.example \
+  --repo=owner/repo --tag=v1.2.3 --mod=example --sha256="$SHA256"
+```
+
+`--url` is the proxy base URL, including any deployment prefix. Key-based commands create an in-memory JWT with only
+the operation's required scope and a 60-second lifetime. Attestation removal clears all bundles and lookup status for
+the digest; cache drops cascade to descendants.
+
 ### Migrating old yanks
 
 The archive API and catalog are breaking changes. Existing cache databases migrate automatically, preserving
@@ -274,7 +300,8 @@ it fetches for the topic check, so a new mod has stars right away. The proxy doe
 - Bundles belong to an artifact digest and are shared by every variant with it. Duplicates (canonical hash) are stored once.
 - Every bundle, fetched or uploaded, must have a basic Sigstore bundle shape and a subject digest equal to the artifact
   digest. There is no signature, certificate or identity check: acceptance means "attests this digest".
-- Bundles are only ever added. Empty results, errors and 404 never remove any. At most 100 per digest.
+- Automatic GitHub lookups only add bundles; empty results, errors and 404 never remove existing bundles. Admin
+  `DELETE` explicitly clears all bundles and lookup status for a digest. At most 100 bundles per digest.
 - The attestation route requires the exact cached repository, tag, mod ID and digest;
   reads and uploads do not contact the forge. Reads include yanked variants.
 - `GET .../attestations?after=` returns one bundle and a `next` cursor; repeat with that cursor until `next` is null.
