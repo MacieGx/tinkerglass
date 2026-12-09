@@ -786,6 +786,56 @@ test("JWT-protected deletes cascade and retain digest data while shared", async 
   } finally { await h.done(); }
 });
 
+test("attestation uploads recheck variant and yank eligibility after reading the body", async () => {
+  const zip = await archive("1.0.0");
+  const digest = await sha256Hex(zip);
+  const otherRepo = "/repos/github.com/other/repo";
+  const h = await harness({
+    "owner/any-name": [{ tag: "v1.0.0", id: 1, assetId: 11, zip }],
+    "other/repo": [{ tag: "v1.0.0", id: 2, assetId: 12, zip }],
+  }, { config: { adminPublicKey: ADMIN_PUBLIC_KEY } });
+  const blockedUpload = (payload: unknown) => {
+    let entered!: () => void, release!: () => void;
+    const started = new Promise<void>((resolve) => { entered = resolve; });
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const body = new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        entered();
+        await gate;
+        controller.enqueue(new TextEncoder().encode(JSON.stringify(payload)));
+        controller.close();
+      },
+    });
+    const response = h.proxy.handle(new Request(`${BASE}${attestations(digest)}`, {
+      method: "POST", headers: { authorization: `Bearer ${ADMIN_TOKEN}` },
+      body, duplex: "half",
+    } as RequestInit));
+    return { started, release, response };
+  };
+  try {
+    assert.equal((await h.call(`${REPO}/-/releases/v1.0.0`, { method: "POST" })).status, 200);
+    assert.equal((await h.call(`${otherRepo}/-/releases/v1.0.0`, { method: "POST" })).status, 200);
+
+    const accepted = blockedUpload(bundle(digest, "other owner remains eligible"));
+    await within(accepted.started, "attestation upload body read");
+    assert.equal((await h.call(yankRoute(digest), {
+      method: "POST", headers: { authorization: `Bearer ${YANK_TOKEN}` },
+    })).status, 200);
+    accepted.release();
+    assert.equal((await accepted.response).status, 200);
+
+    const rejected = blockedUpload(bundle(digest, "last owner removed"));
+    await within(rejected.started, "second attestation upload body read");
+    assert.equal((await h.call(otherRepo, { method: "DELETE",
+      headers: { authorization: `Bearer ${DELETE_TOKEN}` } })).status, 204);
+    rejected.release();
+    assert.equal((await rejected.response).status, 410);
+    const response = await h.call(attestations(digest));
+    assert.deepEqual((await response.json() as { bundles: unknown[] }).bundles,
+      [bundle(digest, "other owner remains eligible")]);
+  } finally { await h.done(); }
+});
+
 test("migrates legacy cache metadata and rolls back invalid manifests", async () => {
   const dir = mkdtempSync(join(tmpdir(), "tg-proxy-migration-"));
   const zip = await archive("1.0.0");

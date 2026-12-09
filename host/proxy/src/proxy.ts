@@ -502,6 +502,9 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
     const known = new Set(store.bundleIds(digest));
     const fresh = [...items].filter(([id]) => !known.has(id)).map(([id, text]) => ({ id, text }));
     if (known.size + fresh.length > MAX_BUNDLES) throw new ProxyError(413, "too many attestations");
+    if (!store.variant(ref.key, tag, modId, digest)) throw new ProxyError(404, "mod variant not found");
+    if (store.releasesByDigest(digest, GITHUB_HOST).every((owner) => owner.yanked !== null))
+      throw new ProxyError(410, "release yanked");
     if (fresh.length) store.addBundles(digest, fresh);
     return jsonResponse(200, attestationSet(digest));
   }
