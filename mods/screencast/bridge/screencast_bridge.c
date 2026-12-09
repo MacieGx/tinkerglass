@@ -568,13 +568,9 @@ static void session(const char *refuse) {
         send_done(why);
         return;
     }
-    /* the slot holds the rate the PC gets, for the bridge's status */
-    if (g_kid_cast && g_slot >= 0) atomic_store(&g_kid_cast[g_slot], g_fps);
+    if (g_kid_cast && g_slot >= 0) atomic_store(&g_kid_cast[g_slot], (int)g_pixfmt);
     if (!g_net) {
-        char detail[TG_STATUS_TEXT], viewer[48];
-        snprintf(detail, sizeof detail, "1 watching  ·  %d fps", g_fps);
-        snprintf(viewer, sizeof viewer, "viewer=USB\t%d fps\n", g_fps);
-        status_put(TG_TONE_GREEN, "USB", detail, "Casting", 1, viewer);
+        status_put(TG_TONE_GREEN, "USB", "1 watching", "Casting", 1, live ? "viewer=USB\tH.264\n" : "viewer=USB\tNV12\n");
     }
     if (live) vlog("casting the liveview stream, H.264 %dx%d", TG_SCREEN_W, TG_SCREEN_H);
     else vlog("casting the drone's picture, NV12 %dx%d at up to %d fps", g_w, g_h, g_fps);
@@ -782,16 +778,15 @@ static int kids_casting(void) {
     return n;
 }
 
-/* the bridge's status while it serves the network */
 static void status_net(const char *ip, int port) {
     char peers[TG_HOME_PEERS * 64] = "", detail[TG_STATUS_TEXT];
     size_t at = 0;
-    int n = 0, fps = 0;
+    int n = 0;
     for (int i = 0; i < MAX_KIDS; i++) {
         int f = g_kid[i] && g_kid_cast ? atomic_load(&g_kid_cast[i]) : 0;
         if (!f) continue;
-        fps = f;
-        int k = n++ < TG_HOME_PEERS ? snprintf(peers + at, sizeof peers - at, "viewer=%s\t%d fps\n", g_kid_addr[i], f) : 0;
+        int k = n++ < TG_HOME_PEERS ? snprintf(peers + at, sizeof peers - at, "viewer=%s\t%s\n", g_kid_addr[i],
+                                                f == SCREENCAST_PIXFMT_H264 ? "H.264" : "NV12") : 0;
         if (k > 0 && (size_t)k < sizeof peers - at) at += (size_t)k;
         else peers[at] = 0;
     }
@@ -800,7 +795,7 @@ static void status_net(const char *ip, int port) {
         status_put(TG_TONE_BLUE, "LAN", detail, "On", 0, "");
         return;
     }
-    snprintf(detail, sizeof detail, "%d watching  ·  %d fps", n, fps);
+    snprintf(detail, sizeof detail, "%d watching", n);
     status_put(TG_TONE_GREEN, "LAN", detail, "Casting", n, peers);
 }
 
@@ -1159,7 +1154,7 @@ int main(int argc, char **argv) {
         return 1;
     }
     vlog("mode %s", g_net ? "network" : !tap ? "usb (asked)" : "usb (the network mod has no link to give)");
-    status_put(TG_TONE_AMBER, "Starting…", g_net ? "Bringing the network up" : "Opening the USB video interface", "Starting", 0, "");
+    status_put(TG_TONE_AMBER, "Starting…", g_net ? "Opening the network listener" : "Opening the USB video interface", "Starting", 0, "");
     int rc;
     if (g_net) {
         g_helo_s = TG_CAST_NET_HELLO_S;

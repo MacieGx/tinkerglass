@@ -114,8 +114,8 @@ test("a serving bridge moves its listeners without dropping a viewer; a launch r
       viewer.write(hello(42, { format: "h264" }));
       await once(viewer, "data", { signal: AbortSignal.timeout(3000) });
       await g.until("Home: casting", () => g.status().includes("viewer="));
-      assert.equal(pinned(), `pid=${bridge.pid}\ntone=green\nvalue=LAN\ndetail=1 watching  ·  60 fps\nshort=Casting\n` +
-        `pill=cast green 1\nviewer=${loop}\t60 fps\n`);
+      assert.equal(pinned(), `pid=${bridge.pid}\ntone=green\nvalue=LAN\ndetail=1 watching\nshort=Casting\n` +
+        `pill=cast green 1\nviewer=${loop}\tH.264\n`);
       g.save(next, discovery);
       await g.until("new UDP listener", () => g.logText().includes(`discovery on UDP ${discovery}`));
       const reply = once(probe, "message", { signal: AbortSignal.timeout(2000) });

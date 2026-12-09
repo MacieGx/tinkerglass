@@ -110,8 +110,7 @@ them rather than a fake one.
   frame size, or the service dying.
 - **Home**: the bridge writes `status` in its run directory ([docs/mods.md](../../docs/mods.md),
   Home) while it runs: starting (amber), waiting for a PC on USB or a viewer on the network's
-  address and port (blue), casting (green, the rate the PC asked for, or the liveview's nominal
-  60 fps, and one `viewer` line per watching PC). It removes the file when it exits; the Apps
+  address and port (blue), casting (green, with the stream format beside each viewer). It removes the file when it exits; the Apps
   switch is on while the file's `pid` lives.
 
 ## Over the network
