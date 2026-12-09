@@ -21,6 +21,7 @@
 #include "files_lock.h"
 #include "tg_contract.h"
 
+#include "entry.h"
 #include "record.h"
 #include "stock_ui.h"
 
@@ -81,9 +82,12 @@ int record_wanted(int trigger, int long_press, int running)
 static int state(void) { return R.get ? R.state(R.get()) : IDLE; }
 int record_runs(void) { int s = state(); return (atomic_load(&own) > 0 && atomic_load(&confirmed)) || s == STARTING || s == RECORDING; }
 int record_requested(void) { int s = state(); return atomic_load(&own) > 0 || s == STARTING || s == RECORDING; }
+/* without DJI's recorder in sight, never quiet: the converter must not run beside a recording it cannot see */
+int record_quiet(void) { return R.get && !atomic_load(&own) && state() == IDLE; }
 
 int record_press(int trigger, int long_press)
 {
+    convert_hold();
     int was = atomic_load(&own);
     if (!stock_ui_analog()) return was != 0;
     int s = state(), setting = atomic_load(&selected);
