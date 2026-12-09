@@ -707,6 +707,28 @@ static unsigned long long start_of(pid_t pid) {
     return t;
 }
 
+/* the file name of the program a process runs, "" when gone: a bridge whose binary an install replaced is still one
+ * (its exe reads "<path> (deleted)"), as in usbvideo.c */
+static void exe_name(pid_t pid, char *out, size_t n) {
+    char p[48], path[256];
+    snprintf(p, sizeof p, "/proc/%d/exe", (int)pid);
+    ssize_t r = readlink(p, path, sizeof path - 1);
+    out[0] = 0;
+    if (r <= 0) return;
+    path[r] = 0;
+    char *del = strstr(path, " (deleted)");
+    if (del) *del = 0;
+    const char *base = strrchr(path, '/');
+    snprintf(out, n, "%s", base ? base + 1 : path);
+}
+
+static int same_program(pid_t pid) {
+    char ours[256], theirs[256];
+    exe_name(getpid(), ours, sizeof ours);
+    exe_name(pid, theirs, sizeof theirs);
+    return ours[0] && !strcmp(ours, theirs);
+}
+
 static int take_over(void) {
     pid_t pid = bridge_owner();
     if (pid <= 1) return pid == 0 ? 0 : -1;
@@ -715,12 +737,8 @@ static int take_over(void) {
     pfd = (int)syscall(SYS_pidfd_open, pid, 0);
     if (pfd < 0 && errno != ENOSYS) return errno == ESRCH ? 0 : -1;
 #endif
-    char exe[48];
-    struct stat ours, theirs;
-    snprintf(exe, sizeof exe, "/proc/%d/exe", (int)pid);
     unsigned long long started = start_of(pid);
-    int same = stat("/proc/self/exe", &ours) == 0 && stat(exe, &theirs) == 0 && same_file(&ours, &theirs);
-    if (!same || bridge_owner() != pid || !signal_owner(pfd, pid, SIGTERM)) {
+    if (!same_program(pid) || bridge_owner() != pid || !signal_owner(pfd, pid, SIGTERM)) {
         if (pfd >= 0) close(pfd);
         return bridge_owner() == pid ? -1 : 0;
     }
@@ -728,8 +746,8 @@ static int take_over(void) {
     uint64_t deadline = now_us() + (usb ? TAKEOVER_S * 1000ull : NET_EXIT_MS) * 1000ull;
     while (bridge_owner() == pid && now_us() < deadline && !g_exit) usleep(50000);
     /* without a pidfd only the same process (start time, executable) still holding the lock gets the SIGKILL */
-    int still = bridge_owner() == pid && (pfd >= 0 || (started && start_of(pid) == started &&
-                stat(exe, &theirs) == 0 && same_file(&ours, &theirs) && bridge_owner() == pid));
+    int still = bridge_owner() == pid && (pfd >= 0 || (started && start_of(pid) == started && same_program(pid) &&
+                bridge_owner() == pid));
     if (usb && still && !g_exit && signal_owner(pfd, pid, SIGKILL)) {
         fprintf(stderr, "[screencast] the running Screen Cast bridge did not exit: killed it\n");
         deadline = now_us() + 3000000u;

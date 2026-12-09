@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { createSocket } from "node:dgram";
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { connect, createServer, type AddressInfo } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -251,6 +251,26 @@ test("a request that names the network serves it, replacing a running bridge, an
   } finally {
     for (const b of [first, second]) if (b && b.exitCode === null && b.signalCode === null) b.kill();
     await firstExit;
+  }
+});
+
+test("--stop stops a bridge whose binary an install replaced", { timeout: 20000 }, async () => {
+  const [port] = await freePorts(1);
+  const g = goggles();
+  g.save(port, null);
+  const old = join(g.dir, "bridge");
+  copyFileSync(BIN, old);
+  const bridge = spawn(old, ["--serve", "--network"], { env: { ...g.env, TG_LAUNCHED_BY: "request" }, stdio: "ignore" });
+  const exited = once(bridge, "exit");
+  try {
+    await g.until("startup", () => existsSync(g.ready));
+    rmSync(old);
+    const stop = g.stop();
+    assert.equal((await once(stop, "exit", { signal: AbortSignal.timeout(10000) }))[0], 0);
+    assert.equal((await exited)[0], 0, g.logText());
+  } finally {
+    if (bridge.exitCode === null && bridge.signalCode === null) bridge.kill();
+    await exited;
   }
 });
 
