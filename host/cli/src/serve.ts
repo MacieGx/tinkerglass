@@ -6,7 +6,7 @@ import { shq, sleep, type Device } from "../../core/src/device.ts";
 
 const RUN = "screencast";
 const LOG = devPath("run", `${RUN}/${device.files.bridge_log}`);
-const STATUS = devPath("run", `${RUN}/${device.home.status}`);
+const LOCK = devPath("run", `${RUN}/${device.files.screencast_lock}`);
 const POLL_MS = 250;
 /** The network link may still be starting (device.limits.link_ready_max_ms) before the bridge answers. */
 const SERVE_MS = device.limits.link_ready_max_ms + 10000;
@@ -41,14 +41,19 @@ export async function serveNetwork(dev: Device, log: (s: string) => void, timeou
   throw new Error(`the bridge did not start listening within ${Math.round(timeoutMs / 1000)} s${tail ? `: ${tail}` : " (no log; tg logs --mod=screencast)"}`);
 }
 
+/** A bridge holds bridge.lock (a POSIX lock, which /proc/locks lists by inode) from its start to its exit. */
+async function bridgeRunning(dev: Device): Promise<boolean> {
+  return (await dev.sh(`set -- $(ls -i ${shq(LOCK)} 2>/dev/null); [ -n "$1" ] && grep -q ":$1 " /proc/locks`)).code === 0;
+}
+
 /** Stop a running bridge (a watching PC gets DONE). Resolves false when none was running. */
 export async function stopServing(dev: Device, timeoutMs = STOP_MS): Promise<boolean> {
-  const running = (await dev.sh(`[ -e ${shq(STATUS)} ]`)).code === 0;
+  const running = await bridgeRunning(dev);
   await launchApp(dev, "screencast", ["--stop"]);
   const end = Date.now() + timeoutMs;
   while (running && Date.now() < end) {
     await sleep(POLL_MS);
-    if ((await dev.sh(`[ -e ${shq(STATUS)} ]`)).code !== 0) return true;
+    if (!(await bridgeRunning(dev))) return true;
   }
   if (running) throw new Error("the bridge did not stop within " + Math.round(timeoutMs / 1000) + " s (tg logs --mod=screencast)");
   return false;
