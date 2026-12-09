@@ -132,7 +132,8 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
   }
 
   async function lookup(ref: Ref, digest: string): Promise<void> {
-    await flight(`a:${digest}`, async () => {
+    // GitHub scopes attestations to a repository, so the same bytes elsewhere need a lookup of their own
+    await flight(`a:${ref.key}:${digest}`, async () => {
       try {
         const found = (await ref.forge.attestations(ref.path, digest)).map((b) => parseAttestationBundle(b, digest));
         const items = new Map<string, string>();

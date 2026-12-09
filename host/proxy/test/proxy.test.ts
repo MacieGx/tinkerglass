@@ -661,6 +661,32 @@ test("fresh announcements query attestations once", async () => {
   } finally { await h.done(); }
 });
 
+test("attestation lookups for the same bytes in two repositories both run", async () => {
+  const zip = await archive("1.0.0");
+  const releases = {
+    "owner/any-name": [{ tag: "v1.0.0", id: 1, assetId: 11, zip }],
+    "other/copy": [{ tag: "v1.0.0", id: 2, assetId: 12, zip }],
+  };
+  const gh = github(releases);
+  let entered!: () => void, release!: () => void;
+  const started = new Promise<void>((resolve) => { entered = resolve; });
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const h = await harness(releases, { fetch: async (input, init) => {
+    if (String(input).includes("/repos/owner/any-name/attestations/")) { entered(); await gate; }
+    return gh.fetcher(input, init);
+  } });
+  try {
+    const first = h.call(REPO, { method: "POST" });
+    await within(started, "the first attestation lookup started");
+    const second = h.call("/mods/github.com/other/copy", { method: "POST" });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    release();
+    assert.deepEqual([(await first).status, (await second).status], [200, 200]);
+    const looked = gh.calls.filter(({ url }) => url.includes("/attestations/")).map(({ url }) => url.split("/")[5]).sort();
+    assert.deepEqual(looked, ["any-name", "copy"]);
+  } finally { release(); await h.done(); }
+});
+
 test("attestation API pages large cached sets independently of catalog", async () => {
   const zip = await archive("1.0.0");
   const sha = await sha256Hex(zip);
