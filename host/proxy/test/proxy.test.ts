@@ -1516,8 +1516,14 @@ test("a release without an upstream digest is served from cache when its check d
   const releases: Record<string, Release[]> = { "owner/any-name": [{ tag: "v1.0.0", id: 1, assetId: 11, zip, digest: false }] };
   const gh = github(releases);
   let assetsDown = false;
-  const h = await harness(releases, { fetch: (input, init) => assetsDown && String(input).startsWith("https://objects.githubusercontent.com/")
-    ? Promise.resolve(new Response("down", { status: 503 })) : gh.fetcher(input, init) });
+  let failedAssetDownloads = 0;
+  const h = await harness(releases, { fetch: (input, init) => {
+    if (assetsDown && String(input).startsWith("https://objects.githubusercontent.com/")) {
+      failedAssetDownloads++;
+      return Promise.resolve(new Response("down", { status: 503 }));
+    }
+    return gh.fetcher(input, init);
+  } });
   try {
     assert.equal((await h.call(`${REPO}/-/releases/v1.0.0/archive`)).status, 200);
     assetsDown = true;
@@ -1526,8 +1532,11 @@ test("a release without an upstream digest is served from cache when its check d
     assert.equal(cached.status, 200);
     assert.deepEqual(new Uint8Array(await cached.arrayBuffer()), zip);
     assert.equal((await h.call(`${REPO}/-/releases/v1.0.0`, { method: "POST" })).status, 200);
+    assert.equal(failedAssetDownloads, 1, "the announcement check download returned 503");
     assetsDown = false;
-    releases["owner/any-name"][0].zip = await archive("1.0.0", "other");
+    const changed = await archive("1.0.0", "bravo");
+    assert.equal(changed.length, zip.length);
+    releases["owner/any-name"][0].zip = changed;
     assert.equal((await h.call(`${REPO}/-/releases/v1.0.0`, { method: "POST" })).status, 502, "a real mismatch is still refused");
   } finally { await h.done(); }
 });
