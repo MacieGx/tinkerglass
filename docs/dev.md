@@ -82,7 +82,7 @@ old top-level names (`tg build`, `tg push`, …) still work but are no longer li
 | `./tg config <mod> [k=v...]` | show or change settings |
 | `./tg dev snap [file.png] [--scale=2]` / `./tg dev shell [cmd]` | screenshot of the UI (GUI plane; refused when the UI has drawn nothing since it started, never a stale picture) / root shell, stdout and stderr together, the exit code shown |
 | `./tg dev key DOWN DOWN OK [--snap=ui.png]` | press buttons (BACK, OK, UP, DOWN, LEFT, RIGHT), optionally screenshot afterwards |
-| `./tg uninstall [--purge]` | remove everything (settings kept unless `--purge`) |
+| `./tg uninstall [--purge]` | remove everything (settings kept unless `--purge`), also `/data/local/tmp/tinkerglass*`; an old version still in use stays on `/vendor`, never started again, until the next install; to delete it now, restart the goggles and run it again |
 
 
 ## Testing a branch or a PR
@@ -98,6 +98,10 @@ old top-level names (`tg build`, `tg push`, …) still work but are no longer li
   shares the browser's USB permission or stored ADB key with your own dev server.
 
 ## CI, releases
+
+The two executable/mmap lease tests need an executable, non-overlay filesystem at `$TMPDIR`
+(normally `/tmp`) or `/dev/shm`. Native tests skip just those two with a reason when neither
+qualifies; `./tg dev test --container` provides an executable tmpfs.
 
 - [ci.yml](../.github/workflows/ci.yml): checks, tests, device build, static site; artifacts
   `bundle` and `site`. It runs once per push to a pull request and on main; a branch without a PR
