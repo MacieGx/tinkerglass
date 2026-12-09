@@ -1999,6 +1999,26 @@ test("server sends 413 before an oversized request body finishes", async () => {
   }
 });
 
+test("HTTP adapter preserves the default reason for a bodyless yank", async () => {
+  const zip = await archive("1.0.0");
+  const digest = await sha256Hex(zip);
+  const h = await harness({ "owner/any-name": [{ tag: "v1.0.0", id: 1, assetId: 11, zip }] },
+    { config: { adminPublicKey: ADMIN_PUBLIC_KEY } });
+  let running: Awaited<ReturnType<typeof serveProxy>> | undefined;
+  try {
+    assert.equal((await h.call(`${REPO}/-/releases/v1.0.0`, { method: "POST" })).status, 200);
+    await h.proxy.close();
+    running = await serveProxy({ dir: h.dir, port: 0, refresh: false, env: {},
+      config: { adminPublicKey: ADMIN_PUBLIC_KEY }, fetch: h.gh.fetcher, log: () => {} });
+    const token = createAdminToken(ADMIN_PRIVATE_KEY, Date.now(), 300, [YANKS_WRITE_SCOPE]);
+    const response = await fetch(`${running.url}${yankRoute(digest)}`, {
+      method: "POST", headers: { authorization: `Bearer ${token}` },
+    });
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { sha256: digest, yanked: "yanked" });
+  } finally { await running?.close(); await h.done(); }
+});
+
 test("closing the proxy lets running handlers finish before it closes the store", async () => {
   const zip = await archive("1.0.0");
   const h = await harness({ "owner/any-name": [{ tag: "v1.0.0", id: 1, assetId: 11, zip }] });

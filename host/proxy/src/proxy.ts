@@ -523,19 +523,24 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
 
     let reason = "yanked";
     if (request.body) {
-      let body: unknown;
-      try { body = JSON.parse(new TextDecoder().decode(await readLimited(request, MAX_YANK_BODY_BYTES))); }
+      let bytes: Uint8Array;
+      try { bytes = await readLimited(request, MAX_YANK_BODY_BYTES); }
       catch (error) {
         if (error instanceof ProxyError) throw error;
         throw new ProxyError(400, "yank body is not JSON");
       }
-      if (!body || typeof body !== "object" || Array.isArray(body))
-        throw new ProxyError(400, "yank body must be an object");
-      const fields = body as Record<string, unknown>;
-      if (Object.keys(fields).some((key) => key !== "reason") ||
-          (fields.reason !== undefined && typeof fields.reason !== "string"))
-        throw new ProxyError(400, "yank body accepts only a string reason");
-      if (typeof fields.reason === "string" && fields.reason) reason = fields.reason;
+      if (bytes.length) {
+        let body: unknown;
+        try { body = JSON.parse(new TextDecoder().decode(bytes)); }
+        catch { throw new ProxyError(400, "yank body is not JSON"); }
+        if (!body || typeof body !== "object" || Array.isArray(body))
+          throw new ProxyError(400, "yank body must be an object");
+        const fields = body as Record<string, unknown>;
+        if (Object.keys(fields).some((key) => key !== "reason") ||
+            (fields.reason !== undefined && typeof fields.reason !== "string"))
+          throw new ProxyError(400, "yank body accepts only a string reason");
+        if (typeof fields.reason === "string" && fields.reason) reason = fields.reason;
+      }
     }
     if (!store.setYank(ref.key, tag, modId, digest, reason)) throw new ProxyError(404, "mod variant not found");
     return jsonResponse(200, { sha256: digest, yanked: reason });
