@@ -218,8 +218,9 @@ Create a JWT with `./tg mod proxy token --key=admin-private.pem`; tokens expire 
 `--expires-in=<seconds>` can shorten the lifetime (1–3600 seconds). Tokens use issuer and audience
 `tinkerglass-mod-proxy`; default scope is `attestations:write`. Use `--scope=cache:delete` for deletion-only tokens,
 or `--scope=yanks:write` for yank changes. Comma-separate multiple scopes, for example
-`--scope=attestations:write,cache:delete,yanks:write`. All delete routes use the shared `cache:delete` scope.
-Yank routes use `yanks:write`; POST sets or updates a reason (optional JSON body `{ "reason": "..." }`, defaults to
+`--scope=attestations:write,cache:delete,yanks:write`. Cache and attestation DELETE routes use the shared
+`cache:delete` scope. Yank routes use `yanks:write` for both POST and DELETE; POST sets or updates a reason
+(optional JSON body `{ "reason": "..." }`, defaults to
 `yanked`) and DELETE clears it. Missing variants or yanks return 404; successful updates return 200 or 204.
 Parent cache deletions cascade; digest blobs, bundles and lookup status remain while any cached variant references
 the digest. Deleting attestations clears every bundle and lookup status for that digest, shared across variants.
