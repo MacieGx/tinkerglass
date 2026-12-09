@@ -330,6 +330,9 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
     const file = await ensureBlob(ref, row, beforeUpstream);
     let streaming = false;
     try {
+      const current = store.variant(ref.key, tag, modId, digest);
+      if (!current) throw new ProxyError(404, "mod variant not found");
+      if (current.yanked !== null) throw new ProxyError(410, `yanked: ${current.yanked}`);
       const etag = `"sha256-${row.sha256}"`;
       const headers: Record<string, string> = {
         "content-type": "application/zip", etag, "x-mod-tag": row.tag, "x-mod-sha256": row.sha256,

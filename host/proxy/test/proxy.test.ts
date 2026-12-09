@@ -645,6 +645,41 @@ test("archive yanks and blob repair target only the selected variant", async () 
   } finally { await h.done(); }
 });
 
+test("archive rechecks a yank after blob repair", async () => {
+  const zip = await archive("1.0.0");
+  const digest = await sha256Hex(zip);
+  const releases = { "owner/any-name": [{ tag: "v1.0.0", id: 1, assetId: 11, zip }] };
+  const gh = github(releases);
+  let entered!: () => void, release!: () => void;
+  const started = new Promise<void>((resolve) => { entered = resolve; });
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  let blockAsset = false;
+  const h = await harness(releases, {
+    config: { adminPublicKey: ADMIN_PUBLIC_KEY },
+    fetch: async (input, init) => {
+      if (blockAsset && String(input).endsWith("/releases/assets/11")) {
+        blockAsset = false;
+        entered();
+        await gate;
+      }
+      return gh.fetcher(input, init);
+    },
+  });
+  const path = `${REPO}/-/releases/v1.0.0/mods/alpha/variants/${digest}/archive`;
+  try {
+    assert.equal((await h.call(`${REPO}/-/releases/v1.0.0`, { method: "POST" })).status, 200);
+    rmSync(join(h.dir, "sha256", digest));
+    blockAsset = true;
+    const pending = h.call(path);
+    await within(started, "blob repair download started");
+    assert.equal((await h.call(yankRoute(digest), {
+      method: "POST", headers: { authorization: `Bearer ${YANK_TOKEN}` },
+    })).status, 200);
+    release();
+    assert.equal((await pending).status, 410);
+  } finally { release(); await h.done(); }
+});
+
 test("shared digest permits attestation upload while any owning variant is not yanked", async () => {
   const zip = await archive("1.0.0");
   const digest = await sha256Hex(zip);
