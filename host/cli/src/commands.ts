@@ -200,8 +200,8 @@ async function usbIfWanted(dev: Device, a: Args, out: Out): Promise<Device> {
 async function installCmd(a: Args, out: Out, target: "vendor" | "ram"): Promise<number> {
   const pr = flagStr(a, "pr");
   if (pr !== undefined) return withPrBundle(a, out, pr, () => installCmd(a, out, target));
-  const dev = await connectDevice(serial(a));
   const bundle = await loadBundle(a, out);
+  const dev = await connectDevice(serial(a));
   const fw = deviceFirmware(dev);
   if (fw.status !== "supported") out(`warning: firmware ${fw.version ?? "unknown"} is ${fw.status}; only ${fw.latest} is supported`);
   const cur = await status(dev);
@@ -254,8 +254,8 @@ register("uninstall", {
   usage: "tg uninstall [--purge]",
   run: async (a, out) => {
     const dev = await connectDevice(serial(a));
-    await uninstall(dev, a.flags.has("purge"), progress(a, out));
-    out("removed", { ok: true });
+    const { left } = await uninstall(dev, a.flags.has("purge"), progress(a, out));
+    out(left ? `removed; ${left} old version(s) were still in use and stay on /vendor. To delete now: restart the goggles, then run tg uninstall again.` : "removed", { ok: true, left });
     return 0;
   },
 });

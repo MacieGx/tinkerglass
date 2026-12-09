@@ -10,6 +10,7 @@ import { readBundle, sha256Hex, writeBundle, type BundleMeta, type FileEntry } f
 import { validateManifest, configText, needsReload, parseConfig, type Manifest } from "../src/mod/manifest.ts";
 import { compareVersions, defaultSelection, makePlan, menuText, resolveSelection, updateFor } from "../src/plan.ts";
 import { tmpDir } from "../../leftovers.ts";
+import { device } from "../src/contract.ts";
 
 const { after, before, test } = linuxC;
 
@@ -31,7 +32,7 @@ async function fixture() {
     schema: 2, id, name: id, version: "1.0.0", summary: "core", build: { preload: { src: ["x.c"] } },
   });
   const meta: BundleMeta = {
-    schema: 1, name: "tinkerglass", version: "0.1.0", sdk: "1.0.0",
+    schema: 2, name: "tinkerglass", version: "0.1.0", sdk: "1.0.0",
     runtime: {
       files: [await entry("bin/tgd", "tgd", "exec", "0755"), await entry("lib/loader.so", "loader", "lib"),
         await entry("boot.rc", "boot rc", "file")],
@@ -76,6 +77,13 @@ test("bundle round trip verifies hashes and rejects tampering", async () => {
   await assert.rejects(readBundle(zip, "local"), /mismatch/);
 });
 
+test("receipt-protocol bundles cannot be mistaken for legacy installs", async () => {
+  const b = await fixture();
+  const legacy = writeBundle(Object.assign({}, b.meta, { schema: 1 }), b.files);
+  await assert.rejects(() => readBundle(legacy, "local"), /unsupported bundle format/);
+  assert.equal(b.meta.schema, 2);
+});
+
 test("selection adds core modules and requirements; defaults skip experimental mods", async () => {
   const b = await fixture();
   assert.deepEqual(defaultSelection(b).sort(), ["background", "pcdisplay"]);
@@ -88,6 +96,40 @@ test("menu file: one line per entry with install-relative paths", async () => {
   const b = await fixture();
   const line = menuText(b.meta.mods).trim();
   assert.equal(line, "pcdisplay.0\t200\tPC Display\tmonitor\tmods/pcdisplay/assets/icon.rgba\tmods/pcdisplay/bin/bridge\t-b");
+});
+
+test("menu file: a kind and its state follow the args; validation refuses bad ones", () => {
+  const base = { schema: 2, id: "tool", name: "Tool", version: "1", summary: "s", build: { bins: { b: { src: ["b.c"] } } } };
+  const m = validateManifest({ ...base, menu: [
+    { label: "Tool", run: "b", args: ["toggle"], priority: 1, kind: "toggle", state: "tool/b.pid" },
+    { label: "Stop", run: "b", args: ["stop"], priority: 2, kind: "hidden" },
+    { label: "Plain", run: "b", priority: 3 },
+  ] });
+  assert.deepEqual(menuText([{ manifest: m, files: [] }]).split("\n").filter(Boolean).map((l) => l.split("\t").slice(6)), [
+    ["toggle", "toggle", "tool/b.pid"], ["stop", "hidden", ""], [""],
+  ]);
+  assert.throws(() => validateManifest({ ...base, menu: [{ label: "x", run: "b", kind: "toggle" }] }), /needs state/);
+  assert.throws(() => validateManifest({ ...base, menu: [{ label: "x", run: "b", kind: "app", state: "a/b" }] }), /only a toggle/);
+  assert.throws(() => validateManifest({ ...base, menu: [{ label: "x", run: "b", kind: "toggle", state: "../etc" }] }), /\/menu\/0\/state/);
+  assert.throws(() => validateManifest({ ...base, menu: [{ label: "x", run: "b", kind: "menu" }] }), /\/menu\/0\/kind/);
+});
+
+test("home and config text the settings file carries: no tab, line break, | or NUL", () => {
+  const base = { schema: 2, id: "tool", name: "Tool", version: "1", summary: "s", build: { bins: { b: { src: ["b.c"] } } } };
+  for (const bad of ["a\tb", "a\nb", "a|b", "a\0b"]) {
+    assert.throws(() => validateManifest({ ...base, home: { hint: bad } }), /\/home\/hint/);
+    assert.throws(() => validateManifest({ ...base, config: { k: { type: "bool", label: bad, default: true } } }), /\/config\/k\/label/);
+  }
+  validateManifest({ ...base, home: { hint: "Switch it on" } });
+});
+
+test("menu file: no more entries than core.menu holds, the core ones counted", () => {
+  const base = { schema: 2, version: "1", summary: "s", build: { bins: { b: { src: ["b.c"] } } } };
+  const mod = (id: string, n: number) => ({ files: [], manifest: validateManifest({ ...base, id, name: id,
+    menu: Array.from({ length: n }, (_, i) => ({ label: `E${i}`, run: "b" })) }) });
+  const limit = device.limits.menu_entries;
+  assert.equal(menuText([mod("core.settings", 1), mod("many", limit - 1)]).split("\n").filter(Boolean).length, limit);
+  assert.throws(() => menuText([mod("core.settings", 1), mod("many", limit)]), /menu holds/);
 });
 
 test("plan: loader first, core in fixed order, the boot rc in every version", async () => {

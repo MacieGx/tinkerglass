@@ -21,13 +21,14 @@ nothing. Tested with one NTSC transmitter, on the bench and in one short flight 
 | | |
 |---|---|
 | Channels | bands A, B, E, F, R and the others of the list between 5472 and 5967 MHz |
-| Antennas | the best of the goggles' four, chosen anew up to every few milliseconds |
+| Antennas | all four of the goggles' antennas, combined |
 | No signal | the noise stays visible, always: a pilot may still see something in it. DJI's message box names the channel |
 | Interference | lines torn by short bursts (Wi-Fi) are replaced by the previous field's, for two fields at most |
 | Recording | the Record button and the shortcut bar, with the goggles' own recorder: 30 fps, the goggles' UI is in it |
 | Album | the picture pauses while a video plays and comes back by itself |
 | Flying O4 | ANALOG, a search and a new channel are refused while a connected O4 aircraft is armed, and for 10 s after its link is lost |
 | Sleep | no screensaver and no sleep while analog is on, with a signal or without: switch the goggles off after flying |
+| Camera view | a double tap on the goggles does nothing while analog is on: DJI's camera view cannot show beside the picture, and switching it off crashed DJI's media service again and again. Analog chosen while the camera view is on closes it first; if it does not close, analog is refused with a message |
 
 O4's link, battery and connection displays are hidden while analog is on.
 
@@ -37,7 +38,8 @@ In More > tinkerglass settings > Analog FPV (or `tg config analog key=value`):
 
 | Setting | Default | What it does |
 |---|---|---|
-| `bandwidth` | 10 MHz | 20 MHz has less grain and stronger colour on a weak link, but a change of gain can freeze the picture for about half a second. The picture starts again within a second when it changes. |
+| `bandwidth` | 20 MHz | 20 MHz has less grain and stronger colour on a weak link; 10 MHz leaves the radio more spare time. The picture starts again within a second when it changes. |
+| `antennas` | All four | All four antennas combined on the goggles, the best two, or the best one alone. The picture starts again within a second when it changes. |
 | `click_filter` | on | Replaces single-sample clicks of a weak signal (white and black dots). Applies at once. |
 | `temporal_filter` | on | Mixes still parts of the picture with the frame before, for less grain. Applies at once. |
 
@@ -46,8 +48,10 @@ the samples lost to the ring and to pauses, and each break of the stream with ho
 
 ## Limits
 
-- At the default 10 MHz the sharpest edges, those of the OSD, get a faint echo.
-- A change of gain costs 6-30 ms of picture. It is made rarely: when the transmitter comes much closer or goes far away.
+- At 10 MHz the sharpest edges, those of the OSD, get a faint echo.
+- A change of gain costs no picture. It is made rarely: when the transmitter comes much closer or goes far away. At 20 MHz
+  about one change in 500 to 1000 stalls the radio, which restarts: a few seconds without a picture (in flights so far
+  gain changed about once a minute, so about once in 8 to 16 hours).
 - The picture starts about a second after a channel change, up to about 10 s when the radio has to start first.
 - PAL is tested with synthetic signals only.
 - From the camera to the eye it takes about 27 ms, about 6 ms more than a Skyzone 04X Pro with the same camera (NTSC; filmed
@@ -64,8 +68,19 @@ leaves unused, 15.36 million a second. One table in the radio's RAM is changed s
 channels. The search is moved off O4's channels before it starts, or the radio would link with an O4 aircraft that is on.
 
 **The antennas.** The search listens with all four receivers at once, and each has a power meter. The hook looks at them
-every millisecond and sends the samples of the strongest one that does not clip ([view/antenna.h](view/antenna.h)). A change takes effect at a
-millisecond's boundary; the samples before and after it are joined in phase, so it does not show.
+every millisecond and picks the strongest one that does not clip ([view/antenna.h](view/antenna.h)). A change takes effect at a
+millisecond's boundary; the samples before and after it are joined in phase, so it does not show. With two antennas
+combined the hook sends the phase of the best one and of the strongest other one, and the goggles add them
+([view/pair.c](view/pair.c)): the second is turned onto the first by their mean phase difference, and each weighed by its
+phase noise. A pair stays at least 40 ms. Two antennas share the radio's buffer cleanly only in the same path mode, which
+the radio's start-up calibration sets per antenna (the whole part of a delay of about 4 samples); the hook moves every
+antenna to the same mode, with its filter shifted to keep the delay, before it combines.
+
+With all four (the default) the radio's dump engine itself writes 8-bit I/Q of all four antennas into the bytes a pair
+of 16-bit ones takes (it does so for a mask of three or four antennas). The hook passes them on, averaging two at 20 MHz,
+and the goggles combine them ([view/mrc4.c](view/mrc4.c)): each antenna is turned onto the strongest by their
+correlation and weighed by its amplitude (maximal ratio combining). The 8-bit rounding is about 16 times coarser than the
+16-bit samples', so the gain goes up to +35 dB instead of +20 in this mode.
 
 **The picture.** `analog_view` ([view/view.c](view/view.c) has the map of its threads) takes out the receiver's DC offset,
 demodulates, decodes line by line and scales every line as it comes in. It is shown on the video plane below the stock UI.

@@ -581,8 +581,8 @@ class App {
           if (rate > 0) store("tg.rate", String(Math.round(rate)));
         }
         if (!res.ok)
-          this.error = this.finalCheck
-            ? `The mods started, but stopped before their final check${res.suspect ? ` (most likely ${res.suspect})` : ""}.${res.rolledBack ? " The previous version is back." : ""}`
+          this.error = this.finalCheck && res.suspect !== undefined
+            ? `The mods started, but stopped before their final check${res.suspect ? ` (most likely ${res.suspect})` : ""}.${res.rolledBack ? " The previous version is back." : ""}${res.rollbackError ? ` ${res.rollbackError}.` : ""}`
             : `${res.error}${res.rolledBack ? ". The previous version is back." : ""}`;
       } finally {
         this.progress = null;

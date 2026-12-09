@@ -18,11 +18,12 @@
     "records what the goggles show with their own recorder while analog is on",
     "hides the O4 link, aircraft battery and connection messages while analog is on",
     "keeps the goggles awake while analog is on",
+    "ignores the double tap for DJI's camera view while analog is on, and closes the view before analog starts",
     "adds an Analog Channel entry to the More menu with the channel list"
   ],
   "assets": ["assets/icon.rgba", "assets/tile.rgba"],
   "build": {
-    "preload": { "src": ["aircraft_switch.c", "entry.c", "playback.c", "record.c", "stock_ui.c"] },
+    "preload": { "src": ["aircraft_switch.c", "entry.c", "playback.c", "record.c", "see_through.c", "stock_ui.c"] },
     "bins": {
       "channels": { "src": ["channels.c"], "use": ["ui"] },
       "analog_view": { "src": ["view/*.c"], "libs": ["dl", "m"], "cflags": ["-O3"] }
@@ -30,7 +31,8 @@
     "images": { "radio_hook.bin": { "src": "hook/hook.c", "ld": "hook/hook.ld", "max": 24576 } }
   },
   "config": {
-    "bandwidth": { "type": "enum", "label": "Bandwidth", "default": "10 MHz", "options": ["10 MHz", "20 MHz"], "live": true, "help": "20 MHz keeps more colour and less grain on a weak link, but a gain change can freeze the picture for about half a second. The picture starts again within a second." },
+    "bandwidth": { "type": "enum", "label": "Bandwidth", "default": "20 MHz", "options": ["10 MHz", "20 MHz"], "live": true, "help": "20 MHz keeps more colour and less grain on a weak link. 10 MHz leaves the radio more spare time. The picture starts again within a second." },
+    "antennas": { "type": "enum", "label": "Antennas", "default": "All four", "options": ["Best one", "Two combined", "All four"], "live": true, "help": "All four antennas combined on the goggles, the best two, or the best one alone. Simulated: about 6 dB less noise with four equal antennas (3 dB with two), nothing lost when some are weak. The picture starts again within a second." },
     "click_filter": { "type": "bool", "label": "Click filter", "default": true, "live": true, "help": "Replaces single-sample clicks of a weak signal (white and black dots). Applies at once." },
     "temporal_filter": { "type": "bool", "label": "Temporal filter", "default": true, "live": true, "help": "Mixes still parts of the picture with the frame before: less grain. Applies at once." }
   },
