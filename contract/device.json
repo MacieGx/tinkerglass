@@ -20,13 +20,13 @@
     "log": "/data/tinkerglass/log",
     "run": "/data/tinkerglass/run",
     "stage": "/data/tinkerglass/stage",
+    "uploads": "/data/tinkerglass/uploads",
     "ui_binary": "/system/bin/dji_glasses",
     "shell": "/system/bin/sh",
     "input_dir": "/dev/input",
     "dev_mem": "/dev/mem",
     "legacy_natartos": "/vendor/natartos",
-    "legacy_data_root": "/data/vendor/tinkerglass",
-    "dev_tmp": "/data/local/tmp/tinkerglass-dev"
+    "legacy_data_root": "/data/vendor/tinkerglass"
   },
   "files": {
     "index": "index",
@@ -52,6 +52,7 @@
     "disabled": "disabled",
     "attempts": "attempts",
     "build": "build",
+    "install_id": "install_id",
     "last_boot": "last_boot",
     "last_crash": "last_crash",
     "cache_tag": "upgrade_info",
