@@ -3,7 +3,7 @@
 // Run: pnpm test (or tsx --test mods/analog/test/entry.test.ts)
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { rmSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { linuxC } from "../../../host/testing.ts";
 import { fileURLToPath } from "node:url";
@@ -26,4 +26,9 @@ after(() => rmSync(BIN, { recursive: true, force: true }));
 test("freshness, armed, the entry table, and the tune command", () => {
   const r = spawnSync(join(BIN, "entry_test"), { encoding: "utf8" });
   assert.equal(r.status, 0, `the C test failed:\n${r.stdout ?? ""}${r.stderr ?? ""}`);
+});
+
+test("keep_raw is off by default: a take's fields go once its MP4 checks out", () => {
+  const mod = JSON.parse(readFileSync(join(DIR, "../mod.json"), "utf8"));
+  assert.equal(mod.config.keep_raw.default, false);
 });

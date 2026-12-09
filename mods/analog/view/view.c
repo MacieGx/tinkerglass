@@ -26,6 +26,8 @@
 #include <time.h>
 #include <unistd.h>
 #include "antenna.h"
+#include "convert.h"
+#include "fieldrec.h"
 #include "fm_cvbs_demod.h"
 #include "settings.h"
 #include "load.h"
@@ -252,6 +254,7 @@ static void *scaler(void *arg) {
             pace_end(&G.p);
             pthread_mutex_unlock(&G.mu);
         }
+        if (state == SHOW) fieldrec_offer(f, P.clear[i]);
         if (chase) {
             if (state == SHOW) { g_out.shown++; g_out.scale_us += busy; }
         } else if (b && state == SHOW) {
@@ -715,6 +718,7 @@ static void flight_report(int mhz, uint64_t t, uint64_t start) {
 }
 
 int main(int argc, char **argv) {
+    if (argc > 1 && !strcmp(argv[1], "convert")) return convert_main(argc, argv);
     int mhz = 0, secs = 0, antennas = RADIO_ALL;
     uint32_t flags = RADIO_FLAGS;
     int fixed_flags = 0;
@@ -763,6 +767,10 @@ int main(int argc, char **argv) {
     int h, v;
     if (g_status) beside_status(g_clock, sizeof g_clock, "radio-clock");
     clock_read();
+    if (!file && g_status && fieldrec_open(TG_PATH_ANALOG_RECORD, TG_PATH_SD_DCIM_DIR, TG_PATH_SD_ANALOG_DIR, g_name, mhz) < 0)
+        fprintf(stderr, "fields: no writer: recording without the fields file\n");
+    static const int armed[] = { [SETTINGS_REC_DJI] = FIELDREC_OFF, [SETTINGS_REC_H264] = FIELDREC_AVC, [SETTINGS_REC_RAW] = FIELDREC_RAW };
+    fieldrec_arm(armed[set.recording]);
     pace_init(&G.p, skew_now(&g_skew));
     if ((G.on = g_chase && screen_timing(&h, &v) == 0)) { G.p.h = h; G.p.v = v; }
     if (pthread_create(&pa, NULL, pacer, NULL) != 0) goto out;
@@ -808,6 +816,7 @@ int main(int argc, char **argv) {
                 set = g_set_next;
                 __atomic_store_n(&g_set_read, 0, __ATOMIC_RELEASE);
                 settings_apply(&set, &D.despike, &g_calm);
+                fieldrec_arm(armed[set.recording]);
             }
             later_call(LATER_READ, settings_fetch);
             if (!file && !fixed_flags && set.wide != wide) { flight_log("bandwidth set to %s MHz: the picture starts again", set.wide ? "20" : "10"); rc = VIEW_RESTART; break; }
@@ -832,6 +841,7 @@ out:
     if (cleaning && !file && g_auto && g_status) gain_keep(mhz);
     screen_close();
     radio_close();
+    fieldrec_close();
     fflush(NULL);
     _exit(rc);                  /* not through the destructors of DJI's libraries */
 }

@@ -24,6 +24,43 @@ menu.
 | I10 | The MCU head-attitude stream is switched only by the hub's IMU helper and stopper, with only the two fixed payloads, and every way the stream ends sends the stop (a forgotten stop writes a router error per packet into `/blackbox`: unbounded flash writes). | `core.hub` (`mcu.h` has no other command; the helper stops on unsubscribe, hub exit and hub death; the hub's stopper after a helper death; the `run/hub/imu_on` marker checked at every hub start and by `tgd` at the end of a session); tests |
 | I12 | The O4 radio is changed only in its RAM, only by the `analog` mod's service, and only where the radio's firmware has the expected words. The program added there has no command to transmit. Every way out of analog, a crash of the picture and a killed service included, restarts the radio with DJI's firmware; a power cycle does too. | `mods/analog/view/service.c`, `load.c`, `hook/hook.c`; `mods/analog/test/service.test.ts` |
 
+## Analog recording and flash writes
+
+A successful stock Record action changes a request in the session's run
+directory. A UI that restarts while DJI's recorder runs leaves the request as it is. The viewer copies complete fields into a bounded RAM queue, not per-field files on internal storage.
+Only the writer thread touches the card during a take. It opens the existing media directory on FAT/exFAT, keeps its
+directory descriptor across writes and never opens a DJI movie for writing. The only directories it creates are
+`TINKERGLASS/ANALOG` and its parent at the card's root, after checking that the root is FAT/exFAT; nothing inside
+`DCIM`. Own takes and unpaired fields go there, with names that are not DCF-shaped. It creates its files
+exclusively. If the filesystem cannot rename without replacing an existing file, the fields keep their standalone
+name. An existing sidecar of DJI's clip is not changed.
+
+The writer checks for 2 GiB of free space before creating a file and again at the two-second data-sync interval.
+An I/O error ends the take; short final fields can be discarded during export. The sync interval is not a bound
+on data loss after power failure. If a DJI clip does not appear within ten seconds or its size stops changing for
+three seconds, the fields recording ends without asking DJI to stop.
+
+With `recording` set to `H.264 full rate` or `Raw full rate`, no DJI movie is expected: the Record button requests
+raw fields without starting DJI's DVR. The writer acknowledges the request after the first field and holds its lock
+until the take has drained; a button press cannot switch to the DVR during that drain. On FAT32 a take goes on
+under the next number before its file reaches 4 GiB (`analog_rec_part_mb`).
+
+**Conversion after the take.** A separate process (`analog_view convert`, started by the analog preload) turns
+the takes whose sidecar says `convert=1` into MP4s, one at a time, with DJI's OMX AVC encoder. The card is its
+queue: no queue file is written to internal storage. It runs only while nothing records (DJI's DVR idle, no take of
+ours, draining included), no O4 aircraft is armed and the card folder is there; every Record press tells it to stop
+before DJI's handler runs, and it is killed if it has not left within two seconds. Its socket to the UI closing
+ends it, so it never outlives the session. It writes `TAKE-nnnn.MP4.part`, syncs it, reads it back with its cached
+pages dropped and checks it box by box (one key-first fragment after another, the number of pictures and their
+total duration against the fields) before the rename to `.MP4`, then appends `video=` and `converted=` to the
+sidecar and syncs it. Only then, with `keep_raw` off (the default), are the raw fields deleted; that check is the
+only guard before a deletion. A try is written to the sidecar
+before the encoder opens; a failure, a crash or a hang counts against the take and after three it is left alone,
+while a try cut after it had published part of the MP4 (a power-off) does not. A converter that says nothing for
+15 s is killed, and three runs in a row that end abnormally hold it until the next take, so a failing encoder
+cannot fill internal storage with crash dumps. Flash writes on internal storage: the converter's lock file once per
+start, and its lines in `service.log`, which it cuts at `log_bytes` when the analog service is not there to do so.
+
 ## Recovery ladder
 
 | Level | Trigger | Needs | Result |
@@ -193,6 +230,8 @@ working there; nothing of tinkerglass is validated on them and boot start is off
 | Analog: at range, next to other transmitters | **not yet tested** |
 | Analog: DJI's double tap for the camera view ignored while analog is on | host-tested (`mods/analog/test/entry_test.c`). The crash it prevents was seen on hardware twice (2026-12-09): a tap in analog left the corner grey, the next one aborted `dji_media_server`, which then aborted on every restart until a power cycle. **Validated on hardware** (2026-12-09): double taps in analog did nothing, DJI's camera view opened and worked in O4 mode, and was ignored again after switching back to analog. |
 | Analog: asked for while DJI's camera view is on | host-tested (`mods/analog/test/entry_test.c`). The bug was seen on hardware (2026-12-09): the view's pipeline holds the GUI's planes, the picture failed to start four times and the screen stayed black. Now the entry worker turns the view off with the double tap's own toggle, waits up to 8 s for VstManager's OFF and 1.5 s more, then starts the service; a view that stays on refuses analog with a message. **Validated on hardware** (2026-12-09): with the virtual liveview on in O4 mode, Select Aircraft > Analog turned it off in 0.3 s and the picture started 2 s later, no screen refusal, no `dji_media_server` abort; a double tap right after was ignored. The refusal path (a view that stays on) could not be forced: **not tested** |
+| Analog: full-rate fields recorder | Earlier recorder build, bench, one NTSC camera, permissive SELinux (2026-12-08): 16,387 fields in 274 s, zero drops reported by the ring, 13.78 MB/s. A 10.6 s slice exported at 60000/1001 fps with 637 distinct pictures in 637 frames. This PR's Record handoff, card checks, naming and export changes are host-tested only, and so is finding DJI's clip in the folder DJI fills after `100MEDIA` (`101MEDIA` and on; `mods/analog/test/fieldrec.test.ts`, `rollover`). Enforcing SELinux, PAL capture, CPU cost, a full card, removal and power loss have not been tested on goggles. |
+| Analog: own takes (`recording` = `H.264 full rate` or `Raw full rate`) in `TINKERGLASS/ANALOG`, converted to MP4 after the take | **validated on hardware** in part, on the build these sources came from (same recorder and converter, an earlier receiver; Goggles 3, NTSC, exFAT card, permissive SELinux, 2026-12-09), not on this branch's build: three raw takes of about 38 s under a Screen Cast with a viewer lost 0 of 2285, 2296 and 2257 fields (queue peak 16 to 27 of 32); two conversions ran at 0.60x real time with the picture on and 0.43x with a cast and a viewer, live view 29.9 to 30.0 fps (lowest 2 s sample 29.76) and the cast's viewer 29.9; one MP4 held 2156 pictures for 2156 fields, 35.969 s, and decoded with `ffmpeg -xerror` without an error (so `keep_raw` is off by default since 2026-12-09, with the check before the deletion as the guard); DJI's clip counter (`dcf.file_no`) stayed at 1763 through eight takes; the card's directory sync worked. One 769 ms break of the analog stream came as the first conversion ended; its cause is not proven (the radio's log has such breaks without a conversion too). **Not yet validated on hardware**: DJI's recorder starting during a conversion, a take started during one, a killed converter and a real power loss, the pace with analog off, more than one take compared picture by picture, SELinux enforcing, FAT32 parts, PAL. Host-tested: `mods/analog/test/convert.test.ts`, `fieldrec.test.ts`, `entry.test.ts` |
 | Analog: service (crashes, hangs, a stop at any moment, a killed service), channel list, Select Aircraft row, decoder's masking of bursts | host-tested (`mods/analog/test`) |
 | Screenshots (`tg dev snap`) and buttons (`tg dev key`) | **validated on hardware** |
 | Hub: lifecycle under `tgd`, IMU fan-out, the MCU stop on every exit path (I10) | host-tested with a fake MCU (`device/core/hub/test`); **not yet validated** on hardware |
