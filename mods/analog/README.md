@@ -24,7 +24,7 @@ nothing. Tested with one NTSC transmitter, on the bench and in one short flight 
 | Antennas | all four of the goggles' antennas, combined |
 | No signal | the noise stays visible, always: a pilot may still see something in it. DJI's message box names the channel |
 | Interference | lines torn by short bursts (Wi-Fi) are replaced by the previous field's, for two fields at most |
-| Recording | Record starts DJI's usual clip with the goggles' UI and requests a second recording of the camera fields without that UI |
+| Recording | Record saves the camera's fields at their own rate and makes an MP4 of them afterwards, or starts DJI's usual clip with the goggles' UI (setting `recording`) |
 | Album | the picture pauses while a video plays and comes back by itself |
 | Flying O4 | ANALOG, a search and a new channel are refused while a connected O4 aircraft is armed, and for 10 s after its link is lost |
 | Sleep | no screensaver and no sleep while analog is on, with a signal or without: switch the goggles off after flying |
@@ -49,22 +49,65 @@ the samples lost to the ring and to pauses, and each break of the stream with ho
 ### Full-rate recording
 
 With an NTSC camera, the panel shows 59.94 fields/s but DJI's recorder reads the display back at about 29.97 fps.
-**Full-rate recording** saves the fields before they reach the panel. It is on by default. Use the usual Record
-button or the shortcut bar. To keep only DJI's clip on future recordings, run `tg config analog record_fields=0`.
-Budget about **830 MB/minute** on the SD card for the fields alone.
+Use the usual Record button or the shortcut bar. What it makes is the setting `recording`
+(`tg config analog recording="DJI 30 fps"`):
 
-In `DCIM/100MEDIA`, look for `DJI_0123.MOV`, `DJI_0123.TG.FLD` and `DJI_0123.TG.TXT`. Copy the fields and
-text files to the PC. The text file also marks the original MOV as analog for RotorCut. A slow card may drop
-fields; if there is too little space, only the fields recording stops. Neither condition stops DJI's recorder.
+| `recording` | What Record makes |
+|---|---|
+| `H.264 full rate` (default) | our picture at the field rate, without the goggles' UI and without DJI's clip: raw fields during the take, an MP4 made from them on the goggles afterwards |
+| `DJI 30 fps` | DJI's usual clip with the goggles' UI; with **Full-rate recording** (`record_fields`, on by default) the fields are saved beside it |
+| `Raw full rate` | the fields alone, for `tg analog-export` on a PC |
+
+Budget about **830 MB/minute** on the SD card for fields, about 75 MB/minute for a converted take once its fields
+are deleted (`keep_raw` off; it is on for now). The card must write 13.8 MB/s: V30/U3 is fine, a U1 card may drop
+fields.
+
+**`DJI 30 fps`.** In `DCIM/100MEDIA`, look for `DJI_0123.MOV`, `DJI_0123.TG.FLD` and `DJI_0123.TG.TXT`. Copy the
+fields and text files to the PC. The text file also marks the original MOV as analog for RotorCut. If there is too
+little space, only the fields recording stops; DJI's recorder goes on. The two recordings share a button, not a
+frame boundary: the viewer picks up recording requests asynchronously. An interrupted or unpaired take keeps a
+standalone `TG_*.FLD` name in `TINKERGLASS/ANALOG` instead, and the text file names it there.
+
+**Own takes.** `H.264 full rate` and `Raw full rate` start no DJI clip. The writer creates `TAKE-nnnn.TG.FLD` and
+`TAKE-nnnn.TG.TXT` in `TINKERGLASS/ANALOG` on the card (it makes the two folders), numbered after the largest
+`TAKE-nnnn.*` there. They stay out of `DCIM` and have no DCF-shaped name (four characters and four digits): DJI's
+scanner counted `TGA_nnnn` files of ours in `DCIM/100MEDIA` and set its next clip number to 1. DJI's Album does not
+list our takes. While one of these is selected, the picture keeps the last half second of fields: a take begins
+with the first field after the press, and the text file's `start=` is the press. DJI's REC sign counts from the
+press too, pushed on each second to DJI's UI as its recorder would. A setting change does not switch recorders in
+the middle of a take. On FAT32 (most cards up to 32 GB) a file stops at 4 GiB, so a take longer than about 5 min
+goes on under the next number; that text file says `continues=TAKE-nnnn`. exFAT cards have no such limit.
+
 The analog `service.log` ends each take with the fields written and dropped and the most the RAM queue held (of 32,
 about half a second). The writer runs at nice -20 and sends each field to the card as it arrives: at nice 0 it
 waited for a core most of the time while a Screen Cast ran, and dropped up to 16 fields in 15 s.
-The two recordings share a button, not a frame boundary: the viewer picks up recording requests asynchronously.
-An interrupted or unpaired take can have a standalone `TG_*.FLD` name instead.
+
+#### H.264 after the take
+
+An `H.264 full rate` take is marked `convert=1` in its text file. Once nothing records for 2 s (no DJI recording, no
+take of ours, no armed O4 aircraft) the goggles turn each such take into `TAKE-nnnn.MP4`, oldest first, with their
+own AVC encoder: one picture per field, 640×480 for NTSC or 640×576 for PAL (lines interpolated, as
+`tg analog-export` scales both fields alike), 10 Mbit/s, 4:3. A missing field lengthens the picture before it, at
+the same times `tg analog-export` gives. Encoding during the take was tried first and dropped: under a Screen Cast
+it lost up to 16 fields per take, raw lost none.
+
+Any press of Record stops the conversion within a picture, and the next run goes on from where it stopped; so does
+one cut by switching the goggles off. The MP4 is checked on the card before it gets its name (its boxes, the number
+of pictures and their total time against the fields); only then, with `keep_raw` off, are the fields deleted. The
+text file then has `video=` and `converted=` with the pictures and holes. Each run that starts encoding a take adds
+`convert_try=` with the field it starts at, a stop adds `convert_stopped=`, a failure `convert_failed=`; after three
+tries that ended in neither a stop nor a result and made no progress, the take is left as raw fields and the
+tinkerglass log says so. Three runs in a row that crash, hang (nothing heard for 15 s) or fail hold the conversion
+until the next take. The conversion is paced to 60 pictures a second. There is no progress display on the goggles
+yet: `service.log` gets a line per take with its time and speed.
+
+On the goggles a 36 s take took 60 s to convert with the picture on, 89 s with a Screen Cast and a viewer as well
+(about 0.4 to 0.6x real time); live view and the cast stayed at 30 fps.
+See [safety.md](../../docs/safety.md#analog-recording-and-flash-writes) for what has and has not run on the goggles.
 
 ```sh
 tg analog-export DJI_0123.TG.FLD --check
-tg analog-export DJI_0123.TG.FLD flight.mp4
+tg analog-export TAKE-0007.TG.FLD flight.mp4
 ```
 
 Export needs ffmpeg with libx264; `--check` does not. It writes a 4:3, 1440x1080 H.264 MP4 and `flight.TG.TXT`.
