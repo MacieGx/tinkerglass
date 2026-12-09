@@ -175,6 +175,16 @@ test("proxy admin commands use scoped JWTs and send matching requests", async ()
     assert.equal(code, 0, stderr);
     assert.equal(JSON.parse(stdout).ok, true);
     assert.equal(requests[8]?.url, "/mounted/repos/github.com/owner/repo");
+
+    const destinations: string[] = [];
+    globalThis.fetch = async (input) => {
+      destinations.push(String(input));
+      return new Response(null, { status: 204 });
+    };
+    const origin = new URL(url).origin;
+    await invoke("mod proxy drop repo", { url: `${origin}//evil/`, repo: "owner/repo", token: deleteToken });
+    assert.equal(new URL(destinations[0]).origin, origin);
+    assert.equal(new URL(destinations[0]).pathname, "//evil/repos/github.com/owner/repo");
   } finally {
     globalThis.fetch = originalFetch;
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));

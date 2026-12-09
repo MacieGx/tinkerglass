@@ -44,7 +44,8 @@ function proxyUrl(base: string, path: string): string {
   if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.search || url.hash)
     throw new Error("--url must be an absolute HTTP(S) URL without credentials, query or fragment");
   const prefix = url.pathname.replace(/\/+$/, "");
-  return new URL(`${prefix}${path}`, url.origin).toString();
+  url.pathname = `${prefix}${path}`;
+  return url.toString();
 }
 
 function authorization(a: Args, scope: AdminTokenScope): string {
