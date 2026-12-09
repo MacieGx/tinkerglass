@@ -255,7 +255,7 @@ register("uninstall", {
   run: async (a, out) => {
     const dev = await connectDevice(serial(a));
     const { left } = await uninstall(dev, a.flags.has("purge"), progress(a, out));
-    out(left ? `removed; ${left} version(s) still in use stay on /vendor until a restart, the next install removes them` : "removed", { ok: true, left });
+    out(left ? `removed; ${left} old version(s) were still in use and stay on /vendor. To delete now: restart the goggles, then run tg uninstall again.` : "removed", { ok: true, left });
     return 0;
   },
 });

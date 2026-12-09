@@ -320,19 +320,45 @@ async function requestSwitch(dev: Device, log: (s: string) => void): Promise<boo
 /** `left` counts versions still in use, kept on /vendor; null means unknown. */
 export async function uninstall(dev: Device, purge: boolean, log: (s: string) => void): Promise<{ left: number | null }> {
   requirePermissive(dev);
-  const s = await status(dev);
-  if (!s) {
-    log("nothing installed");
-    if ((await dev.sh(`[ -d ${shq(device.paths.uploads)} ]`)).code === 0)
-      log("uploads left alone: remove an abandoned upload only by its exact upload stage path in the failed install log, after its host has stopped");
-    return { left: null };
+  const args = `uninstall${purge ? " --purge" : ""}`;
+  const removing = () => log(purge ? "removing tinkerglass, its settings and data…" : "removing tinkerglass (settings and data are kept)…");
+  let r: Record<string, unknown>, left: number | null;
+  if (await status(dev)) {
+    removing();
+    r = await tgdOk(dev, args);
+    left = typeof r.left === "number" ? r.left : null;
+  } else {
+    const dir = (await versionDirs(dev)).find((d) => d.tgd)?.name;
+    if (!dir) {
+      log("nothing installed");
+      if ((await dev.sh(`[ -d ${shq(device.paths.uploads)} ]`)).code === 0)
+        log("uploads left alone: remove an abandoned upload only by its exact upload stage path in the failed install log, after its host has stopped");
+      return { left: null };
+    }
+    // An earlier uninstall kept a version in use. Its tgd (any of them prunes every idle version)
+    // runs from a copy: an older tgd deletes its own running binary, and the open inode keeps
+    // /vendor read-write until a reboot (seen on hardware).
+    log(`${dir} is still on /vendor from an earlier uninstall`);
+    removing();
+    const hex = [...crypto.getRandomValues(new Uint8Array(8))].map((b) => b.toString(16).padStart(2, "0")).join("");
+    const copy = shq(`${device.paths.dev_tmp}-tgd.${hex}`);
+    try {
+      await shOk(dev, `cp ${shq(`${device.paths.vendor_root}/${dir}/${device.files.tgd}`)} ${copy} && chmod 755 ${copy}`);
+      r = await tgdOk(dev, args, copy);
+    } finally {
+      await dev.sh(`rm -f ${copy}`).catch(() => null);
+    }
+    left = (await versionDirs(dev)).length;   // older tgds report no `left`
   }
-  log(purge ? "removing tinkerglass, its settings and data…" : "removing tinkerglass (settings and data are kept)…");
-  const r = await tgdOk(dev, `uninstall${purge ? " --purge" : ""}`);
-  const left = typeof r.left === "number" ? r.left : null;
   log(`removed${r.ram ? " (including the RAM try)" : ""}; the stock UI is running`);
-  if (left) log(`${left} version(s) still in use stay on /vendor, inert (no current, no boot start), until a restart; the next install removes them`);
+  if (left) log(`${left} old version(s) were still in use and stay on /vendor. They no longer run and are never started again; the next install deletes them.`);
   return { left };
+}
+
+/** The version dirs on /vendor and whether each still has an executable tgd. */
+async function versionDirs(dev: Device): Promise<{ name: string; tgd: boolean }[]> {
+  const r = await dev.sh(`for d in ${shq(device.paths.vendor_root)}/v*; do [ -d "$d" ] && { [ -x "$d"/${shq(device.files.tgd)} ] && echo "x \${d##*/}" || echo "- \${d##*/}"; }; done`);
+  return r.out.split("\n").map((l) => /^([x-]) (v[A-Za-z0-9._+-]+)$/.exec(l)).filter((m) => !!m).map((m) => ({ name: m[2], tgd: m[1] === "x" }));
 }
 
 export interface ConfigResult {

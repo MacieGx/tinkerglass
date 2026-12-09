@@ -1,7 +1,7 @@
 // End-to-end install flow against fake goggles (host tgd + fake dji_glasses).
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { linuxC } from "../../testing.ts";
 import { fileURLToPath } from "node:url";
@@ -278,6 +278,55 @@ test("uninstall keeps settings and removes everything on /vendor", async () => {
   assert.doesNotMatch(lines.join("\n"), /stay on \/vendor/);
   assert.ok(existsSync(join(dev.root, "data/tinkerglass/config/background.conf")));
   assert.equal(await status(dev), null);
+});
+
+test("uninstall keeps a version in use; after a restart, uninstall runs a copy of its tgd, which removes it", async () => {
+  const dev = await goggles();
+  mkdirSync(join(dev.root, "data/local/tmp"), { recursive: true });
+  await install(dev, await bundle("0.1.0"), { mods: ["background"], bootStart: false }, { firmware: fw, target: "vendor", log: quiet });
+  const vendor = join(dev.root, "vendor/tinkerglass"), dir = readlinkSync(join(vendor, "current"));
+  const fd = openSync(join(vendor, dir, "index"), "r");   // a process outliving the session (tg-usbd) holds it
+  const lines: string[] = [];
+  try {
+    assert.equal((await uninstall(dev, false, (s) => lines.push(s))).left, 1);
+  } finally { closeSync(fd); }
+  assert.match(lines.join("\n"), /1 old version\(s\) were still in use .* never started again; the next install deletes them/);
+  assert.deepEqual(readdirSync(vendor), [dir]);
+  assert.equal(await status(dev), null);
+  lines.length = 0;
+  const ran = dev.commands.length;
+  assert.equal((await uninstall(dev, false, (s) => lines.push(s))).left, 0);
+  assert.match(lines.join("\n"), /still on \/vendor from an earlier uninstall/);
+  assert.ok(!existsSync(vendor));
+  assert.ok(!existsSync(join(dev.root, "mounts/vendor.rw")), "/vendor read-only again");
+  const run = dev.commands.slice(ran).filter((c) => / uninstall /.test(c));
+  assert.equal(run.length, 1);
+  assert.match(run[0], /^'\/data\/local\/tmp\/[^/']+' uninstall /, "a copy outside /vendor runs");
+  assert.deepEqual(readdirSync(join(dev.root, "data/local/tmp")), [], "the copy is removed");
+  lines.length = 0;
+  assert.equal((await uninstall(dev, false, (s) => lines.push(s))).left, null);
+  assert.match(lines.join("\n"), /nothing installed/);
+});
+
+test("a leftover's older tgd: never run from /vendor; dirs it leaves count as still in use", async () => {
+  const dev = await goggles();
+  mkdirSync(join(dev.root, "data/local/tmp"), { recursive: true });
+  const leftover = (keep: boolean) => {
+    const bin = join(dev.root, "vendor/tinkerglass/v0.0.9-old/bin/tgd");
+    mkdirSync(dirname(bin), { recursive: true });
+    // like a tgd without leave_vendor_image: deleting its own running binary would keep /vendor rw
+    writeFileSync(bin, `#!/bin/sh\ncase "$0" in *vendor/tinkerglass/*) echo '{"ok":false,"error":"ran from /vendor"}'; exit 1;; esac\n` +
+      `${keep ? "" : `rm -rf "$TG_ROOT/vendor/tinkerglass"\n`}echo '{"ok":true}'\n`);
+    chmodSync(bin, 0o755);
+  };
+  leftover(true);
+  const lines: string[] = [];
+  assert.equal((await uninstall(dev, true, (s) => lines.push(s))).left, 1);
+  assert.match(lines.join("\n"), /1 old version\(s\) were still in use/);
+  leftover(false);
+  assert.equal((await uninstall(dev, true, quiet)).left, 0);
+  assert.ok(!existsSync(join(dev.root, "vendor/tinkerglass")));
+  assert.deepEqual(readdirSync(join(dev.root, "data/local/tmp")), []);
 });
 
 test("a firmware without a boot trigger installs the rc but does not arm", async () => {
