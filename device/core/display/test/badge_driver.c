@@ -47,6 +47,15 @@ int main(void) {
             tg_status status;
             tg_status_parse(line + 6, &status);
             printf("alive=%d\n", tg_status_alive(&status, strcmp(tab + 1, "absent") ? tab + 1 : NULL));
+        } else if (!strcmp(line, "self")) {
+            /* this process's identity lines, alive as written and with a later start */
+            char text[96];
+            tg_status status;
+            int n = tg_status_self(text, sizeof text);
+            tg_status_parse(text, &status);
+            int alive = tg_status_writer_alive(&status);
+            status.start++;
+            printf("self=%d:%ld:%d:%d\n", n == (int)strlen(text), status.pid, alive, tg_status_writer_alive(&status));
         } else if (!strncmp(line, "show ", 5)) {
             show = badge_show_of(line + 5);
         } else if (!strcmp(line, "slots")) {

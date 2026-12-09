@@ -42,11 +42,14 @@ __attribute__((visibility("default"))) int open(const char *path, int flags, ...
     return (int)syscall(__NR_openat, AT_FDCWD, path, flags, mode);
 }
 
-/* (C) what Home shows: pid is dji_glasses, so the reading ends with the session that wrote it */
+/* (C) what Home shows: pid and start are this dji_glasses, so the reading ends with the session
+ * that wrote it */
 static void status_write(void) {
     char text[192], value[40] = "Ready";
     if (g_count) snprintf(value, sizeof value, "Selected %d time%s", g_count, g_count == 1 ? "" : "s");
-    snprintf(text, sizeof text, "pid=%d\ntone=%s\nvalue=%s\ndetail=watch_opens is %s\n", (int)getpid(),
+    int n = tg_status_self(text, sizeof text);
+    if (n < 0 || (size_t)n >= sizeof text) return;
+    snprintf(text + n, sizeof text - n, "tone=%s\nvalue=%s\ndetail=watch_opens is %s\n",
              g_count ? "green" : "blue", value, g_watch ? "on" : "off");
     if (*g_status && tg_status_store(g_status, text) < 0) TG_LOG(H, TG_WARN, "cannot write %s", g_status);
 }

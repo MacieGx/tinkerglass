@@ -123,6 +123,14 @@ test("a status counts while its writer lives: pid and start time, not a zombie o
   assert.equal(alive("pid=77", "absent"), "alive=0", "gone");
 });
 
+test("tg_status_self pins the writer: alive as written, not with another start time", () => {
+  const [, len, pid, alive, later] = run(["self"]).at(-1)!.match(/^self=(\d):(\d+):(\d):(\d)$/)!;
+  assert.equal(len, "1", "returns the length like snprintf");
+  assert.ok(+pid > 1);
+  assert.equal(alive, "1");
+  assert.equal(later, "0", "start= was written and checked");
+});
+
 test("a pill declaration can omit the Home glyph; every declaring mod is read, in Home order", () => {
   const mod = (id: string, order: number) => `mod\t${id}\t${id};home\t${id}\t${order}\t\t${id}.status\tLabel\t\t;pills\t${id}\twifi`;
   const schema = ["aa", "bb", "cc", "dd", "ee"].map((id, i) => mod(id, 5 - i)).join(";");

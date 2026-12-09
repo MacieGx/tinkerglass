@@ -5,7 +5,10 @@
  * core.settings and core.display only read it. Lines of key=value, unknown keys skipped:
  *
  *   pid=<n>          the writer: the file counts only while it lives (start=<ticks> pins it
- *                    against a reused pid: field 22 of /proc/<pid>/stat). No pid: always counts.
+ *   start=<ticks>    against a reused pid: field 22 of /proc/<pid>/stat). No pid: always counts.
+ *                    Every writer should begin with tg_status_self's pid= and start= lines:
+ *                    run/ is on flash, so after a crash a stranger with the same pid would
+ *                    otherwise revive the file.
  *   tone=grey|green|amber|red|blue
  *   value=<text>     the reading (card headline, Home row)
  *   detail=<text>    the line under it
@@ -185,6 +188,19 @@ static inline int tg_status_writer_alive(const tg_status *s) {
     char path[48], proc[512];
     snprintf(path, sizeof path, "/proc/%ld/stat", s->pid);
     return tg_status_read(path, proc, sizeof proc) == 0 && tg_status_alive(s, proc);
+}
+
+/* The caller's pid= and start= lines, to begin its status file with: start= keeps a later process
+ * that reuses the pid from reviving the file (run/ survives a crash or power cut). Like snprintf;
+ * only the pid line when /proc is unreadable. */
+static inline int tg_status_self(char *out, size_t n) {
+    char proc[512];
+    const char *p = tg_status_read("/proc/self/stat", proc, sizeof proc) == 0 ? strrchr(proc, ')') : NULL;
+    if (p) p = p[1] == ' ' ? p + 2 : NULL;
+    for (int field = 3; field < 22 && p; field++) p = strchr(p, ' ') ? strchr(p, ' ') + 1 : NULL;
+    unsigned long long start = p && *p >= '0' && *p <= '9' ? strtoull(p, NULL, 10) : 0;
+    if (!start) return snprintf(out, n, "pid=%d\n", (int)getpid());
+    return snprintf(out, n, "pid=%d\nstart=%llu\n", (int)getpid(), start);
 }
 
 /* the whole file at once: a reader never sees half of it */

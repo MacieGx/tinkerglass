@@ -180,7 +180,7 @@ requires the same nanopb generator as `./tg dev proto`.
   `priority` (lower = higher up). `kind` says how:
   `app` (default) is a row with `›` that starts the program and closes the console (the program
   shows its own screen); `toggle` is a switch that starts the program and stays, on while the pid
-  in the run-root file `state` (e.g. `my_mod/tool.pid`, the pid alone or a `pid=` line) lives.
+  in the run-root file `state` (e.g. `my_mod/tool.pid`, the pid alone or `pid=` and `start=` lines from `tg_status_self`) lives.
   Both directions run the same program with the same `args`: it reads `state` itself, stops the
   running one when it is on, starts otherwise, and writes or removes `state` to match (the switch
   follows `state`, not the press);
@@ -224,7 +224,7 @@ flash. core.settings and core.display only read it:
 
 | Key | |
 |---|---|
-| `pid`, `start` | the writer; the file counts only while that process lives (`start`: field 22 of its `/proc/<pid>/stat`, against a reused pid). Without `pid` it counts until it is removed, also in later sessions (`run/` is on flash and nothing clears it) |
+| `pid`, `start` | the writer; the file counts only while that process lives (`start`: field 22 of its `/proc/<pid>/stat`, against a reused pid). Without `pid` it counts until it is removed, also in later sessions (`run/` is on flash and nothing clears it). Begin the file with `tg_status_self`'s lines: with `pid` alone, a later process that gets the same pid after a crash or power cut revives it |
 | `tone` | `grey`, `green`, `amber`, `red` or `blue`: the dot, the card, the footer |
 | `value`, `detail` | the reading and the line under it (card; row as `value · detail`) |
 | `short` | the footer's word |
