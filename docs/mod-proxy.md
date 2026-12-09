@@ -23,7 +23,8 @@ node host/proxy/src/main.ts [--port=8787] [--host=127.0.0.1] [--dir=<dir>] [--co
 
 - `./tg web --local-proxy` runs one with the dev server (same `--proxy-*` options); plain `./tg web` starts none and
   uses the public proxy, `public_url` in [`contract/mod-proxy.json`](../contract/mod-proxy.json).
-- Prints `mod proxy at <url>/mods`. SIGINT/SIGTERM cancel outstanding requests, drain the refresh and exit 0.
+- Prints `mod proxy at <url>/mods`. SIGINT/SIGTERM cancel outstanding upstream requests, close open
+  connections (a stalled download does not delay exit), drain the refresh and exit 0.
 - Default dir: `$XDG_CACHE_HOME/tinkerglass/mods` (unset or relative: `~/.cache/tinkerglass/mods`).
 - Binds loopback by default. The proxy has no client authentication. Anyone who can reach it can announce arbitrary
   repository paths, trigger metadata lookups and fetches for topic-tagged repositories using configured GitHub tokens,

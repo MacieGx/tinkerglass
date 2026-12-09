@@ -775,26 +775,58 @@ test("server answers over HTTP and shuts down", async () => {
   } finally { await running.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("server drains active requests before closing its store", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "tg-proxy-drain-"));
+test("closing the proxy lets running handlers finish before it closes the store", async () => {
   const zip = await archive("1.0.0");
-  const gh = github({ "owner/any-name": [{ tag: "v1.0.0", id: 1, assetId: 11, zip }] });
-  let release!: () => void, entered!: () => void;
-  const pending = new Promise<void>((resolve) => { release = resolve; });
-  const started = new Promise<void>((resolve) => { entered = resolve; });
-  const running = await serveProxy({ dir, port: 0, refresh: false, env: {}, log: () => {},
-    fetch: async (input, init) => { entered(); await pending; return gh.fetcher(input, init); } });
+  const h = await harness({ "owner/any-name": [{ tag: "v1.0.0", id: 1, assetId: 11, zip }] });
   try {
-    const request = fetch(`${running.url}${REPO}`, { method: "POST" });
+    assert.equal((await h.call(REPO, { method: "POST" })).status, 200);
+    await h.proxy.close();
+    const reopened = h.open();
+    const pending = reopened.handle(new Request(`${BASE}${REPO}/-/releases/v1.0.0/archive`));
+    await reopened.close();
+    const response = await pending;
+    assert.equal(response.status, 200, h.logs.join("\n"));
+    assert.deepEqual(new Uint8Array(await response.arrayBuffer()), zip);
+    assert.equal((await reopened.handle(new Request(`${BASE}/health`))).status, 503);
+  } finally { await h.done(); }
+});
+
+test("server shutdown cancels upstream work and does not wait for open connections", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "tg-proxy-drain-"));
+  const bytes = new Uint8Array(16 * 1024 * 1024).fill(42);
+  const digest = await sha256Hex(bytes);
+  const store = new Store(dir);
+  store.writeBlob(digest, bytes);
+  store.addModRelease({ key: "github.com/owner/any-name", host: "github.com", url: "https://github.com/owner/any-name" }, "now", {
+    mod: "github.com/owner/any-name", tag: "v1.0.0", release_id: 1, asset_id: 11,
+    sha256: digest, size: bytes.length, manifest: "{}", first_seen: "now",
+  });
+  store.close();
+  let entered!: () => void;
+  const started = new Promise<void>((resolve) => { entered = resolve; });
+  const logs: string[] = [];
+  const running = await serveProxy({ dir, port: 0, refresh: false, env: {}, log: (line) => logs.push(line),
+    fetch: (_input, init) => {
+      entered();
+      return new Promise<Response>((_, reject) => init!.signal!.addEventListener("abort", () => reject(new Error("aborted"))));
+    } });
+  const client = new AbortController();
+  const download = await fetch(`${running.url}${REPO}/-/releases/v1.0.0/archive`);
+  const reader = download.body!.getReader();
+  try {
+    await reader.read();
+    const announce = fetch(`${running.url}/mods/github.com/owner/other`, { method: "POST", signal: client.signal })
+      .then((r) => r.status, () => "closed");
     await within(started, "the upstream request started");
-    let closed = false;
-    const closing = running.close().then(() => { closed = true; });
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    assert.equal(closed, false);
-    release();
-    assert.equal((await request).status, 200);
-    await closing;
-  } finally { release(); await running.close(); rmSync(dir, { recursive: true, force: true }); }
+    await within(running.close(), "shutdown with a stalled download and a hanging upstream request");
+    assert.ok(["closed", 502].includes(await announce), "the announcement was cut off");
+    assert.ok(!logs.some((line) => /internal error/.test(line)), logs.join("\n"));
+  } finally {
+    await reader.cancel().catch(() => {});
+    client.abort();
+    await running.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("failed server bind closes the proxy store", async (t) => {

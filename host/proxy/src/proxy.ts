@@ -412,7 +412,15 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
     "access-control-expose-headers": "content-length, etag, x-mod-tag, x-mod-sha256, x-mod-release-id, x-mod-asset-id, retry-after",
   };
 
-  async function handle(request: Request, remoteAddress?: string): Promise<Response> {
+  const active = new Set<Promise<Response>>();
+  function handle(request: Request, remoteAddress?: string): Promise<Response> {
+    if (closed) return Promise.resolve(jsonResponse(503, { error: "proxy is shutting down" }));
+    const running = respond(request, remoteAddress);
+    active.add(running);
+    return running.finally(() => active.delete(running));
+  }
+
+  async function respond(request: Request, remoteAddress?: string): Promise<Response> {
     let response: Response;
     try {
       const beforeUpstream = remoteAddress === undefined ? () => {} : rateLimiter.forRequest(request, remoteAddress);
@@ -471,7 +479,8 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
       clearTimeout(timer);
       master.abort();
       await refreshing;
-      await Promise.allSettled([...flights.values()]);
+      // handlers still use the store after their upstream work was cancelled
+      await Promise.allSettled([...active, ...flights.values()]);
       store.close();
     },
   };

@@ -65,8 +65,12 @@ export async function serveProxy(options: ServeOptions = {}): Promise<RunningPro
     url: `http://${shown}:${address.port}${prefix}`, port: address.port, proxy,
     close() {
       return closing ??= (async () => {
-        await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
-        await proxy.close();
+        const stopped = new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+        // aborts upstream requests before connections go, so no client (one that stops reading included) delays exit
+        const proxyClosed = proxy.close();
+        server.closeAllConnections();
+        await proxyClosed;
+        await stopped;
       })();
     },
   };
