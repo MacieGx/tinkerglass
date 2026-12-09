@@ -7,7 +7,7 @@ import type { ModSource } from "../../core/src/mod/source.ts";
 import { parseAttestationBundle } from "../../core/src/mod-attestation.ts";
 import { bundleId, canonicalJson, MAX_BUNDLE_BYTES, MAX_BUNDLES } from "./attest.ts";
 import { defaultDir, parseConfig, readConfigFile, type ProxyConfig } from "./config.ts";
-import { GITHUB_HOST, makeForge, type Forge, type ForgeRelease } from "./forge.ts";
+import { GITHUB_HOST, makeForge, type Forge, type ForgeAsset, type ForgeRelease } from "./forge.ts";
 import { ProxyError } from "./http.ts";
 import { RateLimitError, RateLimiter } from "./rate-limit.ts";
 import { sha256, Store, type ReleaseRow } from "./store.ts";
@@ -37,6 +37,7 @@ export interface Proxy {
 const LATEST_REUSE_MS = 300_000;
 const SEGMENT = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$/;
 const DIGEST = /^[0-9a-f]{64}$/;
+const MOD_ID = /^[a-z][a-z0-9_]{1,31}$/;
 
 interface Ref { host: string; path: string; key: string; url: string; forge: Forge; source: ModSource; }
 
@@ -100,9 +101,9 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
     return promise;
   }
 
-  const yankReason = (url: string, tag?: string): string | undefined => {
+  const yankReason = (url: string, tag: string, modId: string, digest: string): string | undefined => {
     for (const y of config.yanked)
-      if (y.source === url && (y.tag === undefined || (tag !== undefined && stripV(y.tag) === stripV(tag))))
+      if (y.source === url && stripV(y.tag) === stripV(tag) && y.modId === modId && y.sha256 === digest)
         return y.reason ?? "yanked";
     return undefined;
   };
@@ -119,14 +120,17 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
     };
   }
 
-  function pinned(row: ReleaseRow, fr: ForgeRelease) {
-    if (row.release_id !== fr.releaseId || row.asset_id !== fr.assetId ||
-        (fr.size !== undefined && fr.size !== row.size) || (fr.sha256 !== undefined && fr.sha256 !== row.sha256))
+  function pinned(rows: ReleaseRow[], fr: ForgeRelease) {
+    if (rows.length !== fr.assets.length || rows.some((row) => {
+      const asset = fr.assets.find((a) => a.assetId === row.asset_id);
+      return row.release_id !== fr.releaseId || !asset ||
+        (asset.size !== undefined && asset.size !== row.size) || (asset.sha256 !== undefined && asset.sha256 !== row.sha256);
+    }))
       throw new ProxyError(502, "release changed upstream");
   }
 
-  async function download(ref: Ref, fr: ForgeRelease): Promise<Uint8Array> {
-    const res = await ref.forge.get(fr.download, "application/octet-stream", config.maxArchiveBytes, 413);
+  async function download(ref: Ref, asset: ForgeAsset): Promise<Uint8Array> {
+    const res = await ref.forge.get(asset.download, "application/octet-stream", config.maxArchiveBytes, 413);
     if (res.status !== 200) throw new ProxyError(502, "forge could not provide the archive", res.status >= 500);
     return res.body;
   }
@@ -151,10 +155,10 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
     });
   }
 
-  async function resolve(ref: Ref, tag: string, force: boolean, beforeUpstream: () => void): Promise<ReleaseRow> {
+  async function resolve(ref: Ref, tag: string, force: boolean, beforeUpstream: () => void): Promise<ReleaseRow[]> {
     const mod = store.mod(ref.key);
-    const cached = tag === "latest" ? (mod?.latest ? store.release(ref.key, mod.latest) : undefined) : store.release(ref.key, tag);
-    if (cached && !force) {
+    const cached = tag === "latest" ? (mod?.latest ? store.release(ref.key, mod.latest) : []) : store.release(ref.key, tag);
+    if (cached.length && !force) {
       if (tag !== "latest") return cached;
       const at = latestChecked.get(ref.key);
       if (at !== undefined && now() - at < LATEST_REUSE_MS) return cached;
@@ -162,73 +166,82 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
     try { beforeUpstream(); }
     catch (error) {
       // during a forge outage every latest lookup fails, so the limit would otherwise turn cache hits into 429s
-      if (cached && !force && error instanceof RateLimitError) return cached;
+      if (cached.length && !force && error instanceof RateLimitError) return cached;
       throw error;
     }
     // GETs and announcements share one flight, so a slow older lookup cannot overwrite a newer latest
-    const { row, fresh } = await flight(`r:${ref.key}:${tag}`, async () => {
+    const { rows, fresh } = await flight(`r:${ref.key}:${tag}`, async () => {
       let fr: ForgeRelease;
       try { fr = await ref.forge.release(ref.path, tag === "latest" ? undefined : tag); }
       catch (error) {
-        if (cached && error instanceof ProxyError && error.transient) {
-          log(`forge ${ref.host} unavailable, serving cached ${ref.key}@${cached.tag}: ${error.message}`);
-          return { row: cached, fresh: false };
+        if (cached.length && error instanceof ProxyError && error.transient) {
+          log(`forge ${ref.host} unavailable, serving cached ${ref.key}@${cached[0].tag}: ${error.message}`);
+          return { rows: cached, fresh: false };
         }
         throw error;
       }
       if (tag !== "latest" && fr.tag !== tag) throw new ProxyError(502, "forge returned a different tag");
       try { checkTag(fr.tag); } catch { throw new ProxyError(422, "release tag is not a stable SemVer version"); }
-      if (fr.size !== undefined && fr.size > config.maxArchiveBytes) throw new ProxyError(413, "archive exceeds size limit");
+      if (fr.assets.some((asset) => asset.size !== undefined && asset.size > config.maxArchiveBytes))
+        throw new ProxyError(413, "archive exceeds size limit");
       const existing = store.release(ref.key, fr.tag);
-      let row: ReleaseRow;
+      let rows: ReleaseRow[];
       let fresh = false;
-      if (existing) {
+      if (existing.length) {
         pinned(existing, fr);
-        if (fr.sha256 === undefined) {
+        for (const row of existing) {
+          const asset = fr.assets.find((a) => a.assetId === row.asset_id)!;
+          if (asset.sha256 !== undefined) continue;
           let bytes: Uint8Array | undefined;
-          try { bytes = await download(ref, fr); }
+          try { bytes = await download(ref, asset); }
           catch (error) {
             // the pinned archive is cached; only this check failed for now
             if (!(error instanceof ProxyError && error.transient)) throw error;
             log(`cannot verify ${ref.key}@${fr.tag} against ${ref.host}, serving the cached archive: ${error.message}`);
           }
-          if (bytes && (bytes.length !== existing.size || sha256(bytes) !== existing.sha256))
+          if (bytes && (bytes.length !== row.size || sha256(bytes) !== row.sha256))
             throw new ProxyError(502, "release changed upstream");
         }
-        row = existing;
+        rows = existing;
       } else {
-        const bytes = await download(ref, fr);
-        if (fr.size !== undefined && bytes.length !== fr.size) throw new ProxyError(502, "archive size differs from the forge's");
-        const digest = sha256(bytes);
-        if (fr.sha256 !== undefined && digest !== fr.sha256) throw new ProxyError(502, "archive digest differs from the forge's");
-        let manifest;
-        try { manifest = (await readModRelease(bytes, fr.tag)).meta.manifest; }
-        catch (error) { throw new ProxyError(422, `not a valid mod release: ${error instanceof Error ? error.message : error}`); }
-        store.writeBlob(digest, bytes);
-        row = {
-          mod: ref.key, tag: fr.tag, release_id: fr.releaseId, asset_id: fr.assetId, sha256: digest, size: bytes.length,
-          manifest: JSON.stringify(manifest), first_seen: iso(), downloads: 0,
-        };
-        fresh = store.addModRelease({ key: ref.key, host: ref.host, url: ref.url }, iso(), row);
-        if (fresh) log(`cached ${ref.key}@${fr.tag} ${digest}`);
+        rows = [];
+        for (const asset of fr.assets) {
+          const bytes = await download(ref, asset);
+          if (asset.size !== undefined && bytes.length !== asset.size) throw new ProxyError(502, "archive size differs from the forge's");
+          const digest = sha256(bytes);
+          if (asset.sha256 !== undefined && digest !== asset.sha256) throw new ProxyError(502, "archive digest differs from the forge's");
+          let manifest;
+          try { manifest = (await readModRelease(bytes, fr.tag)).meta.manifest; }
+          catch (error) { throw new ProxyError(422, `not a valid mod release: ${error instanceof Error ? error.message : error}`); }
+          if (rows.some((row) => row.mod_id === manifest.id && row.sha256 === digest))
+            throw new ProxyError(422, "duplicate mod variant");
+          store.writeBlob(digest, bytes);
+          rows.push({
+            mod: ref.key, tag: fr.tag, mod_id: manifest.id, release_id: fr.releaseId, asset_id: asset.assetId,
+            sha256: digest, size: bytes.length, manifest: JSON.stringify(manifest), first_seen: iso(), downloads: 0,
+          });
+        }
+        fresh = store.addModRelease({ key: ref.key, host: ref.host, url: ref.url }, iso(), rows);
+        if (fresh) log(`cached ${ref.key}@${fr.tag} (${rows.length} archives)`);
         else {
           const concurrent = store.release(ref.key, fr.tag);
-          if (!concurrent) throw new Error("concurrent release disappeared");
+          if (!concurrent.length) throw new Error("concurrent release disappeared");
           pinned(concurrent, fr);
-          if (concurrent.size !== bytes.length || concurrent.sha256 !== digest)
+          if (rows.some((row) => !concurrent.some((c) => c.asset_id === row.asset_id && c.size === row.size && c.sha256 === row.sha256)))
             throw new ProxyError(502, "release changed upstream");
-          row = concurrent;
+          rows = concurrent;
         }
       }
       store.touchMod({ key: ref.key, host: ref.host, url: ref.url }, iso(), tag === "latest" ? fr.tag : undefined);
       // a new mod would otherwise have no stars until the next refresh
       if (fr.stars !== undefined) store.setStars(ref.key, fr.stars);
       if (tag === "latest") { store.setLatest(ref.key, fr.tag, iso()); latestChecked.set(ref.key, now()); }
-      return { row, fresh };
+      return { rows, fresh };
     });
     // an announcement looks attestations up itself
-    if (fresh && !force && !store.check(row.sha256)) await lookup(ref, row.sha256);
-    return row;
+    if (fresh && !force)
+      for (const row of rows) if (!store.check(row.sha256)) await lookup(ref, row.sha256);
+    return rows;
   }
 
   async function ensureBlob(ref: Ref, row: ReleaseRow, beforeUpstream: () => void): Promise<FileHandle> {
@@ -239,8 +252,9 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
       log(`blob ${row.sha256} missing or corrupt; downloading ${ref.key}@${row.tag} again`);
       const fr = await ref.forge.release(ref.path, row.tag);
       if (fr.tag !== row.tag) throw new ProxyError(502, "forge returned a different tag");
-      pinned(row, fr);
-      const fresh = await download(ref, fr);
+      pinned(store.release(ref.key, row.tag), fr);
+      const asset = fr.assets.find((a) => a.assetId === row.asset_id)!;
+      const fresh = await download(ref, asset);
       if (sha256(fresh) !== row.sha256 || fresh.length !== row.size) throw new ProxyError(502, "release changed upstream");
       store.writeBlob(row.sha256, fresh);
     });
@@ -252,20 +266,28 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
   function view(key: string) {
     const mod = store.mod(key);
     if (!mod) return undefined;
-    const modYank = yankReason(mod.url);
+    const releases = new Map<string, {
+      tag: string; releaseId: number;
+      mods: Record<string, { assetId: number; sha256: string; size: number; manifest: unknown;
+        firstSeen: string; downloads: number; attestations: number; yanked?: string }[]>;
+    }>();
+    for (const r of store.releases(key)) {
+      let release = releases.get(r.tag);
+      if (!release) {
+        release = { tag: r.tag, releaseId: r.release_id, mods: Object.create(null) };
+        releases.set(r.tag, release);
+      }
+      const y = yankReason(mod.url, r.tag, r.mod_id, r.sha256);
+      (release.mods[r.mod_id] ??= []).push({
+        assetId: r.asset_id, sha256: r.sha256, size: r.size, manifest: JSON.parse(r.manifest) as unknown,
+        firstSeen: r.first_seen, downloads: r.downloads, attestations: store.bundleCount(r.sha256),
+        ...(y ? { yanked: y } : {}),
+      });
+    }
     return {
-      url: mod.url, firstSeen: mod.first_seen, lastSeen: mod.last_seen, downloads: mod.downloads,
-      stars: mod.stars,
+      url: mod.url, firstSeen: mod.first_seen, lastSeen: mod.last_seen,
       ...(mod.latest ? { latest: mod.latest } : {}),
-      ...(modYank ? { yanked: modYank } : {}),
-      releases: store.releases(key).map((r) => {
-        const y = yankReason(mod.url, r.tag);
-        return {
-          tag: r.tag, releaseId: r.release_id, assetId: r.asset_id, sha256: r.sha256, size: r.size,
-          manifest: JSON.parse(r.manifest) as unknown, firstSeen: r.first_seen, downloads: r.downloads,
-          attestations: store.bundleCount(r.sha256), ...(y ? { yanked: y } : {}),
-        };
-      }),
+      releases: [...releases.values()],
     };
   }
 
@@ -292,13 +314,18 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
     if (!methods.includes(request.method)) throw new ProxyError(405, "method not allowed");
   }
 
-  async function archive(request: Request, ref: Ref, tag: string, beforeUpstream: () => void): Promise<Response> {
+  async function archive(request: Request, ref: Ref, tag: string, modId: string, digest: string,
+    beforeUpstream: () => void): Promise<Response> {
     allow(request, ["GET", "HEAD"]);
     checkTag(tag);
-    const early = tag !== "latest" ? yankReason(ref.url, tag) : yankReason(ref.url);
+    if (!MOD_ID.test(modId) || !DIGEST.test(digest))
+      throw new ProxyError(400, "invalid mod id or digest");
+    const early = tag !== "latest" ? yankReason(ref.url, tag, modId, digest) : undefined;
     if (early) throw new ProxyError(410, `yanked: ${early}`);
-    const row = await resolve(ref, tag, false, beforeUpstream);
-    const yank = yankReason(ref.url, row.tag);
+    const rows = await resolve(ref, tag, false, beforeUpstream);
+    const row = rows.find((r) => r.mod_id === modId && r.sha256 === digest);
+    if (!row) throw new ProxyError(404, "mod variant not found");
+    const yank = yankReason(ref.url, row.tag, modId, digest);
     if (yank) throw new ProxyError(410, `yanked: ${yank}`);
     if (row.size > config.maxArchiveBytes) throw new ProxyError(413, "archive exceeds size limit");
     const file = await ensureBlob(ref, row, beforeUpstream);
@@ -315,7 +342,7 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
         return new Response(null, { status: 304, headers });
       headers["content-length"] = String(row.size);
       if (request.method === "HEAD") return new Response(null, { status: 200, headers });
-      store.countDownload(ref.key, row.tag, iso());
+      store.countDownload(row, iso());
       const stream = file.createReadStream({ start: 0 });
       const body = Readable.toWeb(stream, {
         strategy: { highWaterMark: stream.readableHighWaterMark, size: (chunk: Uint8Array) => chunk.byteLength },
@@ -326,14 +353,51 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
     } finally { if (!streaming) await file.close(); }
   }
 
-  async function modRoute(request: Request, url: URL, segments: string[], beforeUpstream: () => void): Promise<Response> {
+  async function repoRoute(request: Request, url: URL, segments: string[], beforeUpstream: () => void): Promise<Response> {
     const host = segments[0]?.toLowerCase();
     const rest = segments.slice(1);
     const dash = rest.indexOf("-");
     if (dash >= 0) {
       const tail = rest.slice(dash + 1);
-      if (!(tail.length === 3 && tail[0] === "releases" && tail[2] === "archive")) throw new ProxyError(404, "not found");
-      return archive(request, makeRef(host, rest.slice(0, dash)), tail[1], beforeUpstream);
+      if (tail.length === 1 && tail[0] === "stars") {
+        allow(request, ["GET"]);
+        const ref = makeRef(host, rest.slice(0, dash));
+        const repo = store.mod(ref.key);
+        if (!repo) throw new ProxyError(404, "repository not found");
+        return jsonResponse(200, { stars: repo.stars });
+      }
+      if (tail.length === 3 && tail[0] === "mods" && tail[2] === "downloads") {
+        allow(request, ["GET"]);
+        if (!MOD_ID.test(tail[1])) throw new ProxyError(400, "invalid mod id");
+        const ref = makeRef(host, rest.slice(0, dash));
+        if (!store.mod(ref.key)) throw new ProxyError(404, "repository not found");
+        const variants = store.releases(ref.key).filter((row) => row.mod_id === tail[1]);
+        if (!variants.length) throw new ProxyError(404, "mod not found");
+        return jsonResponse(200, { downloads: variants.reduce((total, variant) => total + variant.downloads, 0) });
+      }
+      if (tail.length === 7 && tail[0] === "releases" && tail[2] === "mods" &&
+        tail[4] === "variants" && tail[6] === "archive")
+        return archive(request, makeRef(host, rest.slice(0, dash)), tail[1], tail[3], tail[5], beforeUpstream);
+      if (tail[0] !== "releases" || !(tail.length === 1 ||
+          (tail.length === 3 && tail[2] === "mods") ||
+          (tail.length === 5 && tail[2] === "mods" && (tail[4] === "variants" || tail[4] === "downloads"))))
+        throw new ProxyError(404, "not found");
+      allow(request, tail[4] === "downloads" ? ["GET"] : ["GET", "HEAD"]);
+      if (tail.length > 1) checkTag(tail[1]);
+      if (tail.length === 5 && !MOD_ID.test(tail[3])) throw new ProxyError(400, "invalid mod id");
+      const ref = makeRef(host, rest.slice(0, dash));
+      const mod = view(ref.key);
+      if (!mod) throw new ProxyError(404, "mod not found");
+      if (tail.length === 1) return jsonResponse(200, { releases: mod.releases });
+      const tag = tail[1] === "latest" ? mod.latest : tail[1];
+      const release = mod.releases.find((r) => r.tag === tag);
+      if (!release) throw new ProxyError(404, "release not found");
+      if (tail.length === 3) return jsonResponse(200, { mods: release.mods });
+      const variants = release.mods[tail[3]];
+      if (!variants) throw new ProxyError(404, "mod not found in release");
+      if (tail[4] === "downloads")
+        return jsonResponse(200, { downloads: variants.reduce((total, variant) => total + variant.downloads, 0) });
+      return jsonResponse(200, { variants });
     }
     const ref = makeRef(host, rest);
     if (request.method === "GET") {
@@ -343,11 +407,9 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
     }
     allow(request, ["POST"]);
     const tag = checkTag(url.searchParams.get("tag") ?? "latest");
-    const early = yankReason(ref.url, tag === "latest" ? undefined : tag);
-    if (early) throw new ProxyError(410, `yanked: ${early}`);
     beforeUpstream();
-    const row = await resolve(ref, tag, true, beforeUpstream);
-    await lookup(ref, row.sha256);
+    const rows = await resolve(ref, tag, true, beforeUpstream);
+    for (const digest of new Set(rows.map((row) => row.sha256))) await lookup(ref, digest);
     return jsonResponse(200, view(ref.key));
   }
 
@@ -367,7 +429,7 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
     if (!config.uploadToken) throw new ProxyError(404, "uploads are disabled");
     if (!bearer(request)) throw new ProxyError(401, "invalid upload token");
     if (!owners.length) throw new ProxyError(404, "digest not found");
-    if (owners.every((o) => yankReason(o.url, o.tag))) throw new ProxyError(410, "release yanked");
+    if (owners.every((o) => yankReason(o.url, o.tag, o.mod_id, o.sha256))) throw new ProxyError(410, "release yanked");
     let body: unknown;
     try { body = JSON.parse(new TextDecoder().decode(await readLimited(request, MAX_BUNDLE_BYTES))); }
     catch (error) { if (error instanceof ProxyError) throw error; throw new ProxyError(400, "body is not JSON"); }
@@ -403,14 +465,14 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
         if (segments.length !== 1) break;
         allow(request, ["GET", "HEAD"]);
         return jsonResponse(200, { status: "ok" });
-      case "mods":
+      case "repos":
         if (segments.length === 1) {
           allow(request, ["GET"]);
-          const mods = store.mods().filter((m) => m.host === GITHUB_HOST).map((m) => view(m.key)!);
-          mods.sort((a, b) => b.downloads - a.downloads || (a.url < b.url ? -1 : a.url > b.url ? 1 : 0));
-          return jsonResponse(200, { mods });
+          const repos = store.mods().filter((m) => m.host === GITHUB_HOST);
+          repos.sort((a, b) => b.downloads - a.downloads || (a.url < b.url ? -1 : a.url > b.url ? 1 : 0));
+          return jsonResponse(200, { repos: repos.map((repo) => view(repo.key)!) });
         }
-        return modRoute(request, url, segments.slice(1), beforeUpstream);
+        return repoRoute(request, url, segments.slice(1), beforeUpstream);
       case "attestations":
         return attestationRoute(request, segments);
     }
@@ -426,7 +488,11 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
 
   const active = new Set<Promise<Response>>();
   function handle(request: Request, remoteAddress?: string): Promise<Response> {
-    if (closed) return Promise.resolve(jsonResponse(503, { error: "proxy is shutting down" }));
+    if (closed) {
+      const response = jsonResponse(503, { error: "proxy is shutting down" });
+      return Promise.resolve(request.method === "HEAD"
+        ? new Response(null, { status: response.status, headers: response.headers }) : response);
+    }
     const running = respond(request, remoteAddress);
     active.add(running);
     return running.finally(() => active.delete(running));
@@ -447,6 +513,8 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
         response = jsonResponse(500, { error: "internal error" });
       }
     }
+    if (request.method === "HEAD" && response.body)
+      response = new Response(null, { status: response.status, headers: response.headers });
     for (const [k, v] of Object.entries(CORS)) response.headers.set(k, v);
     log(`${request.method} ${new URL(request.url).pathname} ${response.status}`);
     return response;

@@ -1,11 +1,12 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
+import { prerelease, valid } from "semver";
 import { device } from "../../core/src/contract.ts";
 import { githubModSource } from "../../core/src/mod/source.ts";
 import { canonicalIp } from "./rate-limit.ts";
 
-export interface Yank { source: string; tag?: string; reason?: string; }
+export interface Yank { source: string; tag: string; modId: string; sha256: string; reason?: string; }
 export interface ProxyConfig {
   yanked: Yank[];
   refreshSeconds: number;
@@ -43,13 +44,17 @@ export function parseConfig(value: unknown, env: Record<string, string | undefin
     if (!Array.isArray(value.yanked)) throw new Error("config yanked must be an array");
     for (const entry of value.yanked) {
       if (!object(entry)) throw new Error("yanked entries must be objects");
-      noUnknown(entry, ["source", "tag", "reason"], "yanked");
+      noUnknown(entry, ["source", "tag", "modId", "sha256", "reason"], "yanked");
       if (typeof entry.source !== "string") throw new Error("yanked entry needs a source");
-      if (entry.tag !== undefined && typeof entry.tag !== "string") throw new Error("yanked tag must be a string");
+      if (typeof entry.tag !== "string" || entry.tag.length > 64 || !/^v?\d/.test(entry.tag) ||
+          !valid(entry.tag.replace(/^v/, "")) || prerelease(entry.tag.replace(/^v/, "")) ||
+          typeof entry.modId !== "string" || !/^[a-z][a-z0-9_]{1,31}$/.test(entry.modId) ||
+          typeof entry.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(entry.sha256))
+        throw new Error("yanked entries require a stable tag, modId and sha256; migrate old repository/tag yanks");
       if (entry.reason !== undefined && typeof entry.reason !== "string") throw new Error("yanked reason must be a string");
       yanked.push({
         source: githubModSource(entry.source).url,
-        ...(entry.tag !== undefined ? { tag: entry.tag } : {}),
+        tag: entry.tag, modId: entry.modId, sha256: entry.sha256,
         ...(entry.reason !== undefined ? { reason: entry.reason || "yanked" } : {}),
       });
     }

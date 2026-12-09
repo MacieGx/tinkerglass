@@ -14,6 +14,6 @@ const running = await serveProxy({
   port, host: values.host, ...(values.dir ? { dir: values.dir } : {}),
   ...(values.config ? { configFile: values.config } : {}), ...(values.prefix ? { prefix: values.prefix } : {}),
 });
-process.stdout.write(`mod proxy at ${running.url}/mods\n`);
+process.stdout.write(`mod proxy at ${running.url}/repos\n`);
 await new Promise<void>((resolve) => { process.once("SIGINT", resolve); process.once("SIGTERM", resolve); });
 await running.close();

@@ -14,7 +14,7 @@ register(`${MOD}proxy`, {
     }
     const host = a.flags.get("host");
     const running = await serveProxy({ ...proxyOptions(a), host: typeof host === "string" ? host : "127.0.0.1" });
-    out(`mod proxy at ${running.url}/mods; Ctrl-C to stop`, { ok: true, url: running.url });
+    out(`mod proxy at ${running.url}/repos; Ctrl-C to stop`, { ok: true, url: running.url });
     await new Promise<void>((resolve) => {
       const stop = () => {
         process.off("SIGINT", stop);

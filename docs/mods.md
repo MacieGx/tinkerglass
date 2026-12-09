@@ -90,6 +90,12 @@ manifest's schema version. A mod with `web.panel` also carries its
 prebuilt panel, with `index.html` as entry point. The release tag is the mod's version,
 optionally prefixed with `v`.
 
+A repository release can provide multiple mod archives to the proxy as `tinkerglass-mod.zip` or
+`tinkerglass-mod-*.zip` assets. Their manifest IDs identify mods; their SHA-256 digests distinguish
+variants of the same mod. Every manifest version must match the repository tag. Clients must select
+and validate a compatible variant; the proxy does not select by platform or firmware. Publishing
+and client integration for these multi-archive releases are not provided here.
+
 Mods with generated nanopb code can declare it in `build.protos`:
 
 ```json

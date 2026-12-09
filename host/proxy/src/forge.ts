@@ -1,4 +1,4 @@
-import { MOD_RELEASE_ASSET } from "../../core/src/mod/release.ts";
+import proxyContract from "../../../contract/mod-proxy.json" with { type: "json" };
 import { ModRepositoryError, requireGitHubModTopic } from "../../core/src/mod/source.ts";
 import { MAX_BUNDLE_BYTES, MAX_BUNDLES } from "./attest.ts";
 import { checkUrl, httpGet, ProxyError, type Fetched } from "./http.ts";
@@ -7,13 +7,17 @@ import { decodeSnappyBlock, SnappySizeError } from "./snappy.ts";
 export const GITHUB_HOST = "github.com";
 const GITHUB_API = "https://api.github.com";
 const BUNDLE_ORIGIN = "https://tmaproduction.blob.core.windows.net";
-export interface ForgeRelease {
-  tag: string;
-  releaseId: number;
+export interface ForgeAsset {
   assetId: number;
   size?: number;
   sha256?: string;
   download: string;
+}
+
+export interface ForgeRelease {
+  tag: string;
+  releaseId: number;
+  assets: ForgeAsset[];
   /** from the repository object fetched anyway; absent when GitHub sent no valid count */
   stars?: number;
 }
@@ -99,18 +103,28 @@ export function makeForge(ctx: ForgeContext): Forge {
       if (releasePath[1].toLowerCase() !== path)
         throw new ProxyError(422, "repository moved; select the new source explicitly");
       if (r.draft || r.prerelease) throw new ProxyError(422, "release is not stable");
-      const all = r.assets.filter(record);
-      const found = all.filter((a) => a.name === MOD_RELEASE_ASSET);
-      if (found.length !== 1 || all.length !== 1) throw new ProxyError(422, `release must have exactly one ${MOD_RELEASE_ASSET} asset`);
-      const asset = found[0];
-      if (!id(asset.id) || asset.state !== "uploaded")
-        throw new ProxyError(422, "release asset is not uploaded");
-      const download = `${api}/repos/${path}/releases/assets/${asset.id}`;
+      const found = r.assets.filter((a) => record(a) && typeof a.name === "string" &&
+        (a.name === "tinkerglass-mod.zip" || /^tinkerglass-mod-.+\.zip$/.test(a.name)));
+      if (!found.length) throw new ProxyError(422, "release has no tinkerglass mod archives");
+      if (found.length > proxyContract.limits.release_archives) throw new ProxyError(422, "too many mod archives");
+      const names = new Set<string>();
+      const ids = new Set<number>();
+      const assets = found.map((value): ForgeAsset => {
+        if (!record(value) || typeof value.name !== "string" || !id(value.id) || value.state !== "uploaded")
+          throw new ProxyError(422, "release asset is not uploaded");
+        if (names.has(value.name) || ids.has(value.id)) throw new ProxyError(422, "duplicate release asset");
+        names.add(value.name);
+        ids.add(value.id);
+        const size = sizeOf(value.size);
+        const sha256 = shaOf(value.digest);
+        return {
+          assetId: value.id, download: `${api}/repos/${path}/releases/assets/${value.id}`,
+          ...(size !== undefined ? { size } : {}), ...(sha256 !== undefined ? { sha256 } : {}),
+        };
+      });
       const stars = starsOf(repository);
       return {
-        tag: r.tag_name, releaseId: r.id, assetId: asset.id, download, ...(stars !== undefined ? { stars } : {}),
-        ...(sizeOf(asset.size) !== undefined ? { size: sizeOf(asset.size)! } : {}),
-        ...(shaOf(asset.digest) ? { sha256: shaOf(asset.digest)! } : {}),
+        tag: r.tag_name, releaseId: r.id, assets, ...(stars !== undefined ? { stars } : {}),
       };
     },
     async stars(path) {

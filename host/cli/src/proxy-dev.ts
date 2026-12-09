@@ -24,7 +24,7 @@ export function modProxy(): Plugin {
             ...(dir ? { dir: resolve(dir) } : {}),
             ...(configFile ? { configFile: resolve(configFile) } : {}),
           });
-          process.stderr.write(`mod proxy at ${running.url}/mods\n`);
+          process.stderr.write(`mod proxy at ${running.url}/repos\n`);
         }
         server.config.env.VITE_TG_MOD_PROXY = running.url;
         const proxy = running;

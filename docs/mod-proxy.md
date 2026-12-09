@@ -25,7 +25,7 @@ node host/proxy/src/main.ts [--port=8787] [--host=127.0.0.1] [--dir=<dir>] [--co
 - `./tg web --local-proxy` runs one with the dev server (same `--proxy-*` options); plain `./tg web` starts none and
   passes the public proxy's URL, `public_url` in [`contract/mod-proxy.json`](../contract/mod-proxy.json), as
   `VITE_TG_MOD_PROXY` (nothing in the app reads it yet).
-- Prints `mod proxy at <url>/mods`. SIGINT/SIGTERM cancel outstanding upstream requests, close open
+- Prints `mod proxy at <url>/repos`. SIGINT/SIGTERM cancel outstanding upstream requests, close open
   connections (a stalled download does not delay exit), drain the refresh and exit 0.
 - Default dir: `$XDG_CACHE_HOME/tinkerglass/mods` (unset or relative: `~/.cache/tinkerglass/mods`).
 - Binds loopback by default. The proxy has no client authentication. Anyone who can reach it can announce arbitrary
@@ -47,13 +47,27 @@ unambiguous. Routes remain host-keyed so other adapters can be added later; only
 
 | Route | Result |
 |---|---|
-| `GET /mods` | `{ mods: Mod[] }`, downloads descending, then URL |
-| `GET /mods/<forge>/<path>` | one `Mod`; 404 if never seen (no forge contact) |
-| `POST /mods/<forge>/<path>[?tag=<tag>]` | announce: fetch, verify and cache now (default latest); returns the `Mod`; explicitly yanked tags and yanked mods return 410 |
-| `GET\|HEAD /mods/<forge>/<path>/-/releases/<tag>/archive` | the zip |
+| `GET /repos` | `RepoList`: `{ repos: Repo[] }`, downloads descending, then URL |
+| `GET /repos/<forge>/<path>` | one `Repo`; 404 if never seen (no forge contact) |
+| `POST /repos/<forge>/<path>[?tag=<tag>]` | announce: fetch, verify and cache the entire release (default latest); returns the `Repo` |
+| `GET /repos/<forge>/<path>/-/stars` | `{ stars: number \| null }`; cached GitHub stars |
+| `GET /repos/<forge>/<path>/-/mods/<mod-id>/downloads` | `{ downloads: number }`; sum across releases and variants |
+| `GET\|HEAD /repos/<forge>/<path>/-/releases` | `{ releases: Release[] }` |
+| `GET\|HEAD /repos/<forge>/<path>/-/releases/<tag>/mods` | `{ mods: { [mod-id]: Variant[] } }` |
+| `GET /repos/<forge>/<path>/-/releases/<tag>/mods/<mod-id>/downloads` | `{ downloads: number }`; sum across variants |
+| `GET\|HEAD /repos/<forge>/<path>/-/releases/<tag>/mods/<mod-id>/variants` | `{ variants: Variant[] }` |
+| `GET\|HEAD /repos/<forge>/<path>/-/releases/<tag>/mods/<mod-id>/variants/<sha256>/archive` | the selected zip |
 | `GET /attestations/sha256/<digest>` | stored bundles for a cached artifact |
 | `POST /attestations/sha256/<digest>` | add bundles (needs `uploadToken`) |
 | `GET /health` | `{ "status": "ok" }` |
+
+The three listing routes read the cache only, including yanked variants. `latest` uses the stored repository latest
+tag without refreshing it. An unknown repository, tag, latest tag or mod ID returns 404; HEAD has the same status and
+headers as GET, without a body.
+
+Stars and download counts are also cache-only. Stars are null until a valid GitHub count is recorded.
+Mod downloads sum all variants for that repository and mod ID, including yanked variants, across all cached releases or
+for one tag; `latest` uses the stored repository latest tag. Unknown repositories, tags and mods return 404.
 
 Archive responses carry `application/zip`, `etag: "sha256-<digest>"` (`If-None-Match` gives 304), `x-mod-tag` (the resolved
 tag, also for `latest`), `x-mod-sha256`, `x-mod-release-id`, `x-mod-asset-id`, `cache-control: no-cache` and, except on
@@ -74,24 +88,54 @@ Counts are local to this proxy and do not include GitHub downloads or downloads 
 
 ### Data
 
-- **Mod:** `url`, `firstSeen`, `lastSeen`, `downloads`, `stars`
-  (number or null), `latest?`, `yanked?`, `releases[]` (newest first).
-- **Release:** `tag`, `releaseId`, `assetId`, `sha256`, `size`, `manifest` (the release's `mod.json`), `firstSeen`,
-  `downloads`, `attestations` (bundle count), `yanked?`.
+- **Repo:** repository `url`, `firstSeen`, `lastSeen`, `latest?`, `releases[]` (newest first).
+- **Release:** `tag`, `releaseId`, `mods` (an object mapping manifest mod IDs to arrays of variants).
+- **Variant:** `assetId`, `sha256`, `size`, `manifest` (the archive's `mod.json`), `firstSeen`,
+  `downloads`, `attestations` (bundle count), `yanked?`. Variants are sorted by digest.
 - **Attestation set:** `{ sha256, bundles: [...], github: { checkedAt, error? } | null }`; `github` is null until a GitHub
   lookup ran.
 
+For example, one entry in `releases` can contain:
+
+```json
+{
+  "tag": "v1.0.0",
+  "releaseId": 123,
+  "mods": {
+    "background": [
+      {
+        "assetId": 456,
+        "sha256": "<64 lowercase hex characters>",
+        "size": 1024,
+        "manifest": { "id": "background", "version": "1.0.0", "platforms": { "zv902": "1.0.1600" } },
+        "firstSeen": "2026-01-01T00:00:00.000Z",
+        "downloads": 0,
+        "attestations": 0
+      }
+    ]
+  }
+}
+```
+
+The actual manifest is complete. A client chooses a compatible entry and requests its exact mod ID and digest;
+the proxy does not select variants or verify that the requesting device is compatible.
+
 ## Releases
 
-- A release has exactly one `tinkerglass-mod.zip` asset and is validated like an install.
+- A release has 1–32 matching assets: `tinkerglass-mod.zip` or `tinkerglass-mod-*.zip`. Other assets are ignored.
+  Filenames identify candidates only; the manifest supplies the mod ID, and the archive SHA-256 distinguishes variants.
+  Duplicate mod ID and digest pairs are rejected. Mod versions must all match the tag, optionally without `v`.
+- All matching archives are validated like an install before the release appears in the catalog or `latest` advances.
+  One invalid archive rejects the whole release. Processing is sequential; an interrupted or failed admission can leave
+  unreferenced content-addressed blobs, which are not catalog entries.
 - Size: rejected if the GitHub-reported size exceeds `maxArchiveBytes`, enforced while streaming, and checked against the
   reported size and digest when present. Cache hits obey the current limit. Upstream JSON is limited to 2 MiB.
-- Identity pin: per tag, recorded release IDs, archive digest and size do not change. A mismatch is a 502. Without a
+- Identity pin: per tag, the release ID and complete set of asset IDs, archive digests and sizes do not change. A mismatch is a 502. Without a
   GitHub-reported digest the archive is downloaded again to compare; if that download fails transiently, the cached
   archive is served.
 - Repository moves are rejected; select the new repository explicitly.
 - Prereleases and drafts are rejected.
-- Yanked releases answer 410 and stay listed, marked.
+- Yanked variants answer 410 and stay listed, marked. Announcement still indexes the release.
 
 ## Storage and caching
 
@@ -102,7 +146,8 @@ Counts are local to this proxy and do not include GitHub downloads or downloads 
   match the recorded digest. New upstream archives are still buffered for release validation.
 - `latest` is reused for 300 s, then the forge is asked; announce always asks.
 - Each explicitly requested or announced tag is cached independently and remains in `releases[]`; the proxy does not
-  enumerate a repository's historical releases.
+  enumerate a repository's historical releases. `latest` is GitHub's latest repository release, not the latest release
+  for a mod or compatible device. If its mod ID or digest is absent, archive requests return 404.
 - Concurrent identical resolves (an archive request and an announcement of the same tag included), downloads and
   lookups share one operation.
 - If the forge fails and the release is cached, the cache is served.
@@ -122,12 +167,23 @@ A JSON object read once at startup. Unknown keys are rejected; all keys are opti
 
 | Key | Default |
 |---|---|
-| `yanked` | `[]`; entries `{ source, tag?, reason? }`, no `tag` yanks the whole mod |
+| `yanked` | `[]`; entries `{ source, tag, modId, sha256, reason? }` yank one exact variant |
 | `refreshSeconds` | 3600; integer from 0 to 2147483 seconds between star refreshes, 0 turns the refresh off |
 | `maxArchiveBytes` | `device.limits.ram_bytes` (also the maximum) |
 | `uploadToken` | unset disables uploads (404); `TG_PROXY_UPLOAD_TOKEN` also works |
 | `requestsPerMinute` | 5; positive integer, per client IP |
 | `trustedProxies` | `[]`; exact IP addresses allowed to supply `CF-Connecting-IP` |
+
+### Migrating old yanks
+
+The archive API and catalog are breaking changes. Existing cache databases migrate automatically, preserving
+download counts and blobs. Back up the cache before upgrading; old proxy versions cannot use the migrated database.
+Old repository-wide and tag-wide yank entries are rejected at startup. Convert them to
+one entry per affected cached variant using each repository's catalog (`releases[].tag` and
+`releases[].mods[modId][].sha256`), retaining the reason. Start a proxy against a copy of the cache with the old
+rules removed to inspect that catalog offline, then update the real configuration before restarting the real proxy.
+Stop the proxy before copying its SQLite database, WAL and blob directories.
+Enumerate uncached releases and variants separately: exact rules do not cover unseen or future variants.
 
 ### Rate limiting and Cloudflare Tunnel
 
@@ -164,7 +220,7 @@ it fetches for the topic check, so a new mod has stars right away. The proxy doe
 
 ## Attestations
 
-- Bundles belong to an artifact digest and are shared by every release with it. Duplicates (canonical hash) are stored once.
+- Bundles belong to an artifact digest and are shared by every variant with it. Duplicates (canonical hash) are stored once.
 - Every bundle, fetched or uploaded, must have a basic Sigstore bundle shape and a subject digest equal to the artifact
   digest. There is no signature, certificate or identity check: acceptance means "attests this digest".
 - Bundles are only ever added. Empty results, errors and 404 never remove any. At most 100 per digest.
@@ -177,7 +233,7 @@ it fetches for the topic check, so a new mod has stars right away. The proxy doe
   to 1 MiB. Exceeding a limit, or a pagination loop, fails the whole lookup with nothing stored.
   `github.checkedAt` (and `error`) is recorded, and a failure never blocks serving the archive.
 - **Upload:** `POST /attestations/sha256/<digest>` with `Authorization: Bearer <uploadToken>`. The digest must belong to a
-  cached, non-yanked release (404 / 410). The body is one bundle or an array, at most 1 MiB (413). All-or-nothing: any invalid
+  cached, non-yanked variant (404 / 410). The body is one bundle or an array, at most 1 MiB (413). All-or-nothing: any invalid
   bundle gives 422. Idempotent. Returns the attestation set.
 
 ## Security
