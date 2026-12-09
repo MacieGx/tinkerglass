@@ -56,18 +56,23 @@ while [ -d "$R" ]; do sleep 0.05; done
 
 // Fake UI. Behaviour from $TG_ROOT/ui.mode: ok | crash | crash-in-init | silent | late-crash
 // (reports healthy modules, then crashes after a second: fine at the early report, never healthy)
+// | held (modules loaded but no frame drawn until $TG_ROOT/ui.draw exists).
+// On SIGTERM it first runs $TG_ROOT/ui.onstop once (sh), as a writer that publishes on its way out.
 export const FAKE_UI = `#!/bin/sh
 R="$TG_ROOT"
 echo "start pid=$$ preload=$LD_PRELOAD expect=$TG_EXPECT" >> "$R/ui.log"
-RUN="$R/data/vendor/tinkerglass/run"
+RUN="$R/data/tinkerglass/run"
+trap 'if [ -f "$R/ui.onstop" ]; then . "$R/ui.onstop"; rm -f "$R/ui.onstop"; fi; echo "stop pid=$$" >> "$R/ui.log"; exit 0' TERM
 case "$(cat "$R/ui.mode" 2>/dev/null)" in
   crash) kill -SEGV $$ ;;
   crash-in-init) echo "init $R/vendor/tinkerglass/vX/mods/bad/bad.so" > "$RUN/breadcrumb"; kill -SEGV $$ ;;
   silent) ;;
   late-crash) echo "pid=$$ loaded=$TG_EXPECT expected=$TG_EXPECT frames=12 t=10" > "$RUN/health"; sleep 1; kill -SEGV $$ ;;
+  held) echo "pid=$$ loaded=$TG_EXPECT expected=$TG_EXPECT frames=0 t=1" > "$RUN/health"
+        while [ ! -e "$R/ui.draw" ]; do sleep 0.05; done
+        echo "pid=$$ loaded=$TG_EXPECT expected=$TG_EXPECT frames=12 t=30" > "$RUN/health" ;;
   *) echo "pid=$$ loaded=$TG_EXPECT expected=$TG_EXPECT frames=12 t=30" > "$RUN/health" ;;
 esac
-trap 'echo "stop pid=$$" >> "$R/ui.log"; exit 0' TERM
 while [ -d "$R" ]; do sleep 0.05; done
 `;
 
@@ -76,7 +81,7 @@ while [ -d "$R" ]; do sleep 0.05; done
 // `-Z` is its stopper: logged, and it removes the marker.
 export const FAKE_HUB = `#!/bin/sh
 R="$TG_ROOT"
-M="$R/data/vendor/tinkerglass/run/hub/imu_on"
+M="$R/data/tinkerglass/run/hub/imu_on"
 if [ "$1" = "-Z" ]; then echo "stopper $*" >> "$R/hub.log"; rm -f "$M"; exit 0; fi
 echo "start pid=$$" >> "$R/hub.log"
 case "$(cat "$R/hub.mode" 2>/dev/null)" in
@@ -106,7 +111,7 @@ export function fakeMem(dir: string, words: Record<number, number>) {
  *  selinux_state is at a matrix address (tgd boot's switch succeeds). */
 export function makeFakeRoot(dir: string): void {
   mkdirSync(join(dir, "vendor/etc"), { recursive: true });   // stock; tgd never creates it
-  mkdirSync(join(dir, "data/vendor"), { recursive: true });  // created by Android's init
+  mkdirSync(join(dir, "data"), { recursive: true });  // the data partition
   mkdirSync(join(dir, "system/bin"), { recursive: true });
   writeFileSync(join(dir, "system/bin/dji_glasses"), FAKE_UI);
   chmodSync(join(dir, "system/bin/dji_glasses"), 0o755);

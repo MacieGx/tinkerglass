@@ -8,11 +8,11 @@ import { fileURLToPath } from "node:url";
 import { strToU8, zipSync } from "fflate";
 import { discoverMods } from "../../cli/src/build.ts";
 import { generateValidators, VALIDATORS_PATH } from "../../cli/src/genschema.ts";
-import { readBundle, sha256Hex } from "../src/bundle.ts";
+import { BUNDLE_SCHEMA, readBundle, sha256Hex } from "../src/bundle.ts";
 import { device } from "../src/contract.ts";
 import { validateMod, validateRelease } from "../src/gen/validators.js";
-import { validateManifest } from "../src/mod/manifest.ts";
-import { readModRelease, writeModRelease, type ModReleaseMeta } from "../src/mod/release.ts";
+import { settingShown, validateManifest } from "../src/mod/manifest.ts";
+import { readModRelease, sdkCompatible, writeModRelease, type ModReleaseMeta } from "../src/mod/release.ts";
 import { validateModSchema, validateReleaseSchema } from "../src/schema.ts";
 
 const root = fileURLToPath(new URL("../../..", import.meta.url));
@@ -58,6 +58,34 @@ test("schema rejects malformed manifest fields while preserving semantic checks"
   assert.throws(() => validateManifest(legacy), /\/conflicts\/0/);
 });
 
+test("a setting's when names other bool, enum or int settings of the mod, with values they can hold", () => {
+  const config = {
+    mode: { type: "enum", label: "Mode", default: "ap", options: ["ap", "join"] },
+    fast: { type: "bool", label: "Fast", default: true },
+    level: { type: "int", label: "Level", default: 5, min: 1, max: 9 },
+    name: { type: "string", label: "Name", default: "" },
+  };
+  const withWhen = (when: unknown) =>
+    ({ ...manifest, config: { ...config, extra: { type: "bool", label: "Extra", default: false, when } } });
+  const good = validateManifest(withWhen({ mode: "ap", fast: [true], level: [5, 9] }));
+  const extra = good.config!.extra;
+  assert.equal(settingShown(good.config!, extra, {}), true, "defaults count");
+  assert.equal(settingShown(good.config!, extra, { mode: "join" }), false);
+  assert.equal(settingShown(good.config!, extra, { level: 1 }), false);
+  for (const [when, error] of [
+    [{}, /\/config\/extra\/when/],
+    [{ mode: [] }, /\/config\/extra\/when/],
+    [{ mode: "ap", fast: true, level: 1, extra: true, name: "x" }, /\/config\/extra\/when/],
+    [{ missing: "ap" }, /config extra: when needs .* not missing/],
+    [{ extra: true }, /config extra: when needs .* not extra/],
+    [{ name: "x" }, /config extra: when needs .* not name/],
+    [{ mode: "both" }, /when mode "both" is not a value of mode/],
+    [{ fast: "1" }, /when fast "1" is not a value of fast/],
+    [{ level: 10 }, /when level 10 is not a value of level/],
+    [{ level: [2, 2.5] }, /\/config\/extra\/when\/level/],
+  ] as const) assert.throws(() => validateManifest(withWhen(when)), error, JSON.stringify(when));
+});
+
 test("build discovery and bundle reader reject schema-invalid manifests", async () => {
   const dir = mkdtempSync(join(tmpdir(), "tg-schema-"));
   try {
@@ -73,7 +101,7 @@ test("build discovery and bundle reader reject schema-invalid manifests", async 
       const message = json ? JSON.parse(cli.stdout).error : cli.stdout;
       assert.match(message, /example.*\/build\/preload\/src.*must be array/);
     }
-    const bundle = { schema: 1, name: "tinkerglass", sdk: device.sdk, version: "1",
+    const bundle = { schema: BUNDLE_SCHEMA, name: "tinkerglass", sdk: device.sdk, version: "1",
       runtime: { files: [] }, mods: [{ manifest: invalid, files: [] }] };
     const zip = zipSync({ "bundle.json": strToU8(JSON.stringify(bundle)) });
     await assert.rejects(readBundle(zip, "local"), /bundle mod example.*\/build\/preload\/src/);
@@ -116,7 +144,7 @@ test("release schema and semantic archive checks both apply", async () => {
   await assert.rejects(read(invalidMode), /release\.json.*\/files\/0/);
   const wrongSdk = { ...meta, sdk: "99.0.0" };
   assert.equal(validateRelease(wrongSdk), true);
-  await assert.rejects(read(wrongSdk), /release\.json: SDK 99\.0\.0 does not match/);
+  await assert.rejects(read(wrongSdk), /release\.json: SDK 99\.0\.0 is not compatible/);
   const missingEntry = { ...meta, panel: { ...meta.panel!, entry: "missing.html" } };
   assert.equal(validateRelease(missingEntry), true);
   await assert.rejects(read(missingEntry), /panel entry missing/);
@@ -126,6 +154,25 @@ test("release schema and semantic archive checks both apply", async () => {
   assert.equal(validateRelease(noPanel), false);
   const unexpectedPanel = { ...meta, manifest };
   assert.throws(() => validateReleaseSchema(unexpectedPanel), /release\.json: \/panel is not allowed/);
+});
+
+test("a release loads with the same SDK major, no newer than the app's", async () => {
+  assert.ok(sdkCompatible("1.0.0", "1.1.0"));
+  assert.ok(sdkCompatible("1.1.0", "1.1.0"));
+  assert.ok(sdkCompatible("1.0.9", "1.1.0"));
+  assert.ok(!sdkCompatible("1.2.0", "1.1.0"));
+  assert.ok(!sdkCompatible("1.1.1", "1.1.0"));
+  assert.ok(sdkCompatible("2.0.0", "2.1.0"));
+  assert.ok(!sdkCompatible("1.1.0", "2.1.0"));
+  assert.ok(!sdkCompatible("0.9.0", "1.1.0"));
+  assert.ok(!sdkCompatible("1.0", "1.1.0"));
+  const { meta, files, panel } = await releaseFixture();
+  const older = `${device.sdk.split(".")[0]}.0.0`;
+  const r = await readModRelease(writeModRelease({ ...meta, sdk: older }, files, panel), "v1.0.0");
+  assert.equal(r.meta.sdk, older);
+  const [ma, mi] = device.sdk.split(".").map(Number);
+  await assert.rejects(readModRelease(writeModRelease({ ...meta, sdk: `${ma}.${mi + 1}.0` }, files, panel)), /is not compatible/);
+  await assert.rejects(readModRelease(writeModRelease({ ...meta, sdk: `${ma + 1}.0.0` }, files, panel)), /is not compatible/);
 });
 
 test("release inflation enforces decoded size even when ZIP metadata lies", async () => {

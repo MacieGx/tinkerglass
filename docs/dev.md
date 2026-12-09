@@ -82,7 +82,7 @@ old top-level names (`tg build`, `tg push`, …) still work but are no longer li
 | `./tg config <mod> [k=v...]` | show or change settings |
 | `./tg dev snap [file.png] [--scale=2]` / `./tg dev shell [cmd]` | screenshot of the UI (GUI plane; refused when the UI has drawn nothing since it started, never a stale picture) / root shell, stdout and stderr together, the exit code shown |
 | `./tg dev key DOWN DOWN OK [--snap=ui.png]` | press buttons (BACK, OK, UP, DOWN, LEFT, RIGHT), optionally screenshot afterwards |
-| `./tg uninstall [--purge]` | remove everything (settings kept unless `--purge`) |
+| `./tg uninstall [--purge]` | remove everything (settings kept unless `--purge`), also `/data/local/tmp/tinkerglass*`; an old version still in use stays on `/vendor`, never started again, until the next install; to delete it now, restart the goggles and run it again |
 
 
 ## Testing a branch or a PR
@@ -91,13 +91,21 @@ old top-level names (`tg build`, `tg push`, …) still work but are no longer li
   or `./tg dev push` from the CLI. Without goggles, `/app/?demo=<screen>` on the dev server shows
   each screen with made-up state (`install`, `upload`, `settle`, `health`, `final`, `overview`,
   `boot-on`, `boot-paused`, `crash`, `update`, `error`, `fwdialog`, `natartos`, `connecting`,
-  `needclick`, `disconnected`; append `-untested` for the firmware warning, `#logs`/`#more` for a tab).
+  `needclick`, `disconnected`, `cast`, `network`, `network-join`). The last three show Screen Cast
+  playing a recorded liveview and the Network panel (a default hotspot, or join for `network-join`).
+  Run `./tg web --experimental` and put a `tg screencast --out` recording at
+  `host/web/static/demo-liveview.h264`. Append `-untested` for the firmware warning, `#logs`/`#more`
+  for a tab.
 - Someone's PR, no checkout: `./tg web --pr=<n>` serves the site CI built for it (Connect, then
   "Try"), or `./tg dev push --pr=<n>` installs its bundle from the CLI. Both install into RAM; restarting
   the goggles brings back the previous state. Each PR gets its own localhost port, so it never
   shares the browser's USB permission or stored ADB key with your own dev server.
 
 ## CI, releases
+
+The two executable/mmap lease tests need an executable, non-overlay filesystem at `$TMPDIR`
+(normally `/tmp`) or `/dev/shm`. Native tests skip just those two with a reason when neither
+qualifies; `./tg dev test --container` provides an executable tmpfs.
 
 - [ci.yml](../.github/workflows/ci.yml): checks, tests, device build, static site; artifacts
   `bundle` and `site`. It runs once per push to a pull request and on main; a branch without a PR

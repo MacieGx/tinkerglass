@@ -4,9 +4,9 @@
 
 #define TG_NAME "tinkerglass"
 #define TG_SDK_MAJOR 1
-#define TG_SDK_MINOR 0
+#define TG_SDK_MINOR 1
 #define TG_SDK_PATCH 0
-#define TG_SDK_VERSION "1.0.0"
+#define TG_SDK_VERSION "1.1.0"
 #define TG_INDEX_FORMAT 1
 
 #define TG_PATH_VENDOR_MOUNT "/vendor"
@@ -17,19 +17,21 @@
 #define TG_PATH_BOOTMODE "/sys/devices/platform/soc/soc:bootmode/bootmode"
 #define TG_PATH_AGING_STATE "/data/dji/amt/state"
 #define TG_PATH_BLACKBOX_LOG "/blackbox/system/system.log"
-#define TG_PATH_DATA_ROOT "/data/vendor/tinkerglass"
-#define TG_PATH_CONFIG "/data/vendor/tinkerglass/config"
-#define TG_PATH_DATA "/data/vendor/tinkerglass/data"
-#define TG_PATH_STATE "/data/vendor/tinkerglass/state"
-#define TG_PATH_LOG "/data/vendor/tinkerglass/log"
-#define TG_PATH_RUN "/data/vendor/tinkerglass/run"
-#define TG_PATH_STAGE "/data/vendor/tinkerglass/stage"
+#define TG_PATH_DATA_ROOT "/data/tinkerglass"
+#define TG_PATH_CONFIG "/data/tinkerglass/config"
+#define TG_PATH_DATA "/data/tinkerglass/data"
+#define TG_PATH_STATE "/data/tinkerglass/state"
+#define TG_PATH_LOG "/data/tinkerglass/log"
+#define TG_PATH_RUN "/data/tinkerglass/run"
+#define TG_PATH_STAGE "/data/tinkerglass/stage"
+#define TG_PATH_UPLOADS "/data/tinkerglass/uploads"
 #define TG_PATH_UI_BINARY "/system/bin/dji_glasses"
+#define TG_PATH_DJI_LIB_DIR "/system/lib64"
 #define TG_PATH_SHELL "/system/bin/sh"
 #define TG_PATH_INPUT_DIR "/dev/input"
 #define TG_PATH_DEV_MEM "/dev/mem"
 #define TG_PATH_LEGACY_NATARTOS "/vendor/natartos"
-#define TG_PATH_DEV_TMP "/data/local/tmp/tinkerglass-dev"
+#define TG_PATH_LEGACY_DATA_ROOT "/data/vendor/tinkerglass"
 
 #define TG_FILE_INDEX "index"
 #define TG_FILE_MENU "menu"
@@ -54,6 +56,7 @@
 #define TG_FILE_DISABLED "disabled"
 #define TG_FILE_ATTEMPTS "attempts"
 #define TG_FILE_BUILD "build"
+#define TG_FILE_INSTALL_ID "install_id"
 #define TG_FILE_LAST_BOOT "last_boot"
 #define TG_FILE_LAST_CRASH "last_crash"
 #define TG_FILE_CACHE_TAG "upgrade_info"
@@ -64,7 +67,12 @@
 #define TG_FILE_UI_BUSY "display/ui_busy"
 #define TG_FILE_SCREENCAP_REQ "display/screencap.req"
 #define TG_FILE_SCREENCAP "display/screencap.bgra"
-#define TG_FILE_LAUNCH_REQ "menu/launch.req"
+#define TG_FILE_LAUNCH "menu/launch-"
+#define TG_FILE_LAUNCH_AFTER "launch.after-"
+#define TG_FILE_SETTINGS_REMEMBER "settings.remember"
+#define TG_FILE_VIDEO_LOCK "video.lock"
+#define TG_FILE_BRIDGE_LOG "bridge.log"
+#define TG_FILE_SCREENCAST_LOCK "bridge.lock"
 #define TG_FILE_POPUP "display/popup"
 #define TG_FILE_POPUP_LOCK "display/popup.lock"
 #define TG_FILE_HUB "core/bin/tinkerglass_hub"
@@ -122,6 +130,16 @@
 #define TG_LIMIT_RAM_BYTES 33554432
 #define TG_LIMIT_SCREENCAP_SCALES_COUNT 3
 #define TG_LIMIT_SCREENCAP_SCALES { 1, 2, 4 }
+#define TG_LIMIT_SCREENCAST_FPS_MAX 30
+#define TG_LIMIT_SCREENCAST_FIRST_CLIENT_S 30
+#define TG_LIMIT_SCREENCAST_TAKEOVER_S 5
+#define TG_LIMIT_SCREENCAST_SEND_STALL_MS 2000
+#define TG_LIMIT_SCREENCAST_RECORD_MAX 16777216
+#define TG_LIMIT_LIVEVIEW_QUEUE_MAX 64
+#define TG_LIMIT_LIVEVIEW_QUEUE_BYTES 8388608
+#define TG_LIMIT_LIVEVIEW_AU_MAX 4194304
+#define TG_LIMIT_LIVEVIEW_EXTRA_MAX 256
+#define TG_LIMIT_LIVEVIEW_CLEAN_DIM_MAX 4096
 #define TG_LIMIT_HUB_CLIENTS_MAX 16
 #define TG_LIMIT_HUB_RESTART_MIN_MS 1000
 #define TG_LIMIT_HUB_RESTART_MAX_MS 60000
@@ -129,7 +147,8 @@
 #define TG_LIMIT_HUB_STOPPER_MS 3000
 #define TG_LIMIT_LINK_PAYLOAD_MAX 16384
 #define TG_LIMIT_LINK_LAUNCH_TAKE_MS 2000
-#define TG_LIMIT_LINK_READY_MAX_MS 15000
+#define TG_LIMIT_LINK_READY_MAX_MS 30000
+#define TG_LIMIT_MENU_ENTRIES 32
 
 #define TG_KEY_BACK_DEV "event0"
 #define TG_KEY_BACK_CODE 158
@@ -171,5 +190,122 @@
 
 #define TG_SCREEN_W 1920
 #define TG_SCREEN_H 1080
+
+#define TG_HOME_GLYPHS_COUNT 10
+#define TG_HOME_GLYPHS { "signal", "router", "wifi", "cast", "display", "picture", "person", "devices", "fault", "settings" }
+#define TG_HOME_STATUS "status"
+#define TG_HOME_STATUS_MAX 2048
+#define TG_HOME_ORDER 500
+#define TG_HOME_CARDS 2
+#define TG_HOME_MODS 4
+#define TG_HOME_DEVICES 2
+#define TG_HOME_ERRORS 2
+#define TG_HOME_FOOTER 2
+#define TG_HOME_LOGS 2
+#define TG_HOME_SOURCES 5
+#define TG_HOME_PILLS 2
+#define TG_HOME_PEERS 8
+#define TG_STATUS_BADGE_X 990
+#define TG_STATUS_BADGE_Y 974
+#define TG_STATUS_BADGE_W 260
+#define TG_STATUS_BADGE_H 40
+#define TG_STATUS_BADGE_MAX 4
+#define TG_STATUS_BADGE_POLL_MS 1000
+
+#define TG_LIVEVIEW_CHANNEL "zv900_app_liveview_chn"
+#define TG_LIVEVIEW_DEVICE "local_mdc"
+#define TG_LIVEVIEW_CHANNEL_ID 1
+#define TG_LIVEVIEW_PRI 2
+#define TG_LIVEVIEW_PERIODIC 10
+#define TG_LIVEVIEW_BUFFER_TYPE 1
+#define TG_LIVEVIEW_BUFFER_SIZE 816
+#define TG_LIVEVIEW_BUFFER_SIZE2 16384
+#define TG_LIVEVIEW_MAX_BUFFER_COUNT 4
+#define TG_LIVEVIEW_ASYNC_RECEIVE 1
+#define TG_LIVEVIEW_RECEIVER_NAME "tinkerglass_screencast"
+#define TG_LIVEVIEW_FPS_HINT 60
+#define TG_LIVEVIEW_LIBS_COUNT 3
+#define TG_LIVEVIEW_LIBS { "libmdcbuffer.so", "libmdcclient.so", "libduml_hal.so" }
+#define TG_LIVEVIEW_CLEAN_CHANNEL "liveview_wlvdec_chn"
+#define TG_LIVEVIEW_CLEAN_CHANNEL_ID 10
+#define TG_LIVEVIEW_CLEAN_FALLBACK_CHANNEL "zv900_liveview_pigeon_chn"
+#define TG_LIVEVIEW_CLEAN_FALLBACK_CHANNEL_ID 1
+#define TG_LIVEVIEW_CLEAN_DEVICE "local_mdc"
+#define TG_LIVEVIEW_CLEAN_PRI 2
+#define TG_LIVEVIEW_CLEAN_PERIODIC 10
+#define TG_LIVEVIEW_CLEAN_BUFFER_TYPE 0
+#define TG_LIVEVIEW_CLEAN_BUFFER_SIZE 816
+#define TG_LIVEVIEW_CLEAN_BUFFER_SIZE2 16384
+#define TG_LIVEVIEW_CLEAN_MAX_BUFFER_COUNT 4
+#define TG_LIVEVIEW_CLEAN_ASYNC_RECEIVE 1
+#define TG_LIVEVIEW_CLEAN_RECEIVER_NAME "tinkerglass_screencast"
+#define TG_LIVEVIEW_CLEAN_FIRST_FRAME_MS 3000
+#define TG_LIVEVIEW_CLEAN_QUEUE_FRAMES 1
+#define TG_LIVEVIEW_CLEAN_FRAME_MAX 8388608
+
+#define TG_CAST_NET_PORT 47800
+#define TG_CAST_NET_DISCOVERY_PORT 47801
+#define TG_CAST_NET_HELLO_S 5
+#define TG_CAST_NET_IDLE_S 1800
+#define TG_CAST_NET_CLIENT_SLOTS 4
+#define TG_CAST_NET_LISTEN_BACKLOG 16
+#define TG_CAST_NET_STOP_MS 2000
+#define TG_CAST_NET_SENDBUF_BYTES 262144
+#define TG_CAST_NET_KEEPIDLE_S 10
+#define TG_CAST_NET_KEEPINTVL_S 3
+#define TG_CAST_NET_KEEPCNT 3
+#define TG_CAST_NET_DISCOVERY_PER_S 16
+#define TG_CAST_NET_DISCOVERY_BATCH 32
+#define TG_CAST_NET_LOG_LINES_PER_MIN 60
+#define TG_NETWORK_MOD "network"
+#define TG_NETWORK_BIN "mods/network/bin/network"
+#define TG_NETWORK_STATE_FILE "network.state"
+#define TG_NETWORK_LOG_FILE "network.log"
+#define TG_NETWORK_LOG_MAX_BYTES 65536
+#define TG_NETWORK_HOLD_POLL_MS 1000
+#define TG_NETWORK_STOP_WAIT_MS 6000
+#define TG_NETWORK_UP_MS 90000
+#define TG_NETWORK_WEAK_DBM -70
+#define TG_WIFI_INTERFACE_PREFIX "wlan"
+#define TG_WIFI_MODULE_NAME "sprdwl_ng"
+#define TG_WIFI_MODULE "/system/lib/modules/sprdwl_ng.ko"
+#define TG_WIFI_MODULE_DEP_NAME "cfg80211"
+#define TG_WIFI_MODULE_DEP "/system/lib/modules/cfg80211.ko"
+#define TG_WIFI_INSMOD "/system/bin/insmod"
+#define TG_WIFI_IP "/system/bin/ip"
+#define TG_WIFI_HOSTAPD "/system/bin/hostapd"
+#define TG_WIFI_HOSTAPD_CLI "/system/bin/hostapd_cli"
+#define TG_WIFI_WPA_SUPPLICANT "/system/bin/wpa_supplicant"
+#define TG_WIFI_WPA_CLI "/system/bin/wpa_cli"
+#define TG_WIFI_DNSMASQ "/system/bin/dnsmasq"
+#define TG_WIFI_BUSYBOX "/system/xbin/busybox"
+#define TG_WIFI_SOCKETS_NAME "sockets"
+#define TG_WIFI_DAEMON_UID 1010
+#define TG_WIFI_BOARD_INI "/data/misc/wifi/wifi_board_config.ini"
+#define TG_WIFI_BOARD_INI_SOURCE "/vendor/firmware/wifi_board_ww.ini"
+#define TG_WIFI_AP_ADDRESS "192.168.4.1"
+#define TG_WIFI_AP_NETMASK "255.255.255.0"
+#define TG_WIFI_AP_PREFIX 24
+#define TG_WIFI_DHCP_FIRST "192.168.4.50"
+#define TG_WIFI_DHCP_LAST "192.168.4.150"
+#define TG_WIFI_DHCP_LEASE "12h"
+#define TG_WIFI_IFACE_WAIT_MS 10000
+#define TG_WIFI_AP_WAIT_MS 5000
+#define TG_WIFI_JOIN_ASSOC_MS 20000
+#define TG_WIFI_JOIN_DHCP_MS 15000
+#define TG_WIFI_DHCP_RETRY_MS 10000
+#define TG_WIFI_CMD_MS 5000
+#define TG_WIFI_DOWN_MS 700
+#define TG_WIFI_SIGNAL_MS 1000
+#define TG_WIFI_PROC_WIRELESS "/proc/net/wireless"
+#define TG_WIFI_PROC_ARP "/proc/net/arp"
+#define TG_WIFI_CHANNEL_MIN 1
+#define TG_WIFI_HOTSPOT_5G_CHANNEL 36
+#define TG_WIFI_FALLBACK_COUNTRY "US"
+#define TG_WIFI_CHANNEL_MAX 13
+#define TG_WIFI_ISO_COUNTRIES "AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW BY BZ CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GS GT GU GW GY HK HM HN HR HT HU ID IE IL IM IN IO IQ IR IS IT JE JM JO JP KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MO MP MQ MR MS MT MU MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PN PR PS PT PW PY QA RE RO RS RU RW SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG UM US UY UZ VA VC VE VG VI VN VU WF WS YE YT ZA ZM ZW"
+#define TG_WIFI_SSID_MAX 32
+#define TG_WIFI_PSK_MIN 8
+#define TG_WIFI_PSK_MAX 63
 
 #endif /* TG_CONTRACT_H */

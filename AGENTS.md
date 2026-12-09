@@ -5,7 +5,9 @@ Instructions for coding agents (Claude Code, Copilot, others). Human overview: [
 ## Rules
 
 1. **Never write `/system`** on the goggles (dm-verity, `restart_on_corruption`, no recovery).
-   Only `tgd` writes `/vendor`, and only inside `commit`/`finalize`/`rollback`/`uninstall`.
+   Only `tgd` writes `/vendor`, and only in commit, cleanup (`finalize`/`settle`),
+   rollback (`rollback`/`revert`) and uninstall.
+   Never unlink a version's files while a process may still execute or map them.
 2. Never run DJI's self-test scripts (`test_fan*.sh`, `temperature_get_soc.sh`, `sis_test*.sh`,
    `dji_production_check_*`, `get_temperature.sh`); they write PWM/OMC/sensor registers.
 3. Nothing from a firmware dump goes into this repository: no DJI files, decompiled code,
@@ -101,5 +103,7 @@ cd host/web && npx svelte-kit sync && npx svelte-check --tsconfig ./tsconfig.jso
   sentences stating *why* first, then any non-obvious *what* or constraint. No narratives,
   measurements or log excerpts (those belong in the PR description or `docs/`). No co-author
   trailers.
+- A pull request branch in this repository (not in a fork) is named
+  `users/<username>/<feature>`.
 - Code comments say what the code cannot: why, a constraint, a measured fact, a source. Don't
   restate the code, its arguments or the call sequence; a few lines at most, details in `docs/`.

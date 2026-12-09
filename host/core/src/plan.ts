@@ -91,7 +91,6 @@ export interface Plan {
   bootStart: boolean;       // arm boot start after the install
 }
 
-/** One line per menu entry: id, priority, label, subtitle, icon, run, args. */
 export function menuText(mods: BundleMod[]): string {
   const clean = (s: string) => s.replace(/[\t\r\n]/g, " ").trim();
   const rows: { prio: number; line: string }[] = [];
@@ -103,35 +102,57 @@ export function menuText(mods: BundleMod[]): string {
         line: [
           `${m.manifest.id}.${i}`, String(e.priority ?? 500), clean(e.label), clean(e.subtitle ?? ""),
           e.icon ? `${root}/${e.icon}` : "", `${root}/bin/${e.run}`, (e.args ?? []).join(" "),
+          ...(e.kind ? [e.kind, e.state ?? ""] : []),
         ].join("\t"),
       });
     });
   }
+  // core.menu holds this many entries, core ones included, and drops the rest (the console's own
+  // among them, or one of Apps' rows); the menu service's C entries take what is left
+  if (rows.length > device.limits.menu_entries)
+    throw new Error(`${rows.length} menu entries in this selection; the goggles' menu holds ${device.limits.menu_entries}`);
   rows.sort((a, b) => a.prio - b.prio);
   return rows.map((r) => r.line + "\n").join("");
 }
 
 /**
- * The settings the goggles' settings app shows, from each mod's config schema
- * (the device parses no JSON). Tab-separated:
+ * What the goggles' settings app and core.display's pills show, from each mod's config schema
+ * and its `home` (the device parses no JSON). Tab-separated:
  *   tinkerglass-settings 1
  *   mod   <id> <name>
+ *   home  <id> <order> <glyph> <status file> <label> <idle> <hint>   (docs/mods.md, Home)
+ *   card  <id>
+ *   footer <id> <label>
+ *   pills <id> <glyph|glyph…>
+ *   log   <id> <label> <file in run/<id>/>
  *   bool  <id> <key> <default 1|0> <label>
  *   enum  <id> <key> <default> <label> <option|option|…>
  *   int   <id> <key> <default> <label> <min|max|step[|unit]>   (a slider on the goggles)
  *   live  <id> <key>        after its field: the mod applies it by itself, no reload
+ *   when  <id> <key> <other key> <value|value…>   after its field, one per key it names: shown only
+ *                           while that setting holds one of the values (bool as 1|0)
  *   string <id> <key> <default> <label>   (not shown on the goggles: no keyboard there)
  * Readers skip
  * lines they don't know, so a new line kind needs no new version.
  */
 export function settingsText(mods: BundleMod[]): string {
   const lines = ["tinkerglass-settings\t1"];
+  const clean = (v: unknown) => String(v).replace(/[\t\r\n]/g, " ");
   for (const m of mods) {
     const fields = Object.entries(m.manifest.config ?? {});
-    const clean = (v: unknown) => String(v).replace(/[\t\r\n]/g, " ");
-    if (!fields.length) continue;
+    const h = m.manifest.home;
+    if (!fields.length && !h) continue;
     const id = m.manifest.id;
-    lines.push(["mod", id, m.manifest.name.replace(/[\t\r\n]/g, " ")].join("\t"));
+    lines.push(["mod", id, clean(m.manifest.name)].join("\t"));
+    if (h) {
+      const entry = (m.manifest.menu ?? []).find((e) => e.kind !== "hidden");
+      lines.push(["home", id, String(h.order ?? device.home.order), h.glyph ?? "", h.status ?? device.home.status,
+        clean(entry?.label ?? m.manifest.name), h.idle ?? "", h.hint ?? ""].join("\t"));
+      if (h.card) lines.push(["card", id].join("\t"));
+      if (h.footer) lines.push(["footer", id, h.footer].join("\t"));
+      if (h.pills) lines.push(["pills", id, h.pills.join("|")].join("\t"));
+      for (const l of h.logs ?? []) lines.push(["log", id, l.label, l.file].join("\t"));
+    }
     for (const [k, f] of fields) {
       if (f.type === "bool") lines.push(["bool", id, k, f.default ? "1" : "0", f.label].join("\t"));
       else if (f.type === "enum") lines.push(["enum", id, k, String(f.default), f.label, (f.options ?? []).join("|")].join("\t"));
@@ -139,6 +160,8 @@ export function settingsText(mods: BundleMod[]): string {
       else lines.push(["int", id, k, String(f.default), f.label,
         [f.min ?? 0, f.max ?? 100, f.step ?? 1, ...(f.unit ? [f.unit] : [])].join("|")].join("\t"));
       if (f.live) lines.push(["live", id, k].join("\t"));
+      for (const [ref, want] of Object.entries(f.when ?? {}))
+        lines.push(["when", id, k, ref, [want].flat().map((v) => typeof v === "boolean" ? (v ? "1" : "0") : String(v)).join("|")].join("\t"));
     }
   }
   return lines.join("\n") + "\n";
