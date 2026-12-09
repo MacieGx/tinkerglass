@@ -233,7 +233,7 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
     });
     // an announcement looks attestations up itself
     if (fresh && !force)
-      for (const row of rows) if (!store.check(row.sha256)) await lookup(ref, row.sha256);
+      for (const digest of new Set(rows.map((row) => row.sha256))) await lookup(ref, digest);
     return rows;
   }
 

@@ -257,7 +257,7 @@ export class Store {
     } catch (error) { this.db.exec("ROLLBACK"); throw error; }
   }
   readBundle(id: string): unknown {
-    try { return JSON.parse(readFileSync(join(this.dir, "bundles", id), "utf8")); } catch { return undefined; }
+    return JSON.parse(readFileSync(join(this.dir, "bundles", id), "utf8"));
   }
   check(digest: string): CheckRow | undefined {
     return this.db.prepare("SELECT checked_at, error FROM checks WHERE digest = ?").get(digest) as unknown as CheckRow | undefined;

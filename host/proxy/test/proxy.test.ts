@@ -1548,6 +1548,45 @@ test("attestation lookups for the same bytes in two repositories both run", asyn
   } finally { release(); await h.done(); }
 });
 
+test("sequential first-cache lookups run for each repository", async () => {
+  const zip = await archive("1.0.0");
+  const releases = {
+    "owner/any-name": [{ tag: "v1.0.0", id: 1, assetId: 11, zip }],
+    "other/copy": [{ tag: "v1.0.0", id: 2, assetId: 12, zip }],
+  };
+  const h = await harness(releases);
+  try {
+    assert.equal((await h.call(`${REPO}/-/releases/v1.0.0/archive`)).status, 200);
+    assert.equal((await h.call("/repos/github.com/other/copy/-/releases/v1.0.0/archive")).status, 200);
+    const looked = h.gh.calls.filter(({ url }) => url.includes("/attestations/")).map(({ url }) => url.split("/")[5]).sort();
+    assert.deepEqual(looked, ["any-name", "copy"]);
+  } finally { await h.done(); }
+});
+
+test("missing and corrupt cached attestation bundles fail visibly", async () => {
+  const zip = await archive("1.0.0");
+  const digest = await sha256Hex(zip);
+  const h = await harness({ "owner/any-name": [{ tag: "v1.0.0", id: 1, assetId: 11, zip }] },
+    { config: { adminPublicKey: ADMIN_PUBLIC_KEY } });
+  const bundlePath = join(h.dir, "bundles", bundleId(bundle(digest)));
+  try {
+    assert.equal((await h.call(`${REPO}/-/releases/v1.0.0`, { method: "POST" })).status, 200);
+    assert.equal((await h.call(attestations(digest), {
+      method: "POST", headers: { authorization: `Bearer ${ADMIN_TOKEN}` }, body: JSON.stringify(bundle(digest)),
+    })).status, 200);
+
+    writeFileSync(bundlePath, "{");
+    const corrupt = await h.call(attestations(digest));
+    assert.equal(corrupt.status, 500);
+    assert.deepEqual(await corrupt.json(), { error: "internal error" });
+
+    rmSync(bundlePath);
+    const missing = await h.call(attestations(digest));
+    assert.equal(missing.status, 500);
+    assert.deepEqual(await missing.json(), { error: "internal error" });
+  } finally { await h.done(); }
+});
+
 test("attestation API pages large cached sets independently of catalog", async () => {
   const zip = await archive("1.0.0");
   const sha = await sha256Hex(zip);
