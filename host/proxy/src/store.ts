@@ -13,6 +13,9 @@ export interface ReleaseRow {
   mod: string; tag: string; mod_id: string; release_id: number; asset_id: number; sha256: string; size: number;
   manifest: string; downloads: number; yanked: string | null;
 }
+export interface ReleasePinRow {
+  mod: string; tag: string; release_id: number; asset_id: number; sha256: string; size: number;
+}
 export interface CheckRow { checked_at: string; error: string | null; }
 
 const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
@@ -27,11 +30,6 @@ export class Store {
     mkdirSync(join(dir, "sha256"), { recursive: true });
     mkdirSync(join(dir, "bundles"), { recursive: true });
     this.db = new DatabaseSync(join(dir, "db.sqlite"));
-    const version = (this.db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
-    if (version > 3) {
-      this.db.close();
-      throw new Error(`unsupported proxy database version ${version}`);
-    }
     this.db.exec("PRAGMA busy_timeout = 5000");
     this.db.exec("PRAGMA journal_mode = WAL");
     this.db.exec("BEGIN IMMEDIATE");
@@ -45,11 +43,14 @@ export class Store {
           sha256 TEXT NOT NULL, size INTEGER NOT NULL, manifest TEXT NOT NULL, downloads INTEGER NOT NULL DEFAULT 0,
           PRIMARY KEY (mod, tag, mod_id, sha256),
           UNIQUE (mod, tag, asset_id));
+        CREATE TABLE IF NOT EXISTS release_pins (
+          mod TEXT NOT NULL, tag TEXT NOT NULL, release_id INTEGER NOT NULL, asset_id INTEGER NOT NULL,
+          sha256 TEXT NOT NULL, size INTEGER NOT NULL, PRIMARY KEY (mod, tag, asset_id));
         CREATE TABLE IF NOT EXISTS bundles (digest TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY (digest, id));
         CREATE TABLE IF NOT EXISTS checks (digest TEXT PRIMARY KEY, checked_at TEXT NOT NULL, error TEXT);
       `);
       let currentVersion = (this.db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
-      if (currentVersion > 3) throw new Error(`unsupported proxy database version ${currentVersion}`);
+      if (currentVersion > 4) throw new Error(`unsupported proxy database version ${currentVersion}`);
       if (currentVersion < 2) {
         const columns = this.db.prepare("PRAGMA table_info(releases)").all() as unknown as { name: string }[];
         if (!columns.some((column) => column.name === "mod_id")) {
@@ -89,6 +90,12 @@ export class Store {
         if (!currentColumns.some((column) => column.name === "yanked"))
           this.db.exec("ALTER TABLE releases ADD COLUMN yanked TEXT");
         this.db.exec("PRAGMA user_version = 3");
+        currentVersion = 3;
+      }
+      if (currentVersion < 4) {
+        this.db.exec(`INSERT OR IGNORE INTO release_pins (mod, tag, release_id, asset_id, sha256, size)
+          SELECT mod, tag, release_id, asset_id, sha256, size FROM releases`);
+        this.db.exec("PRAGMA user_version = 4");
       }
       this.db.exec("COMMIT");
     } catch (error) {
@@ -115,6 +122,10 @@ export class Store {
     return this.db.prepare("SELECT * FROM releases WHERE mod = ? AND tag = ? ORDER BY mod_id, sha256")
       .all(key, tag) as unknown as ReleaseRow[];
   }
+  releasePins(key: string, tag: string): ReleasePinRow[] {
+    return this.db.prepare("SELECT * FROM release_pins WHERE mod = ? AND tag = ? ORDER BY asset_id")
+      .all(key, tag) as unknown as ReleasePinRow[];
+  }
   variant(key: string, tag: string, modId: string, digest: string): ReleaseRow | undefined {
     return this.db.prepare("SELECT * FROM releases WHERE mod = ? AND tag = ? AND mod_id = ? AND sha256 = ?")
       .get(key, tag, modId, digest) as unknown as ReleaseRow | undefined;
@@ -140,8 +151,12 @@ export class Store {
       const insert = this.db.prepare(`INSERT INTO releases
         (mod, tag, mod_id, release_id, asset_id, sha256, size, manifest)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
-      for (const r of rows)
+      const pin = this.db.prepare(`INSERT INTO release_pins (mod, tag, release_id, asset_id, sha256, size)
+        VALUES (?, ?, ?, ?, ?, ?)`);
+      for (const r of rows) {
         insert.run(r.mod, r.tag, r.mod_id, r.release_id, r.asset_id, r.sha256, r.size, r.manifest);
+        pin.run(r.mod, r.tag, r.release_id, r.asset_id, r.sha256, r.size);
+      }
       this.db.exec("COMMIT");
       return true;
     } catch (error) { this.db.exec("ROLLBACK"); throw error; }
@@ -194,8 +209,8 @@ export class Store {
     this.db.exec("BEGIN IMMEDIATE");
     let digests: string[];
     try {
-      const rows = this.db.prepare(`SELECT sha256 FROM releases WHERE ${where}`).all(...values) as unknown as
-        { sha256: string }[];
+      const rows = this.db.prepare(`SELECT mod, tag, sha256 FROM releases WHERE ${where}`).all(...values) as unknown as
+        { mod: string; tag: string; sha256: string }[];
       const repoExists = repoKey !== undefined &&
         this.db.prepare("SELECT 1 FROM mods WHERE key = ?").get(repoKey) !== undefined;
       if (!rows.length && !repoExists) {
@@ -203,6 +218,10 @@ export class Store {
         return false;
       }
       this.db.prepare(`DELETE FROM releases WHERE ${where}`).run(...values);
+      for (const { mod, tag } of new Map(rows.map((row) => [`${row.mod}\0${row.tag}`, row])).values())
+        this.db.prepare(`DELETE FROM release_pins WHERE mod = ? AND tag = ?
+          AND NOT EXISTS (SELECT 1 FROM releases WHERE mod = ? AND tag = ?)`)
+          .run(mod, tag, mod, tag);
       if (repoKey !== undefined) this.db.prepare("DELETE FROM mods WHERE key = ?").run(repoKey);
       this.db.exec("COMMIT");
       digests = [...new Set(rows.map((row) => row.sha256))];

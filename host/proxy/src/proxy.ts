@@ -13,7 +13,7 @@ import {
   ATTESTATIONS_WRITE_SCOPE, CACHE_DELETE_SCOPE, YANKS_WRITE_SCOPE, readAdminPublicKey, verifyAdminToken,
   type AdminTokenScope,
 } from "./admin-auth.ts";
-import { sha256, Store, type ReleaseRow } from "./store.ts";
+import { sha256, Store, type ReleasePinRow, type ReleaseRow } from "./store.ts";
 
 export interface ProxyOptions {
   dir?: string;
@@ -130,7 +130,7 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
     };
   }
 
-  function pinned(rows: ReleaseRow[], fr: ForgeRelease) {
+  function pinned(rows: ReleasePinRow[], fr: ForgeRelease) {
     if (rows.length !== fr.assets.length || rows.some((row) => {
       const asset = fr.assets.find((a) => a.assetId === row.asset_id);
       return row.release_id !== fr.releaseId || !asset ||
@@ -190,7 +190,7 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
       let rows: ReleaseRow[];
       let fresh = false;
       if (existing.length) {
-        pinned(existing, fr);
+        pinned(store.releasePins(ref.key, fr.tag), fr);
         for (const row of existing) {
           const asset = fr.assets.find((a) => a.assetId === row.asset_id)!;
           if (asset.sha256 !== undefined) continue;
@@ -231,7 +231,7 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
           else {
             const concurrent = store.release(ref.key, fr.tag);
             if (!concurrent.length) throw new Error("concurrent release disappeared");
-            pinned(concurrent, fr);
+            pinned(store.releasePins(ref.key, fr.tag), fr);
             if (rows.some((row) => !concurrent.some((c) => c.asset_id === row.asset_id && c.size === row.size && c.sha256 === row.sha256)))
               throw new ProxyError(502, "release changed upstream");
             rows = concurrent;
@@ -262,7 +262,7 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
       log(`blob ${row.sha256} missing or corrupt; downloading ${ref.key}@${row.tag} again`);
       const fr = await ref.forge.release(ref.path, row.tag);
       if (fr.tag !== row.tag) throw new ProxyError(502, "forge returned a different tag");
-      pinned(store.release(ref.key, row.tag), fr);
+      pinned(store.releasePins(ref.key, row.tag), fr);
       const asset = fr.assets.find((a) => a.assetId === row.asset_id)!;
       const fresh = await download(ref, asset);
       if (sha256(fresh) !== row.sha256 || fresh.length !== row.size) throw new ProxyError(502, "release changed upstream");

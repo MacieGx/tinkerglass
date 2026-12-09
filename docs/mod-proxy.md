@@ -261,7 +261,8 @@ The `yanked` config key is rejected at startup and existing rules are not import
 manually after its variant is cached. Use the repository catalog (`releases[].tag` and
 `releases[].mods[modId][].sha256`) to identify variants. Create a token with `yanks:write`, then POST to the variant's
 `/yank` route with the reason. Old broad rules must be resolved to their intended variants manually. Database v3
-adds a nullable yank reason to each cached variant.
+adds a nullable yank reason to each cached variant; database v4 preserves the full upstream asset pin when cached
+variants are deleted.
 
 ### Rate limiting and Cloudflare Tunnel
 
