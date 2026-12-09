@@ -105,6 +105,7 @@ static uint32_t utf8_next(const char **s) {
 static inline void blend(uint32_t *d, uint32_t argb, unsigned cov) {
     unsigned a = ((argb >> 24) * cov + 127) / 255;
     if (!a) return;
+    if (a == 255) { *d = argb | 0xff000000u; return; }   /* opaque source replaces the pixel */
     uint32_t s = *d;
     unsigned da = s >> 24;
     if (da == 255) {                       /* opaque destination: the common case */
