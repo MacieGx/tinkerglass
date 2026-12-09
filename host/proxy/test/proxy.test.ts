@@ -104,6 +104,16 @@ async function harness(releases: Record<string, Release[]>, extra: Partial<Proxy
 
 const REPO = "/mods/github.com/owner/any-name";
 
+/** Fails instead of hanging the run when a stub is never reached. */
+async function within<T>(promise: Promise<T>, what: string, ms = 5000): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([promise, new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`${what} within ${ms} ms`)), ms);
+    })]);
+  } finally { clearTimeout(timer); }
+}
+
 test("rate limit tracking stays bounded without evicting active clients", () => {
   let now = 0;
   const limiter = new RateLimiter(1, [], () => now);
@@ -776,7 +786,7 @@ test("server drains active requests before closing its store", async () => {
     fetch: async (input, init) => { entered(); await pending; return gh.fetcher(input, init); } });
   try {
     const request = fetch(`${running.url}${REPO}`, { method: "POST" });
-    await started;
+    await within(started, "the upstream request started");
     let closed = false;
     const closing = running.close().then(() => { closed = true; });
     await new Promise((resolve) => setTimeout(resolve, 20));
