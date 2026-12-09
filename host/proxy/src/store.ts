@@ -32,24 +32,26 @@ export class Store {
       this.db.close();
       throw new Error(`unsupported proxy database version ${version}`);
     }
-    this.db.exec(`
-      PRAGMA journal_mode = WAL;
-      PRAGMA busy_timeout = 5000;
-      CREATE TABLE IF NOT EXISTS mods (
-        key TEXT PRIMARY KEY, host TEXT NOT NULL, url TEXT NOT NULL,
-        downloads INTEGER NOT NULL DEFAULT 0, stars INTEGER, latest TEXT);
-      CREATE TABLE IF NOT EXISTS releases (
-        mod TEXT NOT NULL, tag TEXT NOT NULL, mod_id TEXT NOT NULL, release_id INTEGER NOT NULL, asset_id INTEGER NOT NULL,
-        sha256 TEXT NOT NULL, size INTEGER NOT NULL, manifest TEXT NOT NULL, downloads INTEGER NOT NULL DEFAULT 0,
-        PRIMARY KEY (mod, tag, mod_id, sha256),
-        UNIQUE (mod, tag, asset_id));
-      CREATE TABLE IF NOT EXISTS bundles (digest TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY (digest, id));
-      CREATE TABLE IF NOT EXISTS checks (digest TEXT PRIMARY KEY, checked_at TEXT NOT NULL, error TEXT);
-    `);
-    const columns = this.db.prepare("PRAGMA table_info(releases)").all() as unknown as { name: string }[];
-    if (version < 2) {
-      this.db.exec("BEGIN IMMEDIATE");
-      try {
+    this.db.exec("PRAGMA busy_timeout = 5000");
+    this.db.exec("PRAGMA journal_mode = WAL");
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      this.db.exec(`
+        CREATE TABLE IF NOT EXISTS mods (
+          key TEXT PRIMARY KEY, host TEXT NOT NULL, url TEXT NOT NULL,
+          downloads INTEGER NOT NULL DEFAULT 0, stars INTEGER, latest TEXT);
+        CREATE TABLE IF NOT EXISTS releases (
+          mod TEXT NOT NULL, tag TEXT NOT NULL, mod_id TEXT NOT NULL, release_id INTEGER NOT NULL, asset_id INTEGER NOT NULL,
+          sha256 TEXT NOT NULL, size INTEGER NOT NULL, manifest TEXT NOT NULL, downloads INTEGER NOT NULL DEFAULT 0,
+          PRIMARY KEY (mod, tag, mod_id, sha256),
+          UNIQUE (mod, tag, asset_id));
+        CREATE TABLE IF NOT EXISTS bundles (digest TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY (digest, id));
+        CREATE TABLE IF NOT EXISTS checks (digest TEXT PRIMARY KEY, checked_at TEXT NOT NULL, error TEXT);
+      `);
+      let currentVersion = (this.db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
+      if (currentVersion > 3) throw new Error(`unsupported proxy database version ${currentVersion}`);
+      if (currentVersion < 2) {
+        const columns = this.db.prepare("PRAGMA table_info(releases)").all() as unknown as { name: string }[];
         if (!columns.some((column) => column.name === "mod_id")) {
           this.db.exec(`ALTER TABLE releases RENAME TO releases_old;
             CREATE TABLE releases (
@@ -79,25 +81,20 @@ export class Store {
         for (const name of ["first_seen", "last_seen"])
           if (modColumns.some((column) => column.name === name))
             this.db.exec(`ALTER TABLE mods DROP COLUMN ${name}`);
-        this.db.exec("PRAGMA user_version = 2; COMMIT");
-      } catch (error) {
-        this.db.exec("ROLLBACK");
-        this.db.close();
-        throw error;
+        this.db.exec("PRAGMA user_version = 2");
+        currentVersion = 2;
       }
-    }
-    if (version < 3) {
-      this.db.exec("BEGIN IMMEDIATE");
-      try {
+      if (currentVersion < 3) {
         const currentColumns = this.db.prepare("PRAGMA table_info(releases)").all() as unknown as { name: string }[];
         if (!currentColumns.some((column) => column.name === "yanked"))
           this.db.exec("ALTER TABLE releases ADD COLUMN yanked TEXT");
-        this.db.exec("PRAGMA user_version = 3; COMMIT");
-      } catch (error) {
-        this.db.exec("ROLLBACK");
-        this.db.close();
-        throw error;
+        this.db.exec("PRAGMA user_version = 3");
       }
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      this.db.close();
+      throw error;
     }
     this.db.exec("CREATE INDEX IF NOT EXISTS releases_sha ON releases (sha256)");
   }

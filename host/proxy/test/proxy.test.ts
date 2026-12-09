@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { generateKeyPairSync, sign } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { request as httpRequest } from "node:http";
@@ -892,6 +892,53 @@ test("migrates legacy cache metadata and rolls back invalid manifests", async ()
       }
       assert.equal((migrated.prepare("PRAGMA user_version").get() as { user_version: number }).user_version, 3);
       assert.equal((migrated.prepare("SELECT yanked FROM releases").get() as { yanked: string | null }).yanked, null);
+    } finally { migrated.close(); }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("concurrent proxy starts recheck migration state after acquiring the lock", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "tg-proxy-migration-race-"));
+  const gate = join(dir, "start");
+  const db = new DatabaseSync(join(dir, "db.sqlite"));
+  db.exec(`CREATE TABLE mods (
+      key TEXT PRIMARY KEY, host TEXT NOT NULL, url TEXT NOT NULL, first_seen TEXT NOT NULL,
+      last_seen TEXT NOT NULL, downloads INTEGER NOT NULL DEFAULT 0, stars INTEGER, latest TEXT);
+    CREATE TABLE releases (
+      mod TEXT NOT NULL, tag TEXT NOT NULL, release_id INTEGER NOT NULL, asset_id INTEGER NOT NULL,
+      sha256 TEXT NOT NULL, size INTEGER NOT NULL, manifest TEXT NOT NULL, first_seen TEXT NOT NULL,
+      downloads INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (mod, tag));
+    PRAGMA user_version = 1;`);
+  const insert = db.prepare("INSERT INTO releases VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
+  for (let i = 0; i < 1000; i++)
+    insert.run("github.com/owner/repo", `v1.0.${i}`, i + 1, i + 1, i.toString(16).padStart(64, "0"),
+      1, '{"id":"alpha"}', "old", 0);
+  db.close();
+  const moduleUrl = new URL("../src/store.ts", import.meta.url).href;
+  const script = `
+    import { existsSync } from "node:fs";
+    import { Store } from ${JSON.stringify(moduleUrl)};
+    while (!existsSync(${JSON.stringify(gate)})) await new Promise(resolve => setTimeout(resolve, 1));
+    const store = new Store(${JSON.stringify(dir)});
+    store.close();
+  `;
+  const start = () => new Promise<void>((resolve, reject) => {
+    const child = spawn(process.execPath, ["--input-type=module", "-e", script], {
+      cwd: process.cwd(), stdio: ["ignore", "ignore", "pipe"],
+    });
+    let stderr = "";
+    child.stderr.setEncoding("utf8").on("data", (chunk: string) => { stderr += chunk; });
+    child.once("error", reject);
+    child.once("close", (code) => code === 0 ? resolve() : reject(new Error(stderr)));
+  });
+  try {
+    const first = start();
+    const second = start();
+    writeFileSync(gate, "go");
+    await Promise.all([first, second]);
+    const migrated = new Store(dir);
+    try {
+      assert.equal((migrated.db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version, 3);
+      assert.equal((migrated.db.prepare("SELECT COUNT(*) AS count FROM releases").get() as { count: number }).count, 1000);
     } finally { migrated.close(); }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
