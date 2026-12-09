@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack, type Component } from "svelte";
   import { app } from "#web/app.svelte.ts";
-  import { needsReload, parseConfig, type Manifest } from "#core/mod/manifest.ts";
+  import { needsReload, parseConfig, settingShown, type Manifest } from "#core/mod/manifest.ts";
   import Icon, { type IconName } from "./Icon.svelte";
 
   let { id, version, manifest, ondirty }: { id: string; version: string; manifest?: Manifest; ondirty?: (dirty: boolean) => void } = $props();
@@ -125,7 +125,7 @@
 
   {#if manifest && fields.length}
     <form class="stack fields" onsubmit={(e) => { e.preventDefault(); save(); }}>
-      {#each fields as [key, f] (key)}
+      {#each fields.filter(([, f]) => settingShown(manifest.config!, f, values)) as [key, f] (key)}
         <div class="field">
           {#if f.type === "bool"}
             <label class="check"><input type="checkbox" id="{id}-{key}" checked={!!values[key]} onchange={(e) => edit(key, e.currentTarget.checked)} /> {f.label}</label>
@@ -141,7 +141,7 @@
                 onchange={(e) => edit(key, Number(e.currentTarget.value))} /></label>
           {:else}
             <label class="small">{f.label}
-              <input id="{id}-{key}" type="text" value={String(values[key] ?? f.default)} oninput={(e) => edit(key, e.currentTarget.value, false)}
+              <input id="{id}-{key}" type={f.secret ? "password" : "text"} value={String(values[key] ?? f.default)} oninput={(e) => edit(key, e.currentTarget.value, false)}
                 onchange={(e) => edit(key, e.currentTarget.value)} /></label>
           {/if}
           {#if f.help}<span class="small muted">{f.help}</span>{/if}
