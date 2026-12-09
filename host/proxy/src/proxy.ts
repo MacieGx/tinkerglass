@@ -375,9 +375,14 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
         if (!variants.length) throw new ProxyError(404, "mod not found");
         return jsonResponse(200, { downloads: variants.reduce((total, variant) => total + variant.downloads, 0) });
       }
-      if (tail.length === 7 && tail[0] === "releases" && tail[2] === "mods" &&
-        tail[4] === "variants" && tail[6] === "archive")
-        return archive(request, makeRef(host, rest.slice(0, dash)), tail[1], tail[3], tail[5], beforeUpstream);
+      if (tail.length === 7 && tail[0] === "releases" && tail[2] === "mods" && tail[4] === "variants" &&
+        (tail[6] === "archive" || tail[6] === "attestations")) {
+        const ref = makeRef(host, rest.slice(0, dash));
+        if (tail[6] === "archive")
+          return archive(request, ref, tail[1], tail[3], tail[5], beforeUpstream);
+        if (tail[6] === "attestations")
+          return attestationRoute(request, ref, tail[1], tail[3], tail[5]);
+      }
       if (tail[0] !== "releases" || !(tail.length === 1 ||
           (tail.length === 3 && tail[2] === "mods") ||
           (tail.length === 5 && tail[2] === "mods" && (tail[4] === "variants" || tail[4] === "downloads"))))
@@ -413,22 +418,24 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
     return jsonResponse(200, view(ref.key));
   }
 
-  async function attestationRoute(request: Request, segments: string[]): Promise<Response> {
-    if (segments.length !== 3 || segments[1] !== "sha256") throw new ProxyError(404, "not found");
-    const digest = segments[2];
-    if (!DIGEST.test(digest)) throw new ProxyError(400, "invalid digest");
+  async function attestationRoute(request: Request, ref: Ref, tag: string, modId: string, digest: string): Promise<Response> {
     allow(request, ["GET", "POST"]);
-    const owners = store.releasesByDigest(digest, GITHUB_HOST);
+    checkTag(tag);
+    if (!MOD_ID.test(modId) || !DIGEST.test(digest)) throw new ProxyError(400, "invalid mod id or digest");
+    if (request.method === "POST") {
+      if (!config.uploadToken) throw new ProxyError(404, "uploads are disabled");
+      if (!bearer(request)) throw new ProxyError(401, "invalid upload token");
+    }
+    const resolved = tag === "latest" ? store.mod(ref.key)?.latest : tag;
+    if (!resolved || !store.release(ref.key, resolved).some((row) => row.mod_id === modId && row.sha256 === digest))
+      throw new ProxyError(404, "mod variant not found");
     if (request.method === "GET") {
-      if (!owners.length) throw new ProxyError(404, "digest not found");
       const params = new URL(request.url).searchParams;
       const after = params.has("after") ? params.get("after")! : undefined;
       if (after !== undefined && after !== "" && !DIGEST.test(after)) throw new ProxyError(400, "invalid attestation cursor");
       return jsonResponse(200, attestationSet(digest, after));
     }
-    if (!config.uploadToken) throw new ProxyError(404, "uploads are disabled");
-    if (!bearer(request)) throw new ProxyError(401, "invalid upload token");
-    if (!owners.length) throw new ProxyError(404, "digest not found");
+    const owners = store.releasesByDigest(digest, GITHUB_HOST);
     if (owners.every((o) => yankReason(o.url, o.tag, o.mod_id, o.sha256))) throw new ProxyError(410, "release yanked");
     let body: unknown;
     try { body = JSON.parse(new TextDecoder().decode(await readLimited(request, MAX_BUNDLE_BYTES))); }
@@ -473,8 +480,6 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
           return jsonResponse(200, { repos: repos.map((repo) => view(repo.key)!) });
         }
         return repoRoute(request, url, segments.slice(1), beforeUpstream);
-      case "attestations":
-        return attestationRoute(request, segments);
     }
     throw new ProxyError(404, "not found");
   }

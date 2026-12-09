@@ -352,14 +352,19 @@
         "responses": { "204": { "$ref": "#/components/responses/Preflight" } }
       }
     },
-    "/attestations/sha256/{digest}": {
+    "/repos/{host}/{owner}/{repo}/-/releases/{tag}/mods/{modId}/variants/{sha256}/attestations": {
       "parameters": [
-        { "name": "digest", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Digest" } }
+        { "$ref": "#/components/parameters/Host" },
+        { "$ref": "#/components/parameters/Owner" },
+        { "$ref": "#/components/parameters/Repo" },
+        { "$ref": "#/components/parameters/Tag" },
+        { "$ref": "#/components/parameters/ModId" },
+        { "name": "sha256", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Digest" } }
       ],
       "get": {
         "operationId": "getAttestations",
         "summary": "Read cached attestations for a known archive",
-        "description": "Only digests referenced by cached github.com variants are visible. Reads remain available for yanked variants. Does not fetch upstream. Without after, returns all bundles and omits next. With after (including an empty value), returns at most one bundle ordered by canonical bundle digest; next is a cursor only if more bundles remain, otherwise null.",
+        "description": "The specified variant must be cached. latest uses the stored repository latest tag; no upstream fetch occurs. Reads remain available for yanked variants. Bundles are shared across variants with the same digest. Without after, returns all bundles and omits next. With after (including an empty value), returns at most one bundle ordered by canonical bundle digest; next is a cursor only if more bundles remain, otherwise null.",
         "parameters": [
           {
             "name": "after",
@@ -379,7 +384,7 @@
       "post": {
         "operationId": "uploadAttestations",
         "summary": "Upload Sigstore bundles for a known archive",
-        "description": "Disabled (404) unless uploadToken or TG_PROXY_UPLOAD_TOKEN is configured. Accepts one bundle or a nonempty array. Request body is limited to 1 MiB; each archive may retain at most 100 distinct bundles. Duplicate bundles are deduplicated by SHA-256 of canonical JSON. Validation is all-or-nothing and checks decoded JSON subjects against digest, not signatures or publisher identity. Rejected if every variant owning this digest is yanked.",
+        "description": "The specified variant must be cached; latest uses the stored repository latest tag. Disabled (404) unless uploadToken or TG_PROXY_UPLOAD_TOKEN is configured. Accepts one bundle or a nonempty array. Request body is limited to 1 MiB; each digest may retain at most 100 distinct bundles, shared across variants. Duplicate bundles are deduplicated by SHA-256 of canonical JSON. Validation is all-or-nothing and checks decoded JSON subjects against digest, not signatures or publisher identity. Rejected if every variant owning this digest is yanked.",
         "security": [{ "UploadToken": [] }],
         "requestBody": {
           "required": true,

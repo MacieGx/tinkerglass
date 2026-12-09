@@ -57,8 +57,8 @@ unambiguous. Routes remain host-keyed so other adapters can be added later; only
 | `GET /repos/<forge>/<path>/-/releases/<tag>/mods/<mod-id>/downloads` | `{ downloads: number }`; sum across variants |
 | `GET\|HEAD /repos/<forge>/<path>/-/releases/<tag>/mods/<mod-id>/variants` | `{ variants: Variant[] }` |
 | `GET\|HEAD /repos/<forge>/<path>/-/releases/<tag>/mods/<mod-id>/variants/<sha256>/archive` | the selected zip |
-| `GET /attestations/sha256/<digest>` | stored bundles for a cached artifact |
-| `POST /attestations/sha256/<digest>` | add bundles (needs `uploadToken`) |
+| `GET /repos/<forge>/<path>/-/releases/<tag>/mods/<mod-id>/variants/<sha256>/attestations` | stored bundles for a cached variant |
+| `POST /repos/<forge>/<path>/-/releases/<tag>/mods/<mod-id>/variants/<sha256>/attestations` | add bundles (needs `uploadToken`) |
 | `GET /health` | `{ "status": "ok" }` |
 
 The three listing routes read the cache only, including yanked variants. `latest` uses the stored repository latest
@@ -224,17 +224,19 @@ it fetches for the topic check, so a new mod has stars right away. The proxy doe
 - Every bundle, fetched or uploaded, must have a basic Sigstore bundle shape and a subject digest equal to the artifact
   digest. There is no signature, certificate or identity check: acceptance means "attests this digest".
 - Bundles are only ever added. Empty results, errors and 404 never remove any. At most 100 per digest.
-- `GET /attestations/sha256/<digest>?after=` returns one bundle and a `next` cursor; repeat with that cursor until
-  `next` is null. Without `after`, the endpoint returns the whole set.
+- The attestation route requires the exact cached repository, tag, mod ID and digest. `latest` uses the stored latest tag;
+  reads and uploads do not contact the forge. Reads include yanked variants.
+- `GET .../attestations?after=` returns one bundle and a `next` cursor; repeat with that cursor until `next` is null.
+  Without `after`, the endpoint returns the whole set.
 - **GitHub fetch** runs on first cache of a digest and on announce, never on archive or listing
   requests. It reads inline bundles and expiring `bundle_url`s (downloaded immediately, without a token), with at most 10
   pages, 100 bundles and 1 MiB per lookup. URL-only bundles must be HTTPS `.json.sn` files on
   `tmaproduction.blob.core.windows.net`; they use raw Snappy block encoding. Compressed and expanded data are each limited
   to 1 MiB. Exceeding a limit, or a pagination loop, fails the whole lookup with nothing stored.
   `github.checkedAt` (and `error`) is recorded, and a failure never blocks serving the archive.
-- **Upload:** `POST /attestations/sha256/<digest>` with `Authorization: Bearer <uploadToken>`. The digest must belong to a
-  cached, non-yanked variant (404 / 410). The body is one bundle or an array, at most 1 MiB (413). All-or-nothing: any invalid
-  bundle gives 422. Idempotent. Returns the attestation set.
+- **Upload:** `POST .../attestations` with `Authorization: Bearer <uploadToken>`. The addressed variant must be cached
+  (404), and at least one cached variant sharing its digest must not be yanked (410). The body is one bundle or an array,
+  at most 1 MiB (413). All-or-nothing: any invalid bundle gives 422. Idempotent. Returns the attestation set.
 
 ## Security
 

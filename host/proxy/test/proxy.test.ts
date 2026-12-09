@@ -132,6 +132,8 @@ async function harness(releases: Record<string, Release[]>, extra: Partial<Proxy
 }
 
 const REPO = "/repos/github.com/owner/any-name";
+const attestations = (digest: string, tag = "v1.0.0", repo = REPO, id = "alpha") =>
+  `${repo}/-/releases/${tag}/mods/${id}/variants/${digest}/attestations`;
 
 test("repository catalog returns a RepoList and old routes are unavailable", async () => {
   const zip = await archive("1.0.0");
@@ -318,6 +320,9 @@ test("cached release, mod and variant listings support GET and HEAD without cont
     const before = h.gh.calls.length;
     h.gh.state.down = true;
     h.tick(301_000);
+    assert.equal((await h.call(attestations(digest, "latest"))).status, 404);
+    assert.equal((await h.call(attestations(await sha256Hex(second), "latest", REPO, "beta"))).status, 200);
+    assert.equal((await h.call(attestations(await sha256Hex(second)))).status, 404);
     for (const { path, expected, schema } of cases) {
       const get = await h.call(path);
       assert.equal(get.status, 200, path);
@@ -474,7 +479,7 @@ test("archive yanks and blob repair target only the selected variant", async () 
   try {
     assert.equal((await h.call(REPO, { method: "POST" })).status, 200);
     assert.equal((await h.call(path(sha1))).status, 410);
-    assert.equal((await h.call(`/attestations/sha256/${sha1}`, { method: "POST",
+    assert.equal((await h.call(attestations(sha1), { method: "POST",
       headers: { authorization: "Bearer secret" }, body: JSON.stringify(bundle(sha1)) })).status, 410);
     rmSync(join(h.dir, "sha256", sha2));
     const before = h.gh.calls.length;
@@ -496,11 +501,36 @@ test("shared digest permits attestation upload while any owning variant is not y
     { source: "https://github.com/owner/any-name", tag: "v1.0.0", modId: "alpha", sha256: digest },
   ] } });
   try {
+    assert.equal((await h.call(`${REPO}?tag=v1.0.0`, { method: "POST" })).status, 200);
+    assert.equal((await h.call(attestations(digest, "latest"))).status, 404);
     assert.equal((await h.call(REPO, { method: "POST" })).status, 200);
     assert.equal((await h.call("/repos/github.com/other/repo", { method: "POST" })).status, 200);
-    const upload = await h.call(`/attestations/sha256/${digest}`, { method: "POST",
+    const before = h.gh.calls.length;
+    h.gh.state.down = true;
+    const upload = await h.call(attestations(digest), { method: "POST",
       headers: { authorization: "Bearer secret" }, body: JSON.stringify(bundle(digest)) });
     assert.equal(upload.status, 200);
+    const shared = await (await h.call(attestations(digest, "latest", "/repos/github.com/other/repo"))).json() as {
+      bundles: unknown[];
+    };
+    assert.equal(shared.bundles.length, 1);
+    assert.equal((await h.call(attestations(digest, "latest"))).status, 200);
+    for (const route of [
+      attestations(digest, "v2.0.0"),
+      attestations(digest, "v1.0.0", REPO, "beta"),
+      attestations(digest, "v1.0.0", "/repos/github.com/unknown/repo"),
+      attestations("a".repeat(64)),
+      `/attestations/sha256/${digest}`,
+    ]) {
+      assert.equal((await h.call(route)).status, 404, route);
+      assert.equal((await h.call(route, { method: "POST", headers: { authorization: "Bearer secret" },
+        body: JSON.stringify(bundle(digest)) })).status, 404, route);
+    }
+    for (const route of [attestations(digest, "invalid"), attestations(digest, "v1.0.0", REPO, "INVALID"),
+      attestations("invalid")]) assert.equal((await h.call(route)).status, 400, route);
+    assert.equal((await h.call(attestations(digest), { method: "HEAD" })).status, 405);
+    assert.equal((await h.call(attestations(digest), { method: "OPTIONS" })).status, 204);
+    assert.equal(h.gh.calls.length, before);
   } finally { await h.done(); }
 });
 
@@ -543,10 +573,10 @@ test("migrates legacy cache metadata and rolls back invalid manifests", async ()
       assert.equal(listing.latest, "v1.0.0");
       assert.equal(listing.releases[0].mods.alpha[0].downloads, 4);
       assert.equal(listing.releases[0].mods.alpha[0].sha256, digest);
-      const attestations = await (await proxy.handle(new Request(`${BASE}/attestations/sha256/${digest}`))).json() as {
+      const set = await (await proxy.handle(new Request(`${BASE}${attestations(digest)}`))).json() as {
         github: { checkedAt: string; error: string };
       };
-      assert.deepEqual(attestations.github, { checkedAt: "old", error: "lookup failed" });
+      assert.deepEqual(set.github, { checkedAt: "old", error: "lookup failed" });
       const response = await proxy.handle(new Request(`${BASE}${REPO}/-/releases/latest/mods/alpha/variants/${digest}/archive`));
       assert.equal(response.status, 200);
       assert.deepEqual(new Uint8Array(await response.arrayBuffer()), zip);
@@ -619,7 +649,7 @@ test("upstream requests are limited to five per IP per minute, without blocking 
     assert.equal(limited.headers.get("access-control-allow-origin"), "*");
     assert.match(limited.headers.get("access-control-expose-headers")!, /retry-after/);
     assert.match((await limited.json() as { error: string }).error, /5 upstream requests per minute per IP; retry in 60 seconds/);
-    for (const path of ["/health", "/repos", REPO, `/attestations/sha256/${await sha256Hex(zip)}`,
+    for (const path of ["/health", "/repos", REPO, attestations(await sha256Hex(zip)),
       `${REPO}/-/releases/latest/archive`, `${REPO}/-/releases/v1.0.0/archive`]) {
       const cached = await call(path);
       assert.equal(cached.status, 200, path);
@@ -1074,28 +1104,28 @@ test("attestations: fetch, dedupe, upload rules, persistence", async () => {
   try {
     h.gh.state.attestations = [bundle(sha), bundle(sha)];
     await h.call(`${REPO}/-/releases/latest/archive`);
-    const set = await (await h.call(`/attestations/sha256/${sha}`)).json() as { bundles: unknown[]; github: { checkedAt: string } };
+    const set = await (await h.call(attestations(sha))).json() as { bundles: unknown[]; github: { checkedAt: string } };
     assert.equal(set.bundles.length, 1);
     assert.ok(set.github.checkedAt);
     h.gh.state.attestations = [bundle("0".repeat(64))];
     const mod = await (await h.call(REPO, { method: "POST" })).json() as { releases: { mods: { alpha: { attestations: number }[] } }[] };
     assert.equal(mod.releases[0].mods.alpha[0].attestations, 1, "mismatch fails the lookup, keeps bundles");
-    const failed = await (await h.call(`/attestations/sha256/${sha}`)).json() as { github: { error?: string } };
+    const failed = await (await h.call(attestations(sha))).json() as { github: { error?: string } };
     assert.match(failed.github.error!, /subject/);
-    const post = (body: unknown, token = "secret") => h.call(`/attestations/sha256/${sha}`, {
+    const post = (body: unknown, token = "secret") => h.call(attestations(sha), {
       method: "POST", headers: { authorization: `Bearer ${token}` }, body: JSON.stringify(body) });
     assert.equal((await post(bundle(sha), "nope")).status, 401);
     assert.equal((await post([bundle(sha, "a"), bundle(sha, "b")])).status, 200);
     assert.equal((await post([bundle(sha, "c"), { bad: true }])).status, 422);
     assert.equal((await post(bundle(sha, "a"))).status, 200);
-    const final = await (await h.call(`/attestations/sha256/${sha}`)).json() as { bundles: unknown[] };
+    const final = await (await h.call(attestations(sha))).json() as { bundles: unknown[] };
     assert.equal(final.bundles.length, 3);
-    assert.equal((await h.call(`/attestations/sha256/${"1".repeat(64)}`, { method: "POST", headers: { authorization: "Bearer secret" }, body: "{}" })).status, 404);
+    assert.equal((await h.call(attestations("1".repeat(64)), { method: "POST", headers: { authorization: "Bearer secret" }, body: "{}" })).status, 404);
     await h.proxy.close();
     const reopened = h.open({ config: {} });
-    const again = await (await reopened.handle(new Request(`${BASE}/attestations/sha256/${sha}`))).json() as { bundles: unknown[] };
+    const again = await (await reopened.handle(new Request(`${BASE}${attestations(sha)}`))).json() as { bundles: unknown[] };
     assert.equal(again.bundles.length, 3);
-    assert.equal((await reopened.handle(new Request(`${BASE}/attestations/sha256/${sha}`, { method: "POST", body: "{}" }))).status, 404, "uploads disabled");
+    assert.equal((await reopened.handle(new Request(`${BASE}${attestations(sha)}`, { method: "POST", body: "{}" }))).status, 404, "uploads disabled");
     await reopened.close();
   } finally { rmSync(h.dir, { recursive: true, force: true }); }
 });
@@ -1146,16 +1176,16 @@ test("attestation API pages large cached sets independently of catalog", async (
     await h.call(`${REPO}/-/releases/latest/archive`);
     for (let i = 0; i < 3; i++) {
       const b = bundle(sha, String(i), "https://spdx.dev/Document");
-      const response = await h.call(`/attestations/sha256/${sha}`, {
+      const response = await h.call(attestations(sha), {
         method: "POST", headers: { authorization: "Bearer secret" },
         body: JSON.stringify({ ...b, verificationMaterial: { certificate: { rawBytes: "x" }, padding: "x".repeat(750_000) } }),
       });
       assert.equal(response.status, 200);
     }
-    const whole = await h.call(`/attestations/sha256/${sha}`);
+    const whole = await h.call(attestations(sha));
     assert.ok((await whole.text()).length > 2 * 1024 * 1024);
-    assert.equal((await h.call(`/attestations/sha256/${sha}?after=bad`)).status, 400);
-    const first = await (await h.call(`/attestations/sha256/${sha}?after=`)).json() as { bundles: unknown[]; next: string };
+    assert.equal((await h.call(`${attestations(sha)}?after=bad`)).status, 400);
+    const first = await (await h.call(`${attestations(sha)}?after=`)).json() as { bundles: unknown[]; next: string };
     assert.equal(first.bundles.length, 1);
     assert.ok(first.next);
   } finally { globalThis.fetch = original; await h.done(); }
@@ -1259,7 +1289,8 @@ test("cached unsupported hosts are not exposed or refreshed", async () => {
         VALUES ('github.enterprise.example/owner/repo', 'v1.0.0', 'alpha', 1, 2, '${"a".repeat(64)}', 1, '{}', 'old');`);
     } finally { db.close(); }
     assert.deepEqual(await (await h.call("/repos")).json(), { repos: [] });
-    assert.equal((await h.call(`/attestations/sha256/${"a".repeat(64)}`)).status, 404);
+    assert.equal((await h.call(attestations("a".repeat(64), "v1.0.0",
+      "/repos/github.enterprise.example/owner/repo"))).status, 404);
     await h.proxy.refresh();
     assert.ok(h.gh.calls.every(({ url }) => !url.includes("github.enterprise.example")));
   } finally { await h.done(); }
