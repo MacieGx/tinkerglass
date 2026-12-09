@@ -581,6 +581,7 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
   };
 
   const active = new Set<Promise<Response>>();
+  let closing: Promise<void> | undefined;
   function handle(request: Request, remoteAddress?: string): Promise<Response> {
     if (closed) {
       const response = jsonResponse(503, { error: "proxy is shutting down" });
@@ -647,15 +648,18 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
 
   return {
     dir, handle, refresh,
-    async close() {
-      if (closed) return;
+    close() {
+      if (closing) return closing;
       closed = true;
       clearTimeout(timer);
       master.abort();
-      await refreshing;
-      // handlers still use the store after their upstream work was cancelled
-      await Promise.allSettled([...active, ...flights.values()]);
-      store.close();
+      closing = (async () => {
+        await refreshing;
+        // handlers still use the store after their upstream work was cancelled
+        await Promise.allSettled([...active, ...flights.values()]);
+        store.close();
+      })();
+      return closing;
     },
   };
 }

@@ -2015,6 +2015,33 @@ test("closing the proxy lets running handlers finish before it closes the store"
   } finally { await h.done(); }
 });
 
+test("all concurrent proxy close callers await the same shutdown", async () => {
+  const zip = await archive("1.0.0");
+  const releases = { "owner/any-name": [{ tag: "v1.0.0", id: 1, assetId: 11, zip }] };
+  const gh = github(releases);
+  let entered!: () => void, release!: () => void;
+  const started = new Promise<void>((resolve) => { entered = resolve; });
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const h = await harness(releases, { fetch: async (input, init) => {
+    if (String(input).endsWith("/releases/tags/v1.0.0")) { entered(); await gate; }
+    return gh.fetcher(input, init);
+  } });
+  try {
+    const request = h.call(`${REPO}/-/releases/v1.0.0`, { method: "POST" });
+    await within(started, "the release request started");
+    const first = h.proxy.close();
+    const second = h.proxy.close();
+    assert.strictEqual(second, first);
+    let completed = false;
+    const observed = second.then(() => { completed = true; });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(completed, false);
+    release();
+    await Promise.all([request, first, observed]);
+    assert.equal(completed, true);
+  } finally { release(); await h.done(); }
+});
+
 test("server shutdown cancels upstream work and does not wait for open connections", async () => {
   const dir = mkdtempSync(join(tmpdir(), "tg-proxy-drain-"));
   const bytes = new Uint8Array(16 * 1024 * 1024).fill(42);
