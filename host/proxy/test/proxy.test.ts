@@ -2183,6 +2183,7 @@ test("server shutdown cancels upstream work and does not wait for open connectio
       entered();
       return new Promise<Response>((_, reject) => init!.signal!.addEventListener("abort", () => reject(new Error("aborted"))));
     } });
+  let shutdown: Promise<void> | undefined;
   const client = new AbortController();
   const download = await fetch(`${running.url}${REPO}/-/releases/v1.0.0/mods/alpha/variants/${digest}/archive`);
   const reader = download.body!.getReader();
@@ -2191,14 +2192,19 @@ test("server shutdown cancels upstream work and does not wait for open connectio
     const announce = fetch(`${running.url}/repos/github.com/owner/other/-/releases/v1.0.0`, { method: "POST", signal: client.signal })
       .then((r) => r.status, () => "closed");
     await within(started, "the upstream request started");
-    await within(running.close(), "shutdown with a stalled download and a hanging upstream request");
+    shutdown = running.close();
+    await within(shutdown, "shutdown with a stalled download and a hanging upstream request");
     assert.ok(["closed", 502].includes(await announce), "the announcement was cut off");
     assert.ok(!logs.some((line) => /internal error/.test(line)), logs.join("\n"));
   } finally {
     await reader.cancel().catch(() => {});
     client.abort();
-    await running.close();
-    rmSync(dir, { recursive: true, force: true });
+    const closing = shutdown ??= running.close();
+    const closed = await new Promise<boolean>((resolve, reject) => {
+      const timer = setTimeout(() => resolve(false), 1000);
+      closing.then(() => { clearTimeout(timer); resolve(true); }, (error) => { clearTimeout(timer); reject(error); });
+    });
+    if (closed) rmSync(dir, { recursive: true, force: true });
   }
 });
 
