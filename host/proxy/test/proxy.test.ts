@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { generateKeyPairSync, sign } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { open } from "node:fs/promises";
@@ -1700,6 +1701,12 @@ test("proxy rejects forge configuration and unsupported hosts", async () => {
     assert.equal((await h.call("/repos/gitlab.com/owner/repo", { method: "POST" })).status, 404);
     assert.equal((await h.call("/repos/github.enterprise.example/owner/repo/-/releases/v1.0.0/archive")).status, 404);
   } finally { await h.done(); }
+});
+
+test("proxy rejects an explicitly empty config path", () => {
+  const result = spawnSync(process.execPath, ["host/proxy/src/main.ts", "--config="], { encoding: "utf8" });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /--config must not be empty/);
 });
 
 test("cached unsupported hosts are not exposed or refreshed", async () => {

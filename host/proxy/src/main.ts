@@ -8,6 +8,7 @@ const { values } = parseArgs({
   },
   strict: true,
 });
+if (values.config === "") throw new Error("--config must not be empty");
 const port = Number(values.port);
 if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error("invalid --port");
 const running = await serveProxy({
