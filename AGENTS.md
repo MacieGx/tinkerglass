@@ -96,7 +96,7 @@ cd host/web && npx svelte-kit sync && npx svelte-check --tsconfig ./tsconfig.jso
   `device/runtime/tgd/test` or `host/core/test`.
 - Anything validated on hardware says so in docs/safety.md; anything not, says that too.
 - A pull request branch in this repository (not in a fork) is named
-  `users/<GitHub username>/<feature>`.
+  `users/<username>/<feature>`.
 - Commit message: imperative subject, ≤ 72 characters, no trailing period; body at most three
   short sentences — *why*, plus any non-obvious *what*. No narratives, measurements or log
   excerpts (those belong in the PR description or `docs/`). No co-author trailers.
