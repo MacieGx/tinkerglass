@@ -26,7 +26,10 @@ export function parseArgs(argv: string[]): Args {
   }
   let cmd = pos.shift() ?? "help";
   if (cmd === "dev") cmd = pos.length ? `${DEV}${pos.shift()}` : "help";
-  if (cmd === "mod") cmd = pos.length ? `${MOD}${pos.shift()}` : "help";
+  if (cmd === "mod") {
+    cmd = pos.length ? `${MOD}${pos.shift()}` : "help";
+    if (cmd === `${MOD}proxy` && pos[0] === "token") cmd += ` ${pos.shift()}`;
+  }
   return { cmd, pos, flags, json: flags.has("json") };
 }
 

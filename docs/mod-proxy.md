@@ -63,7 +63,7 @@ Announcements require a tag in the release path; the former `POST /repos/<forge>
 | `GET\|HEAD /repos/<forge>/<path>/-/releases/<tag>/mods/<mod-id>/variants` | `{ variants: Variant[] }` |
 | `GET\|HEAD /repos/<forge>/<path>/-/releases/<tag>/mods/<mod-id>/variants/<sha256>/archive` | the selected zip |
 | `GET /repos/<forge>/<path>/-/releases/<tag>/mods/<mod-id>/variants/<sha256>/attestations` | stored bundles for a cached variant |
-| `POST /repos/<forge>/<path>/-/releases/<tag>/mods/<mod-id>/variants/<sha256>/attestations` | add bundles (needs `uploadToken`) |
+| `POST /repos/<forge>/<path>/-/releases/<tag>/mods/<mod-id>/variants/<sha256>/attestations` | add bundles (needs admin JWT) |
 | `GET /health` | `{ "status": "ok" }` |
 
 The three listing routes read the cache only, including yanked variants. An unknown repository, tag or mod ID returns 404; HEAD has the same status and
@@ -191,9 +191,27 @@ A JSON object read once at startup. Unknown keys are rejected; all keys are opti
 | `yanked` | `[]`; entries `{ source, tag, modId, sha256, reason? }` yank one exact variant |
 | `refreshSeconds` | 3600; integer from 0 to 2147483 seconds between star refreshes, 0 turns the refresh off |
 | `maxArchiveBytes` | `device.limits.ram_bytes` (also the maximum) |
-| `uploadToken` | unset disables uploads (404); `TG_PROXY_UPLOAD_TOKEN` also works |
+| `adminPublicKey` | unset disables uploads (404); Ed25519 public key PEM; `TG_PROXY_ADMIN_PUBLIC_KEY` also works |
 | `requestsPerMinute` | 5; positive integer, per client IP |
 | `trustedProxies` | `[]`; exact IP addresses allowed to supply `CF-Connecting-IP` |
+
+### Admin tokens
+
+Only attestation uploads require admin authorization. Generate an Ed25519 key pair; keep the private key on the
+operator's machine and configure only the public key on the proxy:
+
+```sh
+umask 077
+openssl genpkey -algorithm Ed25519 -out admin-private.pem
+openssl pkey -in admin-private.pem -pubout -out admin-public.pem
+```
+
+Set `adminPublicKey` to the public PEM in the proxy config, or set `TG_PROXY_ADMIN_PUBLIC_KEY` to its PEM contents.
+Create a scoped JWT with `./tg mod proxy token --key=admin-private.pem`; tokens expire after one hour by default.
+`--expires-in=<seconds>` can shorten the lifetime (1–3600 seconds). Tokens use issuer and audience
+`tinkerglass-mod-proxy` and scope `attestations:write`. Treat the printed token as a secret. Never copy the private key
+to the proxy. Remove legacy `uploadToken` and `TG_PROXY_UPLOAD_TOKEN` settings; the old config key is rejected and the
+old environment variable now fails proxy startup.
 
 ### Migrating old yanks
 
@@ -255,9 +273,10 @@ it fetches for the topic check, so a new mod has stars right away. The proxy doe
   `tmaproduction.blob.core.windows.net`; they use raw Snappy block encoding. Compressed and expanded data are each limited
   to 1 MiB. Exceeding a limit, or a pagination loop, fails the whole lookup with nothing stored.
   `github.checkedAt` (and `error`) is recorded, and a failure never blocks serving the archive.
-- **Upload:** `POST .../attestations` with `Authorization: Bearer <uploadToken>`. The addressed variant must be cached
-  (404), and at least one cached variant sharing its digest must not be yanked (410). The body is one bundle or an array,
-  at most 1 MiB (413). All-or-nothing: any invalid bundle gives 422. Idempotent. Returns the attestation set.
+- **Upload:** `POST .../attestations` with `Authorization: Bearer <JWT>`. The token must have scope
+  `attestations:write`. The addressed variant must be cached (404), and at least one cached variant sharing its digest
+  must not be yanked (410). The body is one bundle or an array, at most 1 MiB (413). All-or-nothing: any invalid
+  bundle gives 422. Idempotent. Returns the attestation set.
 
 ## Security
 

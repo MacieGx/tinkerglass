@@ -1,4 +1,3 @@
-import { timingSafeEqual } from "node:crypto";
 import type { FileHandle } from "node:fs/promises";
 import { Readable } from "node:stream";
 import { prerelease, valid } from "semver";
@@ -10,6 +9,7 @@ import { defaultDir, parseConfig, readConfigFile, type ProxyConfig } from "./con
 import { GITHUB_HOST, makeForge, type Forge, type ForgeAsset, type ForgeRelease } from "./forge.ts";
 import { ProxyError } from "./http.ts";
 import { RateLimitError, RateLimiter } from "./rate-limit.ts";
+import { readAdminPublicKey, verifyAdminToken } from "./admin-auth.ts";
 import { sha256, Store, type ReleaseRow } from "./store.ts";
 
 export interface ProxyOptions {
@@ -84,6 +84,7 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
   const log = options.log ?? ((line: string) => process.stderr.write(`${line}\n`));
   const config: ProxyConfig = parseConfig(
     options.config ?? (options.configFile ? readConfigFile(options.configFile) : undefined), env);
+  const adminPublicKey = config.adminPublicKey === undefined ? undefined : readAdminPublicKey(config.adminPublicKey);
   const rateLimiter = new RateLimiter(config.requestsPerMinute, config.trustedProxies, now);
   const prefix = (options.prefix ?? "").replace(/\/+$/, "");
   if (prefix && !/^\/[^?#]*$/.test(prefix)) throw new Error("--prefix must be an absolute path");
@@ -288,12 +289,8 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
     };
   }
 
-  const bearer = (request: Request) => {
-    const m = /^Bearer (.+)$/.exec(request.headers.get("authorization") ?? "");
-    const given = Buffer.from(m?.[1] ?? "");
-    const wanted = Buffer.from(config.uploadToken ?? "");
-    return given.length === wanted.length && timingSafeEqual(given, wanted);
-  };
+  const bearer = (request: Request) =>
+    verifyAdminToken(/^Bearer ([^\s]+)$/i.exec(request.headers.get("authorization") ?? "")?.[1], adminPublicKey, now());
 
   function allow(request: Request, methods: string[]) {
     if (!methods.includes(request.method)) throw new ProxyError(405, "method not allowed");
@@ -410,8 +407,8 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
     checkTag(tag);
     if (!MOD_ID.test(modId) || !DIGEST.test(digest)) throw new ProxyError(400, "invalid mod id or digest");
     if (request.method === "POST") {
-      if (!config.uploadToken) throw new ProxyError(404, "uploads are disabled");
-      if (!bearer(request)) throw new ProxyError(401, "invalid upload token");
+      if (config.adminPublicKey === undefined) throw new ProxyError(404, "uploads are disabled");
+      if (!bearer(request)) throw new ProxyError(401, "invalid admin token");
     }
     if (!store.release(ref.key, tag).some((row) => row.mod_id === modId && row.sha256 === digest))
       throw new ProxyError(404, "mod variant not found");

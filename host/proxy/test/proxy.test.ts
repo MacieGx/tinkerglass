@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { generateKeyPairSync, sign } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -12,6 +13,7 @@ import { sha256Hex } from "../../core/src/bundle.ts";
 import { validateManifest } from "../../core/src/mod/manifest.ts";
 import { readModRelease, writeModRelease, type ModReleaseMeta } from "../../core/src/mod/release.ts";
 import { parseConfig } from "../src/config.ts";
+import { createAdminToken, readAdminPublicKey, verifyAdminToken } from "../src/admin-auth.ts";
 import { createProxy, type ProxyOptions } from "../src/proxy.ts";
 import { RateLimiter } from "../src/rate-limit.ts";
 import { serveProxy } from "../src/server.ts";
@@ -19,6 +21,16 @@ import { Store } from "../src/store.ts";
 
 const BASE = "http://proxy.test";
 const METADATA_CACHE_CONTROL = "public, max-age=0, s-maxage=60, must-revalidate";
+const adminKeys = generateKeyPairSync("ed25519");
+const ADMIN_PUBLIC_KEY = adminKeys.publicKey.export({ type: "spki", format: "pem" }).toString();
+const ADMIN_PRIVATE_KEY = adminKeys.privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+const ADMIN_TOKEN = createAdminToken(ADMIN_PRIVATE_KEY, 1_000_000);
+function signClaims(claims: object) {
+  const header = Buffer.from(JSON.stringify({ alg: "EdDSA", typ: "JWT" })).toString("base64url");
+  const payload = Buffer.from(JSON.stringify(claims)).toString("base64url");
+  const input = `${header}.${payload}`;
+  return `${input}.${sign(null, Buffer.from(input), adminKeys.privateKey).toString("base64url")}`;
+}
 
 test("proxy attestation limits match the OpenAPI contract", () => {
   assert.deepEqual(proxyOpenApi["x-tinkerglass-limits"], proxyLimits.limits);
@@ -26,6 +38,22 @@ test("proxy attestation limits match the OpenAPI contract", () => {
 
 test("metadata cache policy matches the OpenAPI contract", () => {
   assert.equal(proxyOpenApi.components.headers.MetadataCacheControl.schema.const, METADATA_CACHE_CONTROL);
+});
+
+test("admin JWTs require valid Ed25519 signatures, scope and lifetime", () => {
+  const publicKey = readAdminPublicKey(ADMIN_PUBLIC_KEY);
+  assert.ok(verifyAdminToken(ADMIN_TOKEN, publicKey, 1_000_000));
+  const tampered = `${ADMIN_TOKEN.slice(0, -1)}${ADMIN_TOKEN.endsWith("A") ? "B" : "A"}`;
+  assert.ok(!verifyAdminToken(tampered, publicKey, 1_000_000));
+  assert.ok(!verifyAdminToken(signClaims({
+    iss: "tinkerglass-mod-proxy", aud: "tinkerglass-mod-proxy", scope: "admin",
+    iat: 1000, exp: 2000,
+  }), publicKey, 1_000_000));
+  const shortLived = createAdminToken(ADMIN_PRIVATE_KEY, 1_000_000, 1);
+  assert.ok(verifyAdminToken(shortLived, publicKey, 1_000_000));
+  assert.ok(!verifyAdminToken(shortLived, publicKey, 1_002_000));
+  assert.throws(() => createAdminToken(ADMIN_PRIVATE_KEY, 1_000_000, 3601), /lifetime/);
+  assert.throws(() => readAdminPublicKey(ADMIN_PRIVATE_KEY), /public key PEM/);
 });
 
 test("the OpenAPI Manifest schema accepts a valid schema 3 manifest", () => {
@@ -333,7 +361,7 @@ test("catalog metadata stays unchanged when downloads and attestations change", 
   const zip = await archive("1.0.0");
   const digest = await sha256Hex(zip);
   const h = await harness({ "owner/any-name": [{ tag: "v1.0.0", id: 1, assetId: 11, zip }] },
-    { config: { uploadToken: "secret" } });
+    { config: { adminPublicKey: ADMIN_PUBLIC_KEY } });
   const release = `${REPO}/-/releases/v1.0.0`;
   const paths = ["/repos", REPO, `${REPO}/-/releases`, `${release}/mods`, `${release}/mods/alpha/variants`];
   const snapshot = () => Promise.all(paths.map(async (path) => {
@@ -353,7 +381,7 @@ test("catalog metadata stays unchanged when downloads and attestations change", 
     assert.equal(response.status, 200);
     await response.arrayBuffer();
     const upload = await h.call(attestations(digest), {
-      method: "POST", headers: { authorization: "Bearer secret" }, body: JSON.stringify(bundle(digest)),
+      method: "POST", headers: { authorization: `Bearer ${ADMIN_TOKEN}` }, body: JSON.stringify(bundle(digest)),
     });
     assert.equal(upload.status, 200);
     assert.deepEqual(await snapshot(), before);
@@ -552,7 +580,7 @@ test("archive yanks and blob repair target only the selected variant", async () 
   const h = await harness({ "owner/any-name": [{ tag: "v1.0.0", id: 1, assetId: 11, zip: first, variants: [
     { name: "tinkerglass-mod-one.zip", assetId: 11, zip: first },
     { name: "tinkerglass-mod-two.zip", assetId: 12, zip: second },
-  ] }] }, { config: { uploadToken: "secret", yanked: [
+  ] }] }, { config: { adminPublicKey: ADMIN_PUBLIC_KEY, yanked: [
     { source: "https://github.com/owner/any-name", tag: "v1.0.0", modId: "alpha", sha256: sha1 },
   ] } });
   const path = (digest: string) => `${REPO}/-/releases/v1.0.0/mods/alpha/variants/${digest}/archive`;
@@ -560,7 +588,7 @@ test("archive yanks and blob repair target only the selected variant", async () 
     assert.equal((await h.call(`${REPO}/-/releases/v1.0.0`, { method: "POST" })).status, 200);
     assert.equal((await h.call(path(sha1))).status, 410);
     assert.equal((await h.call(attestations(sha1), { method: "POST",
-      headers: { authorization: "Bearer secret" }, body: JSON.stringify(bundle(sha1)) })).status, 410);
+      headers: { authorization: `Bearer ${ADMIN_TOKEN}` }, body: JSON.stringify(bundle(sha1)) })).status, 410);
     rmSync(join(h.dir, "sha256", sha2));
     const before = h.gh.calls.length;
     const response = await h.call(path(sha2));
@@ -577,7 +605,7 @@ test("shared digest permits attestation upload while any owning variant is not y
   const h = await harness({
     "owner/any-name": [{ tag: "v1.0.0", id: 1, assetId: 11, zip }],
     "other/repo": [{ tag: "v1.0.0", id: 2, assetId: 12, zip }],
-  }, { config: { uploadToken: "secret", yanked: [
+  }, { config: { adminPublicKey: ADMIN_PUBLIC_KEY, yanked: [
     { source: "https://github.com/owner/any-name", tag: "v1.0.0", modId: "alpha", sha256: digest },
   ] } });
   try {
@@ -587,7 +615,7 @@ test("shared digest permits attestation upload while any owning variant is not y
     const before = h.gh.calls.length;
     h.gh.state.down = true;
     const upload = await h.call(attestations(digest), { method: "POST",
-      headers: { authorization: "Bearer secret" }, body: JSON.stringify(bundle(digest)) });
+      headers: { authorization: `Bearer ${ADMIN_TOKEN}` }, body: JSON.stringify(bundle(digest)) });
     assert.equal(upload.status, 200);
     const shared = await (await h.call(attestations(digest, "v1.0.0", "/repos/github.com/other/repo"))).json() as {
       bundles: unknown[];
@@ -602,7 +630,7 @@ test("shared digest permits attestation upload while any owning variant is not y
       `/attestations/sha256/${digest}`,
     ]) {
       assert.equal((await h.call(route)).status, 404, route);
-      assert.equal((await h.call(route, { method: "POST", headers: { authorization: "Bearer secret" },
+      assert.equal((await h.call(route, { method: "POST", headers: { authorization: `Bearer ${ADMIN_TOKEN}` },
         body: JSON.stringify(bundle(digest)) })).status, 404, route);
     }
     for (const route of [attestations(digest, "invalid"), attestations(digest, "v1.0.0", REPO, "INVALID"),
@@ -1057,7 +1085,7 @@ test("metadata reads and archives use shared-cache policies; errors and writes d
   const zip = await archive("1.0.0");
   const digest = await sha256Hex(zip);
   const h = await harness({ "owner/any-name": [{ tag: "v1.0.0", id: 1, assetId: 11, zip }] },
-    { config: { uploadToken: "secret" } });
+    { config: { adminPublicKey: ADMIN_PUBLIC_KEY } });
   let running: Awaited<ReturnType<typeof serveProxy>> | undefined;
   let yanked: ReturnType<typeof createProxy> | undefined;
   try {
@@ -1077,7 +1105,7 @@ test("metadata reads and archives use shared-cache policies; errors and writes d
     }
     assert.equal((await h.call("/health")).headers.get("cache-control"), "no-store");
     const upload = await h.call(attestations(digest), {
-      method: "POST", headers: { authorization: "Bearer secret", "content-type": "application/json" },
+      method: "POST", headers: { authorization: `Bearer ${ADMIN_TOKEN}`, "content-type": "application/json" },
       body: JSON.stringify(bundle(digest)),
     });
     assert.equal(upload.status, 200);
@@ -1284,7 +1312,8 @@ test("old broad yank rules are rejected rather than silently weakened", async ()
 test("attestations: fetch, dedupe, upload rules, persistence", async () => {
   const zip = await archive("1.0.0");
   const sha = await sha256Hex(zip);
-  const h = await harness({ "owner/any-name": [{ tag: "v1.0.0", id: 1, assetId: 11, zip }] }, { config: { uploadToken: "secret" } });
+  const h = await harness({ "owner/any-name": [{ tag: "v1.0.0", id: 1, assetId: 11, zip }] },
+    { config: { adminPublicKey: ADMIN_PUBLIC_KEY } });
   try {
     h.gh.state.attestations = [bundle(sha), bundle(sha)];
     await h.call(`${REPO}/-/releases/v1.0.0/archive`);
@@ -1296,15 +1325,19 @@ test("attestations: fetch, dedupe, upload rules, persistence", async () => {
     const failed = await (await h.call(attestations(sha))).json() as { bundles: unknown[]; github: { error?: string } };
     assert.equal(failed.bundles.length, 1, "mismatch fails the lookup, keeps bundles");
     assert.match(failed.github.error!, /subject/);
-    const post = (body: unknown, token = "secret") => h.call(attestations(sha), {
+    const post = (body: unknown, token = ADMIN_TOKEN) => h.call(attestations(sha), {
       method: "POST", headers: { authorization: `Bearer ${token}` }, body: JSON.stringify(body) });
     assert.equal((await post(bundle(sha), "nope")).status, 401);
+    const expiredToken = createAdminToken(ADMIN_PRIVATE_KEY, 1_000_000, 1);
+    h.tick(2000);
+    assert.equal((await post(bundle(sha), expiredToken)).status, 401);
     assert.equal((await post([bundle(sha, "a"), bundle(sha, "b")])).status, 200);
     assert.equal((await post([bundle(sha, "c"), { bad: true }])).status, 422);
     assert.equal((await post(bundle(sha, "a"))).status, 200);
     const final = await (await h.call(attestations(sha))).json() as { bundles: unknown[] };
     assert.equal(final.bundles.length, 3);
-    assert.equal((await h.call(attestations("1".repeat(64)), { method: "POST", headers: { authorization: "Bearer secret" }, body: "{}" })).status, 404);
+    assert.equal((await h.call(attestations("1".repeat(64)), { method: "POST",
+      headers: { authorization: `Bearer ${ADMIN_TOKEN}` }, body: "{}" })).status, 404);
     await h.proxy.close();
     const reopened = h.open({ config: {} });
     const again = await (await reopened.handle(new Request(`${BASE}${attestations(sha)}`))).json() as { bundles: unknown[] };
@@ -1354,14 +1387,15 @@ test("attestation lookups for the same bytes in two repositories both run", asyn
 test("attestation API pages large cached sets independently of catalog", async () => {
   const zip = await archive("1.0.0");
   const sha = await sha256Hex(zip);
-  const h = await harness({ "owner/any-name": [{ tag: "v1.0.0", id: 1, assetId: 11, zip }] }, { config: { uploadToken: "secret" } });
+  const h = await harness({ "owner/any-name": [{ tag: "v1.0.0", id: 1, assetId: 11, zip }] },
+    { config: { adminPublicKey: ADMIN_PUBLIC_KEY } });
   const original = globalThis.fetch;
   try {
     await h.call(`${REPO}/-/releases/v1.0.0/archive`);
     for (let i = 0; i < 3; i++) {
       const b = bundle(sha, String(i), "https://spdx.dev/Document");
       const response = await h.call(attestations(sha), {
-        method: "POST", headers: { authorization: "Bearer secret" },
+        method: "POST", headers: { authorization: `Bearer ${ADMIN_TOKEN}` },
         body: JSON.stringify({ ...b, verificationMaterial: { certificate: { rawBytes: "x" }, padding: "x".repeat(750_000) } }),
       });
       assert.equal(response.status, 200);
@@ -1448,6 +1482,10 @@ test("proxy rejects forge configuration and unsupported hosts", async () => {
     assert.throws(() => parseConfig({ trustedProxies }), /IP addresses/);
   assert.throws(() => parseConfig({ refreshSeconds: 2147484 }), /2147483/);
   assert.equal(parseConfig({ refreshSeconds: 2147483 }).refreshSeconds, 2147483);
+  assert.throws(() => parseConfig({ adminPublicKey: 123 }), /adminPublicKey/);
+  assert.equal(parseConfig({}, { TG_PROXY_ADMIN_PUBLIC_KEY: ADMIN_PUBLIC_KEY }).adminPublicKey, ADMIN_PUBLIC_KEY);
+  assert.throws(() => parseConfig({ uploadToken: "secret" }), /unknown config key/);
+  assert.throws(() => parseConfig({}, { TG_PROXY_UPLOAD_TOKEN: "secret" }), /no longer supported/);
   await assert.rejects(serveProxy({ host: "", env: {} }), /invalid --host/);
   assert.throws(() => parseConfig({ forges: {} }), /unknown config key forges/);
   assert.throws(() => parseConfig({ yanked: [{ source: "https://github.enterprise.example/owner/repo",

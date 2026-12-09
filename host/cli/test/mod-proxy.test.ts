@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { generateKeyPairSync } from "node:crypto";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import proxyContract from "../../../contract/mod-proxy.json" with { type: "json" };
+import { readAdminPublicKey, verifyAdminToken } from "../../proxy/src/admin-auth.ts";
 import { modProxy } from "../src/proxy-dev.ts";
 import { setProxyEnv } from "../src/web.ts";
 
@@ -19,6 +21,25 @@ test("tg mod proxy is registered and validates its options", () => {
   const invalid = spawnSync(process.execPath, [cli, "mod", "proxy", "--unexpected", "--json"], { encoding: "utf8" });
   assert.equal(invalid.status, 1, invalid.stderr);
   assert.match(JSON.parse(invalid.stdout).error, /unknown mod proxy option --unexpected/);
+});
+
+test("tg mod proxy token creates a one-hour Ed25519 JWT", () => {
+  const dir = mkdtempSync(join(tmpdir(), "tg-proxy-token-"));
+  const keys = generateKeyPairSync("ed25519");
+  const privateKey = keys.privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+  const publicKey = keys.publicKey.export({ type: "spki", format: "pem" }).toString();
+  const keyPath = join(dir, "admin-private.pem");
+  writeFileSync(keyPath, privateKey, { mode: 0o600 });
+  try {
+    const result = spawnSync(process.execPath, [cli, "mod", "proxy", "token", `--key=${keyPath}`, "--json"], {
+      encoding: "utf8",
+    });
+    assert.equal(result.status, 0, result.stderr);
+    const response = JSON.parse(result.stdout) as { token: string; expiresIn: number; scope: string };
+    assert.equal(response.expiresIn, 3600);
+    assert.equal(response.scope, "attestations:write");
+    assert.ok(verifyAdminToken(response.token, readAdminPublicKey(publicKey)));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test("tg web uses the public proxy unless --local-proxy asks for one", () => {
