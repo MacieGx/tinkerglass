@@ -33,7 +33,7 @@ O4's link, battery and connection displays are hidden while analog is on.
 
 ### Picture settings
 
-In More > Tinkerglass > Settings > Analog FPV (or `tg config analog key=value`):
+In More > tinkerglass settings > Analog FPV (or `tg config analog key=value`):
 
 | Setting | Default | What it does |
 |---|---|---|
@@ -46,7 +46,7 @@ the samples lost to the ring and to pauses, and each break of the stream with ho
 
 ## Limits
 
-- The receiver takes in 10 MHz. The sharpest edges, those of the OSD, need a little more and get a faint echo.
+- At the default 10 MHz the sharpest edges, those of the OSD, get a faint echo.
 - A change of gain costs 6-30 ms of picture. It is made rarely: when the transmitter comes much closer or goes far away.
 - The picture starts about a second after a channel change, up to about 10 s when the radio has to start first.
 - PAL is tested with synthetic signals only.
