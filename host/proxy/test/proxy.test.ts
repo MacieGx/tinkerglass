@@ -482,6 +482,27 @@ test("corrupt blob is re-downloaded; forge down serves cache; size limits", asyn
   } finally { await h.done(); }
 });
 
+test("a release without an upstream digest is served from cache when its check download fails", async () => {
+  const zip = await archive("1.0.0");
+  const releases: Record<string, Release[]> = { "owner/any-name": [{ tag: "v1.0.0", id: 1, assetId: 11, zip, digest: false }] };
+  const gh = github(releases);
+  let assetsDown = false;
+  const h = await harness(releases, { fetch: (input, init) => assetsDown && String(input).startsWith("https://objects.githubusercontent.com/")
+    ? Promise.resolve(new Response("down", { status: 503 })) : gh.fetcher(input, init) });
+  try {
+    assert.equal((await h.call(`${REPO}/-/releases/latest/archive`)).status, 200);
+    assetsDown = true;
+    h.tick(301_000);
+    const cached = await h.call(`${REPO}/-/releases/latest/archive`);
+    assert.equal(cached.status, 200);
+    assert.deepEqual(new Uint8Array(await cached.arrayBuffer()), zip);
+    assert.equal((await h.call(`${REPO}?tag=v1.0.0`, { method: "POST" })).status, 200);
+    assetsDown = false;
+    releases["owner/any-name"][0].zip = await archive("1.0.0", "other");
+    assert.equal((await h.call(REPO, { method: "POST" })).status, 502, "a real mismatch is still refused");
+  } finally { await h.done(); }
+});
+
 test("blob checks are reused until file metadata changes", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "tg-proxy-"));
   const store = new Store(dir);

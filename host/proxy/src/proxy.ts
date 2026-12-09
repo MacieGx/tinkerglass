@@ -184,8 +184,14 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
       if (existing) {
         pinned(existing, fr);
         if (fr.sha256 === undefined) {
-          const bytes = await download(ref, fr);
-          if (bytes.length !== existing.size || sha256(bytes) !== existing.sha256)
+          let bytes: Uint8Array | undefined;
+          try { bytes = await download(ref, fr); }
+          catch (error) {
+            // the pinned archive is cached; only this check failed for now
+            if (!(error instanceof ProxyError && error.transient)) throw error;
+            log(`cannot verify ${ref.key}@${fr.tag} against ${ref.host}, serving the cached archive: ${error.message}`);
+          }
+          if (bytes && (bytes.length !== existing.size || sha256(bytes) !== existing.sha256))
             throw new ProxyError(502, "release changed upstream");
         }
         row = existing;

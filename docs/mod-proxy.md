@@ -83,7 +83,9 @@ Counts are local to this proxy and do not include GitHub downloads or downloads 
 - A release has exactly one `tinkerglass-mod.zip` asset and is validated like an install.
 - Size: rejected if the GitHub-reported size exceeds `maxArchiveBytes`, enforced while streaming, and checked against the
   reported size and digest when present. Cache hits obey the current limit. Upstream JSON is limited to 2 MiB.
-- Identity pin: per tag, recorded release IDs, archive digest and size do not change. A mismatch is a 502.
+- Identity pin: per tag, recorded release IDs, archive digest and size do not change. A mismatch is a 502. Without a
+  GitHub-reported digest the archive is downloaded again to compare; if that download fails transiently, the cached
+  archive is served.
 - Repository moves are rejected; select the new repository explicitly.
 - Prereleases and drafts are rejected.
 - Yanked releases answer 410 and stay listed, marked.
