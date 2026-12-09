@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
+import { Ajv2020 } from "ajv/dist/2020.js";
 import proxyLimits from "../../../contract/mod-proxy.json" with { type: "json" };
 import proxyOpenApi from "../../../contract/mod-proxy.openapi.json" with { type: "json" };
 import { sha256Hex } from "../../core/src/bundle.ts";
@@ -20,6 +21,13 @@ const BASE = "http://proxy.test";
 
 test("proxy attestation limits match the OpenAPI contract", () => {
   assert.deepEqual(proxyOpenApi["x-tinkerglass-limits"], proxyLimits.limits);
+});
+
+test("the OpenAPI Manifest schema accepts a valid schema 3 manifest", () => {
+  const manifest = validateManifest({ schema: 3, id: "alpha", name: "alpha", version: "1.0.0", summary: "test",
+    sdk: "^1.0.0", platforms: { zv902: "1.0.1600" }, build: { preload: { src: ["main.c"] } } });
+  const validate = new Ajv2020({ strict: false }).compile(proxyOpenApi.components.schemas.Manifest);
+  assert.ok(validate(manifest), JSON.stringify(validate.errors));
 });
 
 async function archive(version: string, id = "alpha"): Promise<Uint8Array> {

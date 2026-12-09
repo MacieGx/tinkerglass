@@ -344,7 +344,7 @@
       "Manifest": {
         "description": "Full schema 3 manifest is preserved, including additional metadata, build, menu, config, data and panel fields. For authoring validation use contract/mod.schema.json.",
         "type": "object",
-        "required": ["schema", "id", "name", "version", "summary", "tinkerglass", "platforms", "build"],
+        "required": ["schema", "id", "name", "version", "summary", "sdk", "platforms", "build"],
         "not": { "required": ["firmware"] },
         "properties": {
           "schema": { "const": 3 },
@@ -352,7 +352,7 @@
           "name": { "type": "string", "minLength": 1 },
           "version": { "type": "string" },
           "summary": { "type": "string", "minLength": 1 },
-          "tinkerglass": { "type": "string" },
+          "sdk": { "description": "SemVer range of the tinkerglass SDK the mod was built against.", "type": "string" },
           "platforms": {
             "description": "Supported DJI internal platform IDs mapped to SemVer ranges of official firmware versions.",
             "type": "object",
