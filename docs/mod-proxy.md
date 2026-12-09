@@ -307,8 +307,9 @@ it fetches for the topic check, so a new mod has stars right away. The proxy doe
   reads and uploads do not contact the forge. Reads include yanked variants.
 - `GET .../attestations?after=` returns one bundle and a `next` cursor; repeat with that cursor until `next` is null.
   Without `after`, the endpoint returns the whole set.
-- **GitHub fetch** runs on first cache of a digest and on announce, never on archive or listing
-  requests. It reads inline bundles and expiring `bundle_url`s (downloaded immediately, without a token), with at most 10
+- **GitHub fetch** runs on first cache of a digest and on announce. The first uncached archive request can trigger this
+  lookup and waits for it; cache-hit archive requests and listings do not. It reads inline bundles and expiring
+  `bundle_url`s (downloaded immediately, without a token), with at most 10
   pages, 100 bundles and 1 MiB per lookup. URL-only bundles must be HTTPS `.json.sn` files on
   `tmaproduction.blob.core.windows.net`; they use raw Snappy block encoding. Compressed and expanded data are each limited
   to 1 MiB. Exceeding a limit, or a pagination loop, fails the whole lookup with nothing stored.
