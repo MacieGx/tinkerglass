@@ -23,7 +23,7 @@ export interface ForgeRelease {
 }
 
 export interface Forge {
-  release(path: string, tag?: string): Promise<ForgeRelease>;
+  release(path: string, tag: string): Promise<ForgeRelease>;
   stars(path: string): Promise<number>;
   attestations(path: string, sha256: string): Promise<unknown[]>;
   get(url: string, accept: string, max?: number, limitStatus?: number): Promise<Fetched>;
@@ -91,7 +91,7 @@ export function makeForge(ctx: ForgeContext): Forge {
         throw error;
       }
       const base = `${api}/repos/${path}/releases`;
-      const r = await json(tag === undefined ? `${base}/latest` : `${base}/tags/${encodeURIComponent(tag)}`, "release not found");
+      const r = await json(`${base}/tags/${encodeURIComponent(tag)}`, "release not found");
       if (!record(r) || typeof r.url !== "string" || typeof r.tag_name !== "string" || !id(r.id) || !Array.isArray(r.assets) ||
           typeof r.draft !== "boolean" || typeof r.prerelease !== "boolean")
         throw new ProxyError(502, "invalid release response");

@@ -43,13 +43,14 @@ x-mod-sha256, x-mod-release-id, x-mod-asset-id, retry-after`); `OPTIONS` answers
 
 `<forge>` is the host. `<path>` is owner plus repository. The literal segment `-` ends it, so any repository name is
 unambiguous. Routes remain host-keyed so other adapters can be added later; only `github.com` is supported now.
-`<tag>` is a stable SemVer tag (optional `v`, at most 64 characters) or `latest`.
+`<tag>` is a stable SemVer tag (optional `v`, at most 64 characters). `latest` is not accepted.
+Announcements require a tag in the release path; the former `POST /repos/<forge>/<path>[?tag=<tag>]` is removed.
 
 | Route | Result |
 |---|---|
 | `GET /repos` | `RepoList`: `{ repos: Repo[] }`, downloads descending, then URL |
 | `GET /repos/<forge>/<path>` | one `Repo`; 404 if never seen (no forge contact) |
-| `POST /repos/<forge>/<path>[?tag=<tag>]` | announce: fetch, verify and cache the entire release (default latest); returns the `Repo` |
+| `POST /repos/<forge>/<path>/-/releases/<tag>` | announce: fetch, verify and cache the entire release; returns the `Repo` |
 | `GET /repos/<forge>/<path>/-/stars` | `{ stars: number \| null }`; cached GitHub stars |
 | `GET /repos/<forge>/<path>/-/mods/<mod-id>/downloads` | `{ downloads: number }`; sum across releases and variants |
 | `GET\|HEAD /repos/<forge>/<path>/-/releases` | `{ releases: Release[] }` |
@@ -61,16 +62,15 @@ unambiguous. Routes remain host-keyed so other adapters can be added later; only
 | `POST /repos/<forge>/<path>/-/releases/<tag>/mods/<mod-id>/variants/<sha256>/attestations` | add bundles (needs `uploadToken`) |
 | `GET /health` | `{ "status": "ok" }` |
 
-The three listing routes read the cache only, including yanked variants. `latest` uses the stored repository latest
-tag without refreshing it. An unknown repository, tag, latest tag or mod ID returns 404; HEAD has the same status and
+The three listing routes read the cache only, including yanked variants. An unknown repository, tag or mod ID returns 404; HEAD has the same status and
 headers as GET, without a body.
 
 Stars and download counts are also cache-only. Stars are null until a valid GitHub count is recorded.
 Mod downloads sum all variants for that repository and mod ID, including yanked variants, across all cached releases or
-for one tag; `latest` uses the stored repository latest tag. Unknown repositories, tags and mods return 404.
+for one tag. Unknown repositories, tags and mods return 404.
 
-Archive responses carry `application/zip`, `etag: "sha256-<digest>"` (`If-None-Match` gives 304), `x-mod-tag` (the resolved
-tag, also for `latest`), `x-mod-sha256`, `x-mod-release-id`, `x-mod-asset-id`, `cache-control: no-cache` and, except on
+Archive responses carry `application/zip`, `etag: "sha256-<digest>"` (`If-None-Match` gives 304), `x-mod-tag` (the
+tag), `x-mod-sha256`, `x-mod-release-id`, `x-mod-asset-id`, `cache-control: no-cache` and, except on
 304, `content-length`. Every non-HEAD, non-304 response counts as a download.
 Counts are local to this proxy and do not include GitHub downloads or downloads through other proxies.
 
@@ -88,7 +88,7 @@ Counts are local to this proxy and do not include GitHub downloads or downloads 
 
 ### Data
 
-- **Repo:** repository `url`, `firstSeen`, `lastSeen`, `latest?`, `releases[]` (newest first).
+- **Repo:** repository `url`, `firstSeen`, `lastSeen`, `releases[]` (newest first).
 - **Release:** `tag`, `releaseId`, `mods` (an object mapping manifest mod IDs to arrays of variants).
 - **Variant:** `assetId`, `sha256`, `size`, `manifest` (the archive's `mod.json`), `firstSeen`,
   `downloads`, `attestations` (bundle count), `yanked?`. Variants are sorted by digest.
@@ -125,7 +125,7 @@ the proxy does not select variants or verify that the requesting device is compa
 - A release has 1–32 matching assets: `tinkerglass-mod.zip` or `tinkerglass-mod-*.zip`. Other assets are ignored.
   Filenames identify candidates only; the manifest supplies the mod ID, and the archive SHA-256 distinguishes variants.
   Duplicate mod ID and digest pairs are rejected. Mod versions must all match the tag, optionally without `v`.
-- All matching archives are validated like an install before the release appears in the catalog or `latest` advances.
+- All matching archives are validated like an install before the release appears in the catalog.
   One invalid archive rejects the whole release. Processing is sequential; an interrupted or failed admission can leave
   unreferenced content-addressed blobs, which are not catalog entries.
 - Size: rejected if the GitHub-reported size exceeds `maxArchiveBytes`, enforced while streaming, and checked against the
@@ -144,10 +144,8 @@ the proxy does not select variants or verify that the requesting device is compa
 - Cached archives stream from disk with HTTP backpressure. Digest checks stream asynchronously and are reused while
   device, inode, size, mtime and ctime stay unchanged. A missing or corrupt blob is logged and downloaded again, and must
   match the recorded digest. New upstream archives are still buffered for release validation.
-- `latest` is reused for 300 s, then the forge is asked; announce always asks.
 - Each explicitly requested or announced tag is cached independently and remains in `releases[]`; the proxy does not
-  enumerate a repository's historical releases. `latest` is GitHub's latest repository release, not the latest release
-  for a mod or compatible device. If its mod ID or digest is absent, archive requests return 404.
+  enumerate a repository's historical releases. If its mod ID or digest is absent, archive requests return 404.
 - Concurrent identical resolves (an archive request and an announcement of the same tag included), downloads and
   lookups share one operation.
 - If the forge fails and the release is cached, the cache is served.
@@ -192,7 +190,7 @@ Announcements always count; archive requests count when they need an upstream re
 A request counts once even if it needs both. Failed upstream requests also count. Cache-only reads, catalog and attestation
 reads, health checks and CORS preflights do not count. Background star refresh is independent of visitor requests.
 Excess requests receive HTTP 429 with an actionable error and `Retry-After`; they make no upstream request. An archive
-request for `latest` over the limit gets the cached latest release instead, when there is one.
+request for a cached tag remains available unless blob recovery needs an upstream request.
 Counters are per process, reset on restart, expire automatically, and track at most 10,000 IPs. At capacity, new IPs
 receive 429 rather than evicting active counters.
 
@@ -224,7 +222,7 @@ it fetches for the topic check, so a new mod has stars right away. The proxy doe
 - Every bundle, fetched or uploaded, must have a basic Sigstore bundle shape and a subject digest equal to the artifact
   digest. There is no signature, certificate or identity check: acceptance means "attests this digest".
 - Bundles are only ever added. Empty results, errors and 404 never remove any. At most 100 per digest.
-- The attestation route requires the exact cached repository, tag, mod ID and digest. `latest` uses the stored latest tag;
+- The attestation route requires the exact cached repository, tag, mod ID and digest;
   reads and uploads do not contact the forge. Reads include yanked variants.
 - `GET .../attestations?after=` returns one bundle and a `next` cursor; repeat with that cursor until `next` is null.
   Without `after`, the endpoint returns the whole set.

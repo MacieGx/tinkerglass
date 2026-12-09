@@ -7,7 +7,7 @@ import { rcompare, valid } from "semver";
 
 export interface ModRow {
   key: string; host: string; url: string;
-  first_seen: string; last_seen: string; downloads: number; stars: number | null; latest: string | null;
+  first_seen: string; last_seen: string; downloads: number; stars: number | null;
 }
 export interface ReleaseRow {
   mod: string; tag: string; mod_id: string; release_id: number; asset_id: number; sha256: string; size: number;
@@ -100,11 +100,10 @@ export class Store {
       .all(digest, host) as unknown as (ReleaseRow & { url: string })[];
   }
 
-  touchMod(m: { key: string; host: string; url: string }, now: string, latest?: string) {
-    this.db.prepare(`INSERT INTO mods (key, host, url, first_seen, last_seen, latest) VALUES (?, ?, ?, ?, ?, ?)
-      ON CONFLICT(key) DO UPDATE SET last_seen = excluded.last_seen,
-        latest = COALESCE(excluded.latest, mods.latest)`)
-      .run(m.key, m.host, m.url, now, now, latest ?? null);
+  touchMod(m: { key: string; host: string; url: string }, now: string) {
+    this.db.prepare(`INSERT INTO mods (key, host, url, first_seen, last_seen) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(key) DO UPDATE SET last_seen = excluded.last_seen`)
+      .run(m.key, m.host, m.url, now, now);
   }
   addModRelease(m: { key: string; host: string; url: string }, now: string, rows: Omit<ReleaseRow, "downloads">[]) {
     this.db.exec("BEGIN IMMEDIATE");
@@ -124,9 +123,6 @@ export class Store {
     } catch (error) { this.db.exec("ROLLBACK"); throw error; }
   }
   setStars(key: string, stars: number) { this.db.prepare("UPDATE mods SET stars = ? WHERE key = ?").run(stars, key); }
-  setLatest(key: string, tag: string, now: string) {
-    this.db.prepare("UPDATE mods SET latest = ?, last_seen = ? WHERE key = ?").run(tag, now, key);
-  }
   countDownload(row: ReleaseRow, now: string) {
     this.db.prepare("UPDATE mods SET downloads = downloads + 1, last_seen = ? WHERE key = ?").run(now, row.mod);
     this.db.prepare("UPDATE releases SET downloads = downloads + 1 WHERE mod = ? AND tag = ? AND mod_id = ? AND sha256 = ?")

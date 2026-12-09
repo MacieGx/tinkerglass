@@ -34,7 +34,6 @@ export interface Proxy {
   readonly dir: string;
 }
 
-const LATEST_REUSE_MS = 300_000;
 const SEGMENT = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$/;
 const DIGEST = /^[0-9a-f]{64}$/;
 const MOD_ID = /^[a-z][a-z0-9_]{1,31}$/;
@@ -44,7 +43,6 @@ interface Ref { host: string; path: string; key: string; url: string; forge: For
 const stripV = (tag: string) => tag.replace(/^v/, "");
 
 function checkTag(tag: string): string {
-  if (tag === "latest") return tag;
   if (tag.length > 64 || !/^v?\d/.test(tag) || !valid(stripV(tag)) || prerelease(stripV(tag)))
     throw new ProxyError(400, "invalid release tag");
   return tag;
@@ -90,7 +88,6 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
   if (env.TG_PROXY_TOKEN_GITHUB_COM || env.GITHUB_TOKEN)
     log("warning: forge tokens configured; releases they can read may be exposed to anyone who can reach this unauthenticated proxy");
   const flights = new Map<string, Promise<unknown>>();
-  const latestChecked = new Map<string, number>();
   let closed = false;
 
   function flight<T>(key: string, run: () => Promise<T>): Promise<T> {
@@ -156,23 +153,12 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
   }
 
   async function resolve(ref: Ref, tag: string, force: boolean, beforeUpstream: () => void): Promise<ReleaseRow[]> {
-    const mod = store.mod(ref.key);
-    const cached = tag === "latest" ? (mod?.latest ? store.release(ref.key, mod.latest) : []) : store.release(ref.key, tag);
-    if (cached.length && !force) {
-      if (tag !== "latest") return cached;
-      const at = latestChecked.get(ref.key);
-      if (at !== undefined && now() - at < LATEST_REUSE_MS) return cached;
-    }
-    try { beforeUpstream(); }
-    catch (error) {
-      // during a forge outage every latest lookup fails, so the limit would otherwise turn cache hits into 429s
-      if (cached.length && !force && error instanceof RateLimitError) return cached;
-      throw error;
-    }
-    // GETs and announcements share one flight, so a slow older lookup cannot overwrite a newer latest
+    const cached = store.release(ref.key, tag);
+    if (cached.length && !force) return cached;
+    beforeUpstream();
     const { rows, fresh } = await flight(`r:${ref.key}:${tag}`, async () => {
       let fr: ForgeRelease;
-      try { fr = await ref.forge.release(ref.path, tag === "latest" ? undefined : tag); }
+      try { fr = await ref.forge.release(ref.path, tag); }
       catch (error) {
         if (cached.length && error instanceof ProxyError && error.transient) {
           log(`forge ${ref.host} unavailable, serving cached ${ref.key}@${cached[0].tag}: ${error.message}`);
@@ -180,7 +166,7 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
         }
         throw error;
       }
-      if (tag !== "latest" && fr.tag !== tag) throw new ProxyError(502, "forge returned a different tag");
+      if (fr.tag !== tag) throw new ProxyError(502, "forge returned a different tag");
       try { checkTag(fr.tag); } catch { throw new ProxyError(422, "release tag is not a stable SemVer version"); }
       if (fr.assets.some((asset) => asset.size !== undefined && asset.size > config.maxArchiveBytes))
         throw new ProxyError(413, "archive exceeds size limit");
@@ -232,10 +218,9 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
           rows = concurrent;
         }
       }
-      store.touchMod({ key: ref.key, host: ref.host, url: ref.url }, iso(), tag === "latest" ? fr.tag : undefined);
+      store.touchMod({ key: ref.key, host: ref.host, url: ref.url }, iso());
       // a new mod would otherwise have no stars until the next refresh
       if (fr.stars !== undefined) store.setStars(ref.key, fr.stars);
-      if (tag === "latest") { store.setLatest(ref.key, fr.tag, iso()); latestChecked.set(ref.key, now()); }
       return { rows, fresh };
     });
     // an announcement looks attestations up itself
@@ -286,7 +271,6 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
     }
     return {
       url: mod.url, firstSeen: mod.first_seen, lastSeen: mod.last_seen,
-      ...(mod.latest ? { latest: mod.latest } : {}),
       releases: [...releases.values()],
     };
   }
@@ -320,7 +304,7 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
     checkTag(tag);
     if (!MOD_ID.test(modId) || !DIGEST.test(digest))
       throw new ProxyError(400, "invalid mod id or digest");
-    const early = tag !== "latest" ? yankReason(ref.url, tag, modId, digest) : undefined;
+    const early = yankReason(ref.url, tag, modId, digest);
     if (early) throw new ProxyError(410, `yanked: ${early}`);
     const rows = await resolve(ref, tag, false, beforeUpstream);
     const row = rows.find((r) => r.mod_id === modId && r.sha256 === digest);
@@ -353,12 +337,21 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
     } finally { if (!streaming) await file.close(); }
   }
 
-  async function repoRoute(request: Request, url: URL, segments: string[], beforeUpstream: () => void): Promise<Response> {
+  async function repoRoute(request: Request, segments: string[], beforeUpstream: () => void): Promise<Response> {
     const host = segments[0]?.toLowerCase();
     const rest = segments.slice(1);
     const dash = rest.indexOf("-");
     if (dash >= 0) {
       const tail = rest.slice(dash + 1);
+      if (tail.length === 2 && tail[0] === "releases") {
+        allow(request, ["POST"]);
+        const tag = checkTag(tail[1]);
+        const ref = makeRef(host, rest.slice(0, dash));
+        beforeUpstream();
+        const rows = await resolve(ref, tag, true, beforeUpstream);
+        for (const digest of new Set(rows.map((row) => row.sha256))) await lookup(ref, digest);
+        return jsonResponse(200, view(ref.key));
+      }
       if (tail.length === 1 && tail[0] === "stars") {
         allow(request, ["GET"]);
         const ref = makeRef(host, rest.slice(0, dash));
@@ -394,8 +387,7 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
       const mod = view(ref.key);
       if (!mod) throw new ProxyError(404, "mod not found");
       if (tail.length === 1) return jsonResponse(200, { releases: mod.releases });
-      const tag = tail[1] === "latest" ? mod.latest : tail[1];
-      const release = mod.releases.find((r) => r.tag === tag);
+      const release = mod.releases.find((r) => r.tag === tail[1]);
       if (!release) throw new ProxyError(404, "release not found");
       if (tail.length === 3) return jsonResponse(200, { mods: release.mods });
       const variants = release.mods[tail[3]];
@@ -405,17 +397,10 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
       return jsonResponse(200, { variants });
     }
     const ref = makeRef(host, rest);
-    if (request.method === "GET") {
-      const v = view(ref.key);
-      if (!v) throw new ProxyError(404, "mod not found");
-      return jsonResponse(200, v);
-    }
-    allow(request, ["POST"]);
-    const tag = checkTag(url.searchParams.get("tag") ?? "latest");
-    beforeUpstream();
-    const rows = await resolve(ref, tag, true, beforeUpstream);
-    for (const digest of new Set(rows.map((row) => row.sha256))) await lookup(ref, digest);
-    return jsonResponse(200, view(ref.key));
+    allow(request, ["GET"]);
+    const v = view(ref.key);
+    if (!v) throw new ProxyError(404, "mod not found");
+    return jsonResponse(200, v);
   }
 
   async function attestationRoute(request: Request, ref: Ref, tag: string, modId: string, digest: string): Promise<Response> {
@@ -426,8 +411,7 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
       if (!config.uploadToken) throw new ProxyError(404, "uploads are disabled");
       if (!bearer(request)) throw new ProxyError(401, "invalid upload token");
     }
-    const resolved = tag === "latest" ? store.mod(ref.key)?.latest : tag;
-    if (!resolved || !store.release(ref.key, resolved).some((row) => row.mod_id === modId && row.sha256 === digest))
+    if (!store.release(ref.key, tag).some((row) => row.mod_id === modId && row.sha256 === digest))
       throw new ProxyError(404, "mod variant not found");
     if (request.method === "GET") {
       const params = new URL(request.url).searchParams;
@@ -479,7 +463,7 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
           repos.sort((a, b) => b.downloads - a.downloads || (a.url < b.url ? -1 : a.url > b.url ? 1 : 0));
           return jsonResponse(200, { repos: repos.map((repo) => view(repo.key)!) });
         }
-        return repoRoute(request, url, segments.slice(1), beforeUpstream);
+        return repoRoute(request, segments.slice(1), beforeUpstream);
     }
     throw new ProxyError(404, "not found");
   }

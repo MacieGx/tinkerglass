@@ -87,30 +87,6 @@
           "default": { "$ref": "#/components/responses/Error" }
         }
       },
-      "post": {
-        "operationId": "announceRepo",
-        "summary": "Fetch and cache a release and announce its repository",
-        "description": "No request body. Atomically validates all matching mod archives and refreshes attestations for each digest. Requires the tinkerglass-mod GitHub topic. Pinned upstream identities and digests must match. Attestation lookup failures do not fail an otherwise valid announcement.",
-        "parameters": [
-          {
-            "name": "tag",
-            "in": "query",
-            "description": "Stable SemVer tag, optionally prefixed with v, or latest. Prerelease tags are rejected.",
-            "schema": { "$ref": "#/components/schemas/ReleaseSelector" }
-          }
-        ],
-        "responses": {
-          "200": { "$ref": "#/components/responses/Repo" },
-          "400": { "$ref": "#/components/responses/Error" },
-          "404": { "$ref": "#/components/responses/Error" },
-          "410": { "$ref": "#/components/responses/Error" },
-          "413": { "$ref": "#/components/responses/Error" },
-          "422": { "$ref": "#/components/responses/InvalidRepositoryOrRelease" },
-          "429": { "$ref": "#/components/responses/RateLimited" },
-          "502": { "$ref": "#/components/responses/Error" },
-          "default": { "$ref": "#/components/responses/Error" }
-        }
-      },
       "options": {
         "operationId": "optionsRepo",
         "responses": { "204": { "$ref": "#/components/responses/Preflight" } }
@@ -188,6 +164,34 @@
         "responses": { "204": { "$ref": "#/components/responses/Preflight" } }
       }
     },
+    "/repos/{host}/{owner}/{repo}/-/releases/{tag}": {
+      "parameters": [
+        { "$ref": "#/components/parameters/Host" },
+        { "$ref": "#/components/parameters/Owner" },
+        { "$ref": "#/components/parameters/Repo" },
+        { "$ref": "#/components/parameters/Tag" }
+      ],
+      "post": {
+        "operationId": "announceRelease",
+        "summary": "Fetch and cache a repository release",
+        "description": "No request body. Atomically validates all matching mod archives and refreshes attestations for each digest. Requires the tinkerglass-mod GitHub topic. Pinned upstream identities and digests must match. Attestation lookup failures do not fail an otherwise valid announcement.",
+        "responses": {
+          "200": { "$ref": "#/components/responses/Repo" },
+          "400": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "410": { "$ref": "#/components/responses/Error" },
+          "413": { "$ref": "#/components/responses/Error" },
+          "422": { "$ref": "#/components/responses/InvalidRepositoryOrRelease" },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "502": { "$ref": "#/components/responses/Error" },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      },
+      "options": {
+        "operationId": "optionsRelease",
+        "responses": { "204": { "$ref": "#/components/responses/Preflight" } }
+      }
+    },
     "/repos/{host}/{owner}/{repo}/-/releases/{tag}/mods": {
       "parameters": [
         { "$ref": "#/components/parameters/Host" },
@@ -198,7 +202,7 @@
       "get": {
         "operationId": "listReleaseMods",
         "summary": "List cached mods in a repository release",
-        "description": "Cache-only. latest uses the stored repository latest tag; it never contacts the forge.",
+        "description": "Cache-only; it never contacts the forge.",
         "responses": {
           "200": { "description": "Mod IDs mapped to variants.", "content": {
             "application/json": { "schema": { "$ref": "#/components/schemas/ModList" } }
@@ -227,7 +231,7 @@
       "get": {
         "operationId": "getModDownloads",
         "summary": "Read cached mod downloads",
-        "description": "Cache-only sum across all variants of this mod and tag, including yanked variants. latest uses the stored repository latest tag. Unknown repositories, releases or mods return 404.",
+        "description": "Cache-only sum across all variants of this mod and tag, including yanked variants. Unknown repositories, releases or mods return 404.",
         "responses": {
           "200": { "description": "Local download count.", "content": {
             "application/json": { "schema": { "$ref": "#/components/schemas/Downloads" } }
@@ -251,7 +255,7 @@
       "get": {
         "operationId": "listModVariants",
         "summary": "List cached variants of a mod",
-        "description": "Cache-only. Includes yanked variants. latest uses the stored repository latest tag.",
+        "description": "Cache-only. Includes yanked variants.",
         "responses": {
           "200": { "description": "Variants sorted by digest.", "content": {
             "application/json": { "schema": { "$ref": "#/components/schemas/VariantList" } }
@@ -292,7 +296,7 @@
       "get": {
         "operationId": "downloadArchive",
         "summary": "Stream a verified release archive",
-        "description": "Selects the exact manifest mod ID and digest. latest resolves GitHub's latest repository release, not the latest compatible mod. Fetches uncached releases atomically and repairs missing or corrupt blobs after topic admission. Cached releases remain available during transient upstream failures. Changed asset sets, identities or content are rejected. Every served GET 200 counts as one download; HEAD and 304 do not.",
+        "description": "Selects the exact manifest mod ID and digest. Fetches uncached releases atomically and repairs missing or corrupt blobs after topic admission. Cached releases remain available during transient upstream failures. Changed asset sets, identities or content are rejected. Every served GET 200 counts as one download; HEAD and 304 do not.",
         "responses": {
           "200": {
             "description": "Verified ZIP archive.",
@@ -364,7 +368,7 @@
       "get": {
         "operationId": "getAttestations",
         "summary": "Read cached attestations for a known archive",
-        "description": "The specified variant must be cached. latest uses the stored repository latest tag; no upstream fetch occurs. Reads remain available for yanked variants. Bundles are shared across variants with the same digest. Without after, returns all bundles and omits next. With after (including an empty value), returns at most one bundle ordered by canonical bundle digest; next is a cursor only if more bundles remain, otherwise null.",
+        "description": "The specified variant must be cached; no upstream fetch occurs. Reads remain available for yanked variants. Bundles are shared across variants with the same digest. Without after, returns all bundles and omits next. With after (including an empty value), returns at most one bundle ordered by canonical bundle digest; next is a cursor only if more bundles remain, otherwise null.",
         "parameters": [
           {
             "name": "after",
@@ -384,7 +388,7 @@
       "post": {
         "operationId": "uploadAttestations",
         "summary": "Upload Sigstore bundles for a known archive",
-        "description": "The specified variant must be cached; latest uses the stored repository latest tag. Disabled (404) unless uploadToken or TG_PROXY_UPLOAD_TOKEN is configured. Accepts one bundle or a nonempty array. Request body is limited to 1 MiB; each digest may retain at most 100 distinct bundles, shared across variants. Duplicate bundles are deduplicated by SHA-256 of canonical JSON. Validation is all-or-nothing and checks decoded JSON subjects against digest, not signatures or publisher identity. Rejected if every variant owning this digest is yanked.",
+        "description": "The specified variant must be cached. Disabled (404) unless uploadToken or TG_PROXY_UPLOAD_TOKEN is configured. Accepts one bundle or a nonempty array. Request body is limited to 1 MiB; each digest may retain at most 100 distinct bundles, shared across variants. Duplicate bundles are deduplicated by SHA-256 of canonical JSON. Validation is all-or-nothing and checks decoded JSON subjects against digest, not signatures or publisher identity. Rejected if every variant owning this digest is yanked.",
         "security": [{ "UploadToken": [] }],
         "requestBody": {
           "required": true,
@@ -430,7 +434,7 @@
     "headers": {
       "ArchiveCacheControl": { "schema": { "const": "no-cache" } },
       "ArchiveETag": { "schema": { "type": "string", "pattern": "^\"sha256-[0-9a-f]{64}\"$" } },
-      "ResolvedTag": { "schema": { "type": "string" }, "description": "Resolved stable release tag, never latest." },
+      "ResolvedTag": { "schema": { "type": "string" }, "description": "Stable release tag." },
       "ArchiveDigest": { "schema": { "$ref": "#/components/schemas/Digest" } },
       "ReleaseId": { "schema": { "type": "integer", "minimum": 1 } },
       "AssetId": { "schema": { "type": "integer", "minimum": 1 } }
@@ -494,11 +498,10 @@
         "not": { "pattern": "\\.\\." }
       },
       "ReleaseSelector": {
-        "description": "latest or a stable SemVer release tag, with optional v prefix. No prerelease tags.",
+        "description": "Stable SemVer release tag, with optional v prefix. No prerelease tags.",
         "type": "string",
         "maxLength": 64,
-        "default": "latest",
-        "pattern": "^(latest|v?(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(\\+[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?)$"
+        "pattern": "^v?(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(\\+[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?$"
       },
       "Manifest": {
         "description": "Full schema 3 manifest is preserved, including additional metadata, build, menu, config, data and panel fields. For authoring validation use contract/mod.schema.json.",
@@ -634,7 +637,6 @@
           "url": { "type": "string", "format": "uri" },
           "firstSeen": { "type": "string", "format": "date-time" },
           "lastSeen": { "type": "string", "format": "date-time" },
-          "latest": { "type": "string" },
           "releases": { "type": "array", "items": { "$ref": "#/components/schemas/Release" } }
         }
       }

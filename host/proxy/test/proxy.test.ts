@@ -53,10 +53,10 @@ function github(releases: Record<string, Release[]>, calls: { url: string; auth:
     const headers = new Headers(init?.headers);
     calls.push({ url, auth: headers.get("authorization") });
     if (state.down) return new Response("down", { status: 503 });
-    const rel = /^https:\/\/api\.github\.com\/repos\/([^/]+\/[^/]+)\/releases\/(latest|tags\/([^/]+))$/.exec(url);
+    const rel = /^https:\/\/api\.github\.com\/repos\/([^/]+\/[^/]+)\/releases\/tags\/([^/]+)$/.exec(url);
     if (rel) {
       const list = releases[rel[1]];
-      const r = rel[2] === "latest" ? list?.at(-1) : list?.find((x) => x.tag === decodeURIComponent(rel[3]));
+      const r = list?.find((x) => x.tag === decodeURIComponent(rel[2]));
       if (!r) return new Response("{}", { status: 404 });
       const entries = r.variants ?? Array.from({ length: r.assets ?? 1 }, () =>
         ({ assetId: r.assetId, name: "tinkerglass-mod.zip", zip: r.zip, digest: r.digest }));
@@ -112,7 +112,7 @@ async function harness(releases: Record<string, Release[]>, extra: Partial<Proxy
       const match = /\/repos\/github\.com\/([^/]+\/[^/]+)\/-\/releases\/([^/]+)\/archive$/.exec(url.pathname);
       if (match) {
         const list = releases[match[1]];
-        const release = match[2] === "latest" ? list?.at(-1) : list?.find((r) => r.tag === match[2]);
+        const release = list?.find((r) => r.tag === match[2]);
         let id = "alpha";
         if (release) {
           try { id = (await readModRelease(release.zip)).meta.manifest.id; } catch { /* invalid fixture */ }
@@ -135,6 +135,48 @@ const REPO = "/repos/github.com/owner/any-name";
 const attestations = (digest: string, tag = "v1.0.0", repo = REPO, id = "alpha") =>
   `${repo}/-/releases/${tag}/mods/${id}/variants/${digest}/attestations`;
 
+test("announces only explicit tagged releases at the release endpoint", async () => {
+  const zip = await archive("1.0.0");
+  const digest = await sha256Hex(zip);
+  const h = await harness({ "owner/any-name": [{ tag: "v1.0.0", id: 1, assetId: 11, zip }] });
+  const release = `${REPO}/-/releases/v1.0.0`;
+  let running: Awaited<ReturnType<typeof serveProxy>> | undefined;
+  try {
+    const before = h.gh.calls.length;
+    for (const [path, method, status] of [
+      [REPO, "POST", 405], [`${REPO}?tag=v1.0.0`, "POST", 405],
+      [`${REPO}/-/releases`, "POST", 405], [`${REPO}/-/releases/latest`, "POST", 400],
+      [`${REPO}/-/releases/invalid`, "POST", 400], [`${REPO}/-/releases/v1.0.0-rc.1`, "POST", 400],
+      [release, "GET", 405], [release, "HEAD", 405],
+      [`${REPO}/-/releases/latest/mods`, "GET", 400],
+      [`${REPO}/-/releases/latest/mods/alpha/downloads`, "GET", 400],
+      [`${REPO}/-/releases/latest/mods/alpha/variants/${digest}/archive`, "GET", 400],
+      [attestations(digest, "latest"), "GET", 400],
+    ] as const) {
+      assert.equal((await h.call(path, { method })).status, status, `${method} ${path}`);
+    }
+    assert.equal(h.gh.calls.length, before);
+    assert.equal((await h.call(release, { method: "OPTIONS" })).status, 204);
+    const response = await h.call(release, { method: "POST" });
+    assert.equal(response.status, 200);
+    const repo = await response.json() as { releases: { tag: string }[] };
+    assert.deepEqual(repo.releases.map((r) => r.tag), ["v1.0.0"]);
+    assert.equal(Object.hasOwn(repo, "latest"), false);
+    assert.equal(h.gh.calls.filter(({ url }) => url.endsWith("/releases/tags/v1.0.0")).length, 1);
+    assert.equal((await h.call(REPO)).status, 200);
+    const path = "/repos/{host}/{owner}/{repo}/-/releases/{tag}";
+    assert.equal(proxyOpenApi.paths[path].post.operationId, "announceRelease");
+    assert.equal(Object.hasOwn(proxyOpenApi.paths["/repos/{host}/{owner}/{repo}"], "post"), false);
+    const validate = new Ajv2020({ strict: false }).compile(proxyOpenApi.components.schemas.ReleaseSelector);
+    assert.ok(validate("v1.0.0"));
+    assert.ok(!validate("latest"));
+    running = await serveProxy({ dir: h.dir, port: 0, prefix: "/api", refresh: false, env: {},
+      fetch: h.gh.fetcher, log: () => {} });
+    assert.equal((await fetch(`${running.url}${release}`, { method: "POST" })).status, 200);
+    assert.equal((await fetch(`${running.url}${REPO}?tag=v1.0.0`, { method: "POST" })).status, 405);
+  } finally { await running?.close(); await h.done(); }
+});
+
 test("repository catalog returns a RepoList and old routes are unavailable", async () => {
   const zip = await archive("1.0.0");
   const h = await harness({
@@ -143,8 +185,8 @@ test("repository catalog returns a RepoList and old routes are unavailable", asy
   });
   try {
     assert.deepEqual(await (await h.call("/repos")).json(), { repos: [] });
-    assert.equal((await h.call(REPO, { method: "POST" })).status, 200);
-    assert.equal((await h.call("/repos/github.com/other/repo", { method: "POST" })).status, 200);
+    assert.equal((await h.call(`${REPO}/-/releases/v1.0.0`, { method: "POST" })).status, 200);
+    assert.equal((await h.call("/repos/github.com/other/repo/-/releases/v1.0.0", { method: "POST" })).status, 200);
     const listing = await (await h.call("/repos")).json() as { repos: { url: string }[] };
     assert.deepEqual(listing.repos.map((repo) => repo.url),
       ["https://github.com/other/repo", "https://github.com/owner/any-name"]);
@@ -180,15 +222,14 @@ test("cached stars and mod downloads expose separate statistics including yanked
   let yanked: ReturnType<typeof createProxy> | undefined;
   try {
     (h.gh.state as { stars: unknown }).stars = "invalid";
-    assert.equal((await h.call(`${REPO}?tag=v1.0.0`, { method: "POST" })).status, 200);
+    assert.equal((await h.call(`${REPO}/-/releases/v1.0.0`, { method: "POST" })).status, 200);
     assert.deepEqual(await (await h.call(`${REPO}/-/stars`)).json(), { stars: null });
-    assert.equal((await h.call(path("latest", "alpha"))).status, 404);
+    assert.equal((await h.call(path("latest", "alpha"))).status, 400);
     for (const [id, digest] of [["alpha", sha1], ["alpha", sha1], ["alpha", sha2], ["beta", shaBeta]]) {
       const response = await h.call(`${base}/v1.0.0/mods/${id}/variants/${digest}/archive`);
       assert.equal(response.status, 200);
       await response.arrayBuffer();
     }
-    assert.equal((await h.call(REPO, { method: "POST" })).status, 200);
     yanked = h.open({ config: { yanked: [
       { source: "https://github.com/owner/any-name", tag: "v1.0.0", modId: "alpha", sha256: sha1 },
     ] } });
@@ -200,7 +241,6 @@ test("cached stars and mod downloads expose separate statistics including yanked
     for (const [route, expected, schema] of [
       [`${REPO}/-/stars`, { stars: null }, "Stars"],
       [path("v1.0.0", "alpha"), { downloads: 3 }, "Downloads"],
-      [path("latest", "alpha"), { downloads: 3 }, "Downloads"],
       [path("v1.0.0", "beta"), { downloads: 1 }, "Downloads"],
     ] as const) {
       const response = await call(route);
@@ -245,9 +285,9 @@ test("repository mod downloads sum cached releases and variants", async () => {
   let yanked: ReturnType<typeof createProxy> | undefined;
   try {
     for (const repo of [REPO, "/repos/github.com/other/repo"]) {
-      assert.equal((await h.call(`${repo}?tag=v1.0.0`, { method: "POST" })).status, 200);
+      assert.equal((await h.call(`${repo}/-/releases/v1.0.0`, { method: "POST" })).status, 200);
     }
-    assert.equal((await h.call(`${REPO}?tag=v2.0.0`, { method: "POST" })).status, 200);
+    assert.equal((await h.call(`${REPO}/-/releases/v2.0.0`, { method: "POST" })).status, 200);
     for (const [repo, tag, digest] of [
       [REPO, "v1.0.0", sha1], [REPO, "v1.0.0", sha1],
       [REPO, "v1.0.0", shaVariant], [REPO, "v2.0.0", sha2],
@@ -299,9 +339,9 @@ test("cached release, mod and variant listings support GET and HEAD without cont
   ] } });
   const base = `${REPO}/-/releases`;
   try {
-    assert.equal((await h.call(`${REPO}?tag=v1.0.0`, { method: "POST" })).status, 200);
-    assert.equal((await h.call(`${base}/latest/mods`)).status, 404, "explicit tags do not establish latest");
-    assert.equal((await h.call(REPO, { method: "POST" })).status, 200);
+    assert.equal((await h.call(`${REPO}/-/releases/v1.0.0`, { method: "POST" })).status, 200);
+    assert.equal((await h.call(`${base}/latest/mods`)).status, 400);
+    assert.equal((await h.call(`${REPO}/-/releases/v2.0.0`, { method: "POST" })).status, 200);
     const catalog = await (await h.call(REPO)).json() as {
       releases: { tag: string; mods: Record<string, { sha256: string; yanked?: string }[]> }[];
     };
@@ -311,8 +351,8 @@ test("cached release, mod and variant listings support GET and HEAD without cont
       { path: base, expected: { releases: catalog.releases }, schema: "ReleaseList" },
       { path: `${base}/v1.0.0/mods`, expected: { mods: older.mods }, schema: "ModList" },
       { path: `${base}/v1.0.0/mods/alpha/variants`, expected: { variants: older.mods.alpha }, schema: "VariantList" },
-      { path: `${base}/latest/mods`, expected: { mods: newer.mods }, schema: "ModList" },
-      { path: `${base}/latest/mods/beta/variants`, expected: { variants: newer.mods.beta }, schema: "VariantList" },
+      { path: `${base}/v2.0.0/mods`, expected: { mods: newer.mods }, schema: "ModList" },
+      { path: `${base}/v2.0.0/mods/beta/variants`, expected: { variants: newer.mods.beta }, schema: "VariantList" },
     ];
     assert.equal(older.mods.alpha.find((v) => v.sha256 === digest)?.yanked, "bad");
     const ajv = new Ajv2020({ strict: false });
@@ -320,8 +360,8 @@ test("cached release, mod and variant listings support GET and HEAD without cont
     const before = h.gh.calls.length;
     h.gh.state.down = true;
     h.tick(301_000);
-    assert.equal((await h.call(attestations(digest, "latest"))).status, 404);
-    assert.equal((await h.call(attestations(await sha256Hex(second), "latest", REPO, "beta"))).status, 200);
+    assert.equal((await h.call(attestations(digest, "latest"))).status, 400);
+    assert.equal((await h.call(attestations(await sha256Hex(second), "v2.0.0", REPO, "beta"))).status, 200);
     assert.equal((await h.call(attestations(await sha256Hex(second)))).status, 404);
     for (const { path, expected, schema } of cases) {
       const get = await h.call(path);
@@ -387,12 +427,12 @@ test("indexes mod IDs and digest-selected variants atomically", async () => {
   const path = (id: string, digest: string, tag = "v1.0.0") =>
     `${REPO}/-/releases/${tag}/mods/${id}/variants/${digest}/archive`;
   try {
-    const announced = await h.call(REPO, { method: "POST" });
+    const announced = await h.call(`${REPO}/-/releases/v1.0.0`, { method: "POST" });
     assert.equal(announced.status, 200);
-    const catalog = await announced.json() as { latest: string; releases: {
+    const catalog = await announced.json() as { releases: {
       tag: string; mods: Record<string, { sha256: string; manifest: { id: string; platforms: Record<string, string> }; downloads: number }[]>;
     }[] };
-    assert.equal(catalog.latest, "v1.0.0");
+    assert.equal(Object.hasOwn(catalog, "latest"), false);
     const mods = catalog.releases[0].mods;
     assert.deepEqual(Object.keys(mods), ["alpha", "beta"]);
     assert.deepEqual(mods.alpha.map((v) => v.sha256).sort(), digests.slice(0, 2).sort());
@@ -408,16 +448,16 @@ test("indexes mod IDs and digest-selected variants atomically", async () => {
       assert.deepEqual(new Uint8Array(await response.arrayBuffer()), bytes);
     }
     assert.equal((await h.call(path("beta", digests[0]))).status, 404);
-    assert.equal((await h.call(path("beta", digests[2], "latest"))).status, 200);
+    assert.equal((await h.call(path("beta", digests[2], "latest"))).status, 400);
     assert.equal((await h.call(`${REPO}/-/releases/v1.0.0/mods/alpha/variants/not-a-digest/archive`)).status, 400);
     release.variants!.pop();
-    assert.equal((await h.call(REPO, { method: "POST" })).status, 200, "unrelated assets do not affect pin");
+    assert.equal((await h.call(`${REPO}/-/releases/v1.0.0`, { method: "POST" })).status, 200, "unrelated assets do not affect pin");
     release.variants!.pop();
-    assert.equal((await h.call(REPO, { method: "POST" })).status, 502, "removing a pinned variant is rejected");
+    assert.equal((await h.call(`${REPO}/-/releases/v1.0.0`, { method: "POST" })).status, 502, "removing a pinned variant is rejected");
     release.variants!.push(
       { name: "tinkerglass-mod-else.zip", assetId: 13, zip: third },
       { name: "tinkerglass-mod-added.zip", assetId: 15, zip: third });
-    assert.equal((await h.call(REPO, { method: "POST" })).status, 502, "adding a variant to a pinned release is rejected");
+    assert.equal((await h.call(`${REPO}/-/releases/v1.0.0`, { method: "POST" })).status, 502, "adding a variant to a pinned release is rejected");
   } finally { await h.done(); }
 });
 
@@ -430,21 +470,21 @@ test("rejects incomplete, duplicate, and excessive multi-archive releases withou
   ] };
   const h = await harness({ "owner/any-name": [release] });
   try {
-    assert.equal((await h.call(REPO, { method: "POST" })).status, 422);
+    assert.equal((await h.call(`${REPO}/-/releases/v1.0.0`, { method: "POST" })).status, 422);
     assert.deepEqual(await (await h.call("/repos")).json(), { repos: [] });
     release.variants![1].zip = good;
-    assert.equal((await h.call(REPO, { method: "POST" })).status, 422, "duplicate mod ID and digest");
+    assert.equal((await h.call(`${REPO}/-/releases/v1.0.0`, { method: "POST" })).status, 422, "duplicate mod ID and digest");
     assert.deepEqual(await (await h.call("/repos")).json(), { repos: [] });
     release.variants = Array.from({ length: 33 }, (_, i) =>
       ({ name: `tinkerglass-mod-${i}.zip`, assetId: 100 + i, zip: good }));
     const before = h.gh.calls.length;
-    assert.equal((await h.call(REPO, { method: "POST" })).status, 422);
+    assert.equal((await h.call(`${REPO}/-/releases/v1.0.0`, { method: "POST" })).status, 422);
     assert.ok(!h.gh.calls.slice(before).some((call) => call.url.includes("/releases/assets/")));
     assert.deepEqual(await (await h.call("/repos")).json(), { repos: [] });
   } finally { await h.done(); }
 });
 
-test("admits exactly 32 archives and latest never selects another mod or digest", async () => {
+test("admits exactly 32 archives and rejects latest", async () => {
   const variants = await Promise.all(Array.from({ length: 32 }, async (_, i) => ({
     name: `tinkerglass-mod-${i}.zip`, assetId: i + 1,
     zip: await archive("1.0.0", "alpha", { zv902: `1.0.${i}` }),
@@ -455,12 +495,12 @@ test("admits exactly 32 archives and latest never selects another mod or digest"
     { tag: "v2.0.0", id: 2, assetId: 100, zip: later },
   ] });
   try {
-    const response = await h.call(`${REPO}?tag=v1.0.0`, { method: "POST" });
+    const response = await h.call(`${REPO}/-/releases/v1.0.0`, { method: "POST" });
     assert.equal(response.status, 200);
     const view = await response.json() as { releases: { mods: { alpha: unknown[] } }[] };
     assert.equal(view.releases[0].mods.alpha.length, 32);
     const digest = await sha256Hex(variants[0].zip);
-    assert.equal((await h.call(`${REPO}/-/releases/latest/mods/alpha/variants/${digest}/archive`)).status, 404);
+    assert.equal((await h.call(`${REPO}/-/releases/latest/mods/alpha/variants/${digest}/archive`)).status, 400);
     assert.equal((await h.call(`${REPO}/-/releases/v1.0.0/mods/alpha/variants/${digest}/archive`)).status, 200);
   } finally { await h.done(); }
 });
@@ -477,7 +517,7 @@ test("archive yanks and blob repair target only the selected variant", async () 
   ] } });
   const path = (digest: string) => `${REPO}/-/releases/v1.0.0/mods/alpha/variants/${digest}/archive`;
   try {
-    assert.equal((await h.call(REPO, { method: "POST" })).status, 200);
+    assert.equal((await h.call(`${REPO}/-/releases/v1.0.0`, { method: "POST" })).status, 200);
     assert.equal((await h.call(path(sha1))).status, 410);
     assert.equal((await h.call(attestations(sha1), { method: "POST",
       headers: { authorization: "Bearer secret" }, body: JSON.stringify(bundle(sha1)) })).status, 410);
@@ -501,20 +541,19 @@ test("shared digest permits attestation upload while any owning variant is not y
     { source: "https://github.com/owner/any-name", tag: "v1.0.0", modId: "alpha", sha256: digest },
   ] } });
   try {
-    assert.equal((await h.call(`${REPO}?tag=v1.0.0`, { method: "POST" })).status, 200);
-    assert.equal((await h.call(attestations(digest, "latest"))).status, 404);
-    assert.equal((await h.call(REPO, { method: "POST" })).status, 200);
-    assert.equal((await h.call("/repos/github.com/other/repo", { method: "POST" })).status, 200);
+    assert.equal((await h.call(`${REPO}/-/releases/v1.0.0`, { method: "POST" })).status, 200);
+    assert.equal((await h.call(attestations(digest, "latest"))).status, 400);
+    assert.equal((await h.call("/repos/github.com/other/repo/-/releases/v1.0.0", { method: "POST" })).status, 200);
     const before = h.gh.calls.length;
     h.gh.state.down = true;
     const upload = await h.call(attestations(digest), { method: "POST",
       headers: { authorization: "Bearer secret" }, body: JSON.stringify(bundle(digest)) });
     assert.equal(upload.status, 200);
-    const shared = await (await h.call(attestations(digest, "latest", "/repos/github.com/other/repo"))).json() as {
+    const shared = await (await h.call(attestations(digest, "v1.0.0", "/repos/github.com/other/repo"))).json() as {
       bundles: unknown[];
     };
     assert.equal(shared.bundles.length, 1);
-    assert.equal((await h.call(attestations(digest, "latest"))).status, 200);
+    assert.equal((await h.call(attestations(digest, "v1.0.0"))).status, 200);
     for (const route of [
       attestations(digest, "v2.0.0"),
       attestations(digest, "v1.0.0", REPO, "beta"),
@@ -565,19 +604,19 @@ test("migrates legacy cache metadata and rolls back invalid manifests", async ()
       fetch: async () => new Response("down", { status: 503 }) });
     try {
       const listing = await (await proxy.handle(new Request(`${BASE}${REPO}`))).json() as {
-        latest: string; releases: { mods: { alpha: { downloads: number; sha256: string }[] } }[];
+        releases: { mods: { alpha: { downloads: number; sha256: string }[] } }[];
       };
       assert.deepEqual(await (await proxy.handle(new Request(
-        `${BASE}${REPO}/-/releases/latest/mods/alpha/downloads`))).json(), { downloads: 4 });
+        `${BASE}${REPO}/-/releases/v1.0.0/mods/alpha/downloads`))).json(), { downloads: 4 });
       assert.deepEqual(await (await proxy.handle(new Request(`${BASE}${REPO}/-/stars`))).json(), { stars: 7 });
-      assert.equal(listing.latest, "v1.0.0");
+      assert.equal(Object.hasOwn(listing, "latest"), false);
       assert.equal(listing.releases[0].mods.alpha[0].downloads, 4);
       assert.equal(listing.releases[0].mods.alpha[0].sha256, digest);
       const set = await (await proxy.handle(new Request(`${BASE}${attestations(digest)}`))).json() as {
         github: { checkedAt: string; error: string };
       };
       assert.deepEqual(set.github, { checkedAt: "old", error: "lookup failed" });
-      const response = await proxy.handle(new Request(`${BASE}${REPO}/-/releases/latest/mods/alpha/variants/${digest}/archive`));
+      const response = await proxy.handle(new Request(`${BASE}${REPO}/-/releases/v1.0.0/mods/alpha/variants/${digest}/archive`));
       assert.equal(response.status, 200);
       assert.deepEqual(new Uint8Array(await response.arrayBuffer()), zip);
     } finally { await proxy.close(); }
@@ -623,8 +662,8 @@ test("a rate-limited caller does not poison another caller's shared lookup", asy
   try {
     const request = (path: string, method: string, ip: string) =>
       h.proxy.handle(new Request(`${BASE}${path}`, { method }), ip);
-    assert.equal((await request("/repos/github.com/missing/repo", "POST", "198.51.100.1")).status, 404);
-    const path = `${REPO}/-/releases/latest/archive`;
+    assert.equal((await request("/repos/github.com/missing/repo/-/releases/v1.0.0", "POST", "198.51.100.1")).status, 404);
+    const path = `${REPO}/-/releases/v1.0.0/archive`;
     const [limited, allowed] = await Promise.all([
       request(path, "GET", "198.51.100.1"),
       request(path, "GET", "198.51.100.2"),
@@ -641,31 +680,31 @@ test("upstream requests are limited to five per IP per minute, without blocking 
   const call = (path: string, method = "GET", ip = "198.51.100.1") =>
     h.proxy.handle(new Request(`${BASE}${path}`, { method }), ip);
   try {
-    for (let i = 0; i < 5; i++) assert.equal((await call(REPO, "POST")).status, 200);
+    for (let i = 0; i < 5; i++) assert.equal((await call(`${REPO}/-/releases/v1.0.0`, "POST")).status, 200);
     const before = h.gh.calls.length;
-    const limited = await call(REPO, "POST");
+    const limited = await call(`${REPO}/-/releases/v1.0.0`, "POST");
     assert.equal(limited.status, 429);
     assert.equal(limited.headers.get("retry-after"), "60");
     assert.equal(limited.headers.get("access-control-allow-origin"), "*");
     assert.match(limited.headers.get("access-control-expose-headers")!, /retry-after/);
     assert.match((await limited.json() as { error: string }).error, /5 upstream requests per minute per IP; retry in 60 seconds/);
     for (const path of ["/health", "/repos", REPO, attestations(await sha256Hex(zip)),
-      `${REPO}/-/releases/latest/archive`, `${REPO}/-/releases/v1.0.0/archive`]) {
+      `${REPO}/-/releases/v1.0.0/archive`]) {
       const cached = await call(path);
       assert.equal(cached.status, 200, path);
       await cached.arrayBuffer();
     }
     assert.equal((await call(REPO, "OPTIONS")).status, 204);
     assert.equal(h.gh.calls.length, before);
-    assert.equal((await call(REPO, "POST", "198.51.100.2")).status, 200);
+    assert.equal((await call(`${REPO}/-/releases/v1.0.0`, "POST", "198.51.100.2")).status, 200);
     h.tick(1000);
-    assert.equal((await call(REPO, "POST")).headers.get("retry-after"), "59");
+    assert.equal((await call(`${REPO}/-/releases/v1.0.0`, "POST")).headers.get("retry-after"), "59");
     h.tick(59_000);
-    assert.equal((await call(REPO, "POST")).status, 200);
+    assert.equal((await call(`${REPO}/-/releases/v1.0.0`, "POST")).status, 200);
   } finally { await h.done(); }
 });
 
-test("blob recovery and expired latest lookups cannot bypass the upstream request limit", async () => {
+test("blob recovery cannot bypass the upstream request limit", async () => {
   const zip = await archive("1.0.0");
   const h = await harness({ "owner/any-name": [{ tag: "v1.0.0", id: 1, assetId: 11, zip }] }, {
     config: { requestsPerMinute: 1 },
@@ -673,7 +712,7 @@ test("blob recovery and expired latest lookups cannot bypass the upstream reques
   const call = (path: string, method = "GET") =>
     h.proxy.handle(new Request(`${BASE}${path}`, { method }), "198.51.100.1");
   try {
-    const first = await call(`${REPO}/-/releases/latest/archive`);
+    const first = await call(`${REPO}/-/releases/v1.0.0/archive`);
     assert.equal(first.status, 200);
     await first.arrayBuffer();
     rmSync(join(h.dir, "sha256", await sha256Hex(zip)));
@@ -681,19 +720,19 @@ test("blob recovery and expired latest lookups cannot bypass the upstream reques
     assert.equal((await call(`${REPO}/-/releases/v1.0.0/archive`)).status, 429);
     assert.equal(h.gh.calls.length, before);
     h.tick(301_000);
-    assert.equal((await call(`${REPO}?tag=v1.0.0`, "POST")).status, 200);
-    const beforeLatest = h.gh.calls.length;
-    assert.equal((await call(`${REPO}/-/releases/latest/archive`)).status, 429);
-    assert.equal(h.gh.calls.length, beforeLatest, "a missing blob still needs the forge");
+    assert.equal((await call(`${REPO}/-/releases/v1.0.0`, "POST")).status, 200);
+    const beforeRecovery = h.gh.calls.length;
+    assert.equal((await call(`${REPO}/-/releases/v1.0.0/archive`)).status, 429);
+    assert.equal(h.gh.calls.length, beforeRecovery, "a missing blob still needs the forge");
     h.tick(60_000);
-    const recovered = await call(`${REPO}/-/releases/latest/archive`);
-    assert.equal(recovered.status, 200, "latest lookup and blob recovery charge the request only once");
+    const recovered = await call(`${REPO}/-/releases/v1.0.0/archive`);
+    assert.equal(recovered.status, 200);
     await recovered.arrayBuffer();
-    assert.equal((await call(REPO, "POST")).status, 429);
+    assert.equal((await call(`${REPO}/-/releases/v1.0.0`, "POST")).status, 429);
   } finally { await h.done(); }
 });
 
-test("a rate-limited latest request serves the cached release instead of 429", async () => {
+test("a rate-limited request serves an already cached release", async () => {
   const zip = await archive("1.0.0");
   const h = await harness({ "owner/any-name": [{ tag: "v1.0.0", id: 1, assetId: 11, zip }] }, {
     config: { requestsPerMinute: 1 },
@@ -701,16 +740,15 @@ test("a rate-limited latest request serves the cached release instead of 429", a
   const call = (path: string, method = "GET") =>
     h.proxy.handle(new Request(`${BASE}${path}`, { method }), "198.51.100.1");
   try {
-    assert.equal((await call(`${REPO}/-/releases/latest/archive`)).status, 200);
-    h.tick(301_000);
+    assert.equal((await call(`${REPO}/-/releases/v1.0.0/archive`)).status, 200);
     h.gh.state.down = true;
-    assert.equal((await call(`${REPO}/-/releases/latest/archive`)).status, 200, "forge down serves the cache");
+    assert.equal((await call(`${REPO}/-/releases/v1.0.0/archive`)).status, 200, "forge down serves the cache");
     const before = h.gh.calls.length;
-    const limited = await call(`${REPO}/-/releases/latest/archive`);
+    const limited = await call(`${REPO}/-/releases/v1.0.0/archive`);
     assert.equal(limited.status, 200);
     assert.deepEqual(new Uint8Array(await limited.arrayBuffer()), zip);
     assert.equal(h.gh.calls.length, before);
-    assert.equal((await call(REPO, "POST")).status, 429, "announce still needs the forge");
+    assert.equal((await call(`${REPO}/-/releases/v1.0.0`, "POST")).status, 429, "announce still needs the forge");
   } finally { await h.done(); }
 });
 
@@ -720,7 +758,7 @@ test("HTTP rate limits trust Cloudflare client IPs only from configured tunnel p
     const gh = github({});
     const running = await serveProxy({ dir, port: 0, refresh: false, fetch: gh.fetcher, log: () => {}, env: {},
       config: { requestsPerMinute: 1, trustedProxies: trust ? ["127.0.0.1"] : [] } });
-    const call = (ip: string) => fetch(`${running.url}${REPO}`, {
+    const call = (ip: string) => fetch(`${running.url}${REPO}/-/releases/v1.0.0`, {
       method: "POST", headers: { "cf-connecting-ip": ip, "x-forwarded-for": ip },
     });
     try {
@@ -749,9 +787,9 @@ test("non-mod repositories cannot be announced or downloaded", async () => {
   try {
     h.gh.state.topics = ["tinkerglass-mod-example"];
     for (const [path, method] of [
-      [REPO, "POST"], [`${REPO}?tag=v1.0.0`, "POST"],
-      [`${REPO}/-/releases/latest/archive`, "GET"], [`${REPO}/-/releases/v1.0.0/archive`, "GET"],
-      [`${REPO}/-/releases/latest/archive`, "HEAD"],
+      [`${REPO}/-/releases/v1.0.0`, "POST"],
+      [`${REPO}/-/releases/v1.0.0/archive`, "GET"],
+      [`${REPO}/-/releases/v1.0.0/archive`, "HEAD"],
     ]) {
       const response = await h.call(path, { method });
       assert.equal(response.status, 422);
@@ -766,7 +804,7 @@ test("non-mod repositories cannot be announced or downloaded", async () => {
     try { assert.equal(await store.openBlob(await sha256Hex(zip)), undefined); }
     finally { store.close(); }
     h.gh.state.topics = ["other-topic", "tinkerglass-mod"];
-    assert.equal((await h.call(REPO, { method: "POST" })).status, 200);
+    assert.equal((await h.call(`${REPO}/-/releases/v1.0.0`, { method: "POST" })).status, 200);
   } finally { await h.done(); }
 });
 
@@ -774,22 +812,22 @@ test("removing the mod topic prevents refreshes and blob recovery", async () => 
   const zip = await archive("1.0.0");
   const h = await harness({ "owner/any-name": [{ tag: "v1.0.0", id: 1, assetId: 11, zip }] });
   try {
-    assert.equal((await h.call(REPO, { method: "POST" })).status, 200);
+    assert.equal((await h.call(`${REPO}/-/releases/v1.0.0`, { method: "POST" })).status, 200);
     h.gh.state.topics = [];
     h.gh.calls.length = 0;
-    assert.equal((await h.call(REPO, { method: "POST" })).status, 422);
+    assert.equal((await h.call(`${REPO}/-/releases/v1.0.0`, { method: "POST" })).status, 422);
     rmSync(join(h.dir, "sha256", await sha256Hex(zip)));
     assert.equal((await h.call(`${REPO}/-/releases/v1.0.0/archive`)).status, 422);
     assert.ok(h.gh.calls.every(({ url }) => url === "https://api.github.com/repos/owner/any-name"));
   } finally { await h.done(); }
 });
 
-test("concurrent latest and tagged requests cache the same release", async () => {
+test("concurrent tagged requests cache the same release", async () => {
   const zip = await archive("1.0.0");
   const h = await harness({ "owner/any-name": [{ tag: "v1.0.0", id: 1, assetId: 11, zip }] });
   try {
     const responses = await Promise.all([
-      h.call(`${REPO}/-/releases/latest/archive`),
+      h.call(`${REPO}/-/releases/v1.0.0/archive`),
       h.call(`${REPO}/-/releases/v1.0.0/archive`),
     ]);
     assert.deepEqual(responses.map((response) => response.status), [200, 200]);
@@ -798,7 +836,7 @@ test("concurrent latest and tagged requests cache the same release", async () =>
   } finally { await h.done(); }
 });
 
-test("a latest GET and an announcement share one lookup", async () => {
+test("a tagged GET and an announcement share one lookup", async () => {
   const first = await archive("1.0.0");
   const second = await archive("2.0.0");
   const releases: Record<string, Release[]> = { "owner/any-name": [{ tag: "v1.0.0", id: 1, assetId: 11, zip: first }] };
@@ -809,23 +847,22 @@ test("a latest GET and an announcement share one lookup", async () => {
   let gated = false;
   const h = await harness(releases, { fetch: async (input, init) => {
     const response = await gh.fetcher(input, init);
-    if (String(input).endsWith("/releases/latest") && !gated) { gated = true; entered(); await gate; }
+    if (String(input).endsWith("/releases/tags/v1.0.0") && !gated) { gated = true; entered(); await gate; }
     return response;
   } });
   try {
-    const download = h.call(`${REPO}/-/releases/latest/archive`);
-    await within(started, "the latest lookup started");
+    const download = h.call(`${REPO}/-/releases/v1.0.0/archive`);
+    await within(started, "the tagged lookup started");
     releases["owner/any-name"].push({ tag: "v2.0.0", id: 2, assetId: 12, zip: second });
-    const announce = h.call(REPO, { method: "POST" });
+    const announce = h.call(`${REPO}/-/releases/v1.0.0`, { method: "POST" });
     await new Promise((resolve) => setTimeout(resolve, 50));
     release();
     const [got, announced] = await Promise.all([download, announce]);
     assert.equal(got.status, 200);
     await got.arrayBuffer();
-    const view = await announced.json() as { latest: string };
-    const listing = await (await h.call(REPO)).json() as { latest: string };
-    assert.equal(listing.latest, view.latest, "an older lookup must not overwrite the announced latest");
-    assert.equal(gh.calls.filter(({ url }) => url.endsWith("/releases/latest")).length, 1);
+    const view = await announced.json() as { releases: { tag: string }[] };
+    assert.equal(view.releases[0].tag, "v1.0.0");
+    assert.equal(gh.calls.filter(({ url }) => url.endsWith("/releases/tags/v1.0.0")).length, 1);
     assert.equal(gh.calls.filter(({ url }) => url.includes("/attestations/")).length, 1);
   } finally { release(); await h.done(); }
 });
@@ -852,15 +889,15 @@ test("cached versions remain independently downloadable after restart and upstre
   ] });
   let reopened: ReturnType<typeof createProxy> | undefined;
   try {
-    assert.equal((await h.call(REPO, { method: "POST" })).status, 200);
-    assert.equal((await h.call(`${REPO}?tag=v1.0.0`, { method: "POST" })).status, 200);
-    const listing = await (await h.call(REPO)).json() as { latest: string; releases: { tag: string }[] };
-    assert.equal(listing.latest, "v2.0.0");
+    assert.equal((await h.call(`${REPO}/-/releases/v2.0.0`, { method: "POST" })).status, 200);
+    assert.equal((await h.call(`${REPO}/-/releases/v1.0.0`, { method: "POST" })).status, 200);
+    const listing = await (await h.call(REPO)).json() as { releases: { tag: string }[] };
+    assert.equal(Object.hasOwn(listing, "latest"), false);
     assert.deepEqual(listing.releases.map((release) => release.tag), ["v2.0.0", "v1.0.0"]);
     await h.proxy.close();
     h.gh.state.down = true;
     reopened = h.open();
-    for (const [tag, expected] of [["v1.0.0", first], ["v2.0.0", second], ["latest", second]] as const) {
+    for (const [tag, expected] of [["v1.0.0", first], ["v2.0.0", second]] as const) {
       const response = await reopened.handle(new Request(`${BASE}${REPO}/-/releases/${tag}/archive`));
       assert.equal(response.status, 200);
       assert.deepEqual(new Uint8Array(await response.arrayBuffer()), expected);
@@ -874,7 +911,7 @@ test("refuses a release whose repository moved", async () => {
     { tag: "v1.0.0", id: 1, assetId: 11, zip, apiPath: "other/any-name" },
   ] });
   try {
-    const response = await h.call(`${REPO}/-/releases/latest/archive`);
+    const response = await h.call(`${REPO}/-/releases/v1.0.0/archive`);
     assert.equal(response.status, 422);
     assert.match((await response.json() as { error: string }).error, /repository moved/);
     assert.deepEqual((await (await h.call("/repos")).json() as { repos: unknown[] }).repos, []);
@@ -886,7 +923,7 @@ test("serves, counts downloads, handles ETag, HEAD and cache headers", async () 
   const h = await harness({ "owner/any-name": [{ tag: "v1.0.0", id: 1, assetId: 11, zip }] });
   try {
     assert.equal((await h.call("/repos/github.com/unknown/repo")).status, 404);
-    const latest = await h.call(`${REPO}/-/releases/latest/archive`);
+    const latest = await h.call(`${REPO}/-/releases/v1.0.0/archive`);
     assert.equal(latest.status, 200);
     assert.equal(latest.headers.get("cache-control"), "no-cache");
     assert.equal(latest.headers.get("x-mod-tag"), "v1.0.0");
@@ -919,7 +956,7 @@ test("serves, counts downloads, handles ETag, HEAD and cache headers", async () 
     assert.equal((await h.call("/repos/", { method: "DELETE" })).status, 405);
     assert.equal((await h.call("/repos", { method: "OPTIONS" })).status, 204);
     assert.equal((await h.call(`${REPO}/-/releases/1.0.0-rc.1/archive`)).status, 400);
-    assert.equal((await h.call("/repos/github.com/a%2Fb/c/-/releases/latest/archive")).status, 400);
+    assert.equal((await h.call("/repos/github.com/a%2Fb/c/-/releases/v1.0.0/archive")).status, 400);
     assert.equal((await h.call("/repos/github.com/a/b/c")).status, 400);
     assert.equal((await h.call("/repos/example.org/a/b")).status, 404);
   } finally { await h.done(); }
@@ -937,12 +974,12 @@ test("rejects non-mods and pins release identity", async () => {
   const h = await harness(releases);
   try {
     for (const name of ["bad", "pre", "two"])
-      assert.equal((await h.call(`/repos/github.com/owner/${name}/-/releases/latest/archive`)).status, 422, name);
+      assert.equal((await h.call(`/repos/github.com/owner/${name}/-/releases/v1.0.0/archive`)).status, 422, name);
     assert.equal((await h.call("/repos")).status, 200);
     assert.deepEqual(((await (await h.call("/repos")).json()) as { repos: unknown[] }).repos, []);
-    assert.equal((await h.call(`${REPO}/-/releases/latest/archive`)).status, 200);
+    assert.equal((await h.call(`${REPO}/-/releases/v1.0.0/archive`)).status, 200);
     releases["owner/any-name"][0] = { tag: "v1.0.0", id: 1, assetId: 99, zip: await archive("1.0.0", "other") };
-    const announced = await h.call(`${REPO}?tag=v1.0.0`, { method: "POST" });
+    const announced = await h.call(`${REPO}/-/releases/v1.0.0`, { method: "POST" });
     assert.equal(announced.status, 502);
   } finally { await h.done(); }
 });
@@ -951,7 +988,7 @@ test("corrupt blob is re-downloaded; forge down serves cache; size limits", asyn
   const zip = await archive("1.0.0");
   const h = await harness({ "owner/any-name": [{ tag: "v1.0.0", id: 1, assetId: 11, zip }] });
   try {
-    await h.call(`${REPO}/-/releases/latest/archive`);
+    await h.call(`${REPO}/-/releases/v1.0.0/archive`);
     const sha = await sha256Hex(zip);
     writeFileSync(join(h.dir, "sha256", sha), "garbage");
     const again = await h.call(`${REPO}/-/releases/v1.0.0/archive`);
@@ -959,7 +996,7 @@ test("corrupt blob is re-downloaded; forge down serves cache; size limits", asyn
     assert.deepEqual(new Uint8Array(readFileSync(join(h.dir, "sha256", sha))), zip);
     h.gh.state.down = true;
     h.tick(301_000);
-    assert.equal((await h.call(`${REPO}/-/releases/latest/archive`)).status, 200);
+    assert.equal((await h.call(`${REPO}/-/releases/v1.0.0/archive`)).status, 200);
     const small = h.open({ config: { maxArchiveBytes: 10 } });
     assert.equal((await small.handle(new Request(`${BASE}${REPO}/-/releases/v1.0.0/archive`))).status, 413);
     await small.close();
@@ -974,16 +1011,16 @@ test("a release without an upstream digest is served from cache when its check d
   const h = await harness(releases, { fetch: (input, init) => assetsDown && String(input).startsWith("https://objects.githubusercontent.com/")
     ? Promise.resolve(new Response("down", { status: 503 })) : gh.fetcher(input, init) });
   try {
-    assert.equal((await h.call(`${REPO}/-/releases/latest/archive`)).status, 200);
+    assert.equal((await h.call(`${REPO}/-/releases/v1.0.0/archive`)).status, 200);
     assetsDown = true;
     h.tick(301_000);
-    const cached = await h.call(`${REPO}/-/releases/latest/archive`);
+    const cached = await h.call(`${REPO}/-/releases/v1.0.0/archive`);
     assert.equal(cached.status, 200);
     assert.deepEqual(new Uint8Array(await cached.arrayBuffer()), zip);
-    assert.equal((await h.call(`${REPO}?tag=v1.0.0`, { method: "POST" })).status, 200);
+    assert.equal((await h.call(`${REPO}/-/releases/v1.0.0`, { method: "POST" })).status, 200);
     assetsDown = false;
     releases["owner/any-name"][0].zip = await archive("1.0.0", "other");
-    assert.equal((await h.call(REPO, { method: "POST" })).status, 502, "a real mismatch is still refused");
+    assert.equal((await h.call(`${REPO}/-/releases/v1.0.0`, { method: "POST" })).status, 502, "a real mismatch is still refused");
   } finally { await h.done(); }
 });
 
@@ -1021,7 +1058,7 @@ test("blob checks are reused until file metadata changes", async (t) => {
   } finally { reads.mock.restore(); store.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("latest is reused for 300 s and requests are single-flight; yank; prefix", async () => {
+test("tagged requests are single-flight; yank; prefix", async () => {
   const zip = await archive("1.0.0");
   const sha256 = await sha256Hex(zip);
   const h = await harness({ "owner/any-name": [{ tag: "v1.0.0", id: 1, assetId: 11, zip }] }, {
@@ -1029,7 +1066,8 @@ test("latest is reused for 300 s and requests are single-flight; yank; prefix", 
   });
   try {
     assert.equal((await h.call("/repos")).status, 404);
-    const res = await h.call("/api/repos/github.com/owner/any-name/-/releases/latest/archive");
+    assert.equal((await h.call("/api/repos/github.com/owner/any-name/-/releases/v1.0.0", { method: "POST" })).status, 200);
+    const res = await h.call("/api/repos/github.com/owner/any-name/-/releases/v1.0.0/archive");
     assert.equal(res.status, 410);
     const listed = await (await h.call("/api/repos/github.com/owner/any-name")).json() as { releases: { mods: { alpha: { yanked?: string }[] } }[] };
     assert.equal(listed.releases[0].mods.alpha[0].yanked, "bad");
@@ -1038,7 +1076,8 @@ test("latest is reused for 300 s and requests are single-flight; yank; prefix", 
     config: { yanked: [{ source: "https://github.com/owner/any-name", tag: "v1.0.0", modId: "alpha", sha256, reason: "" }] },
   });
   try {
-    assert.equal((await empty.call(`${REPO}/-/releases/latest/archive`)).status, 410);
+    assert.equal((await empty.call(`${REPO}/-/releases/v1.0.0`, { method: "POST" })).status, 200);
+    assert.equal((await empty.call(`${REPO}/-/releases/v1.0.0/archive`)).status, 410);
     assert.equal((await empty.call(`${REPO}/-/releases/v1.0.0/archive`)).status, 410);
     const listed = await (await empty.call(REPO)).json() as { releases: { mods: { alpha: { yanked?: string }[] } }[] };
     assert.equal(listed.releases[0].mods.alpha[0].yanked, "yanked");
@@ -1046,16 +1085,16 @@ test("latest is reused for 300 s and requests are single-flight; yank; prefix", 
   const h2 = await harness({ "owner/any-name": [{ tag: "v1.0.0", id: 1, assetId: 11, zip }] });
   try {
     const before = h2.gh.calls.length;
-    const batch = await Promise.all([1, 2, 3].map(() => h2.call(`${REPO}/-/releases/latest/archive`)));
+    const batch = await Promise.all([1, 2, 3].map(() => h2.call(`${REPO}/-/releases/v1.0.0/archive`)));
     assert.deepEqual(batch.map((response) => response.status), [200, 200, 200]);
-    assert.equal(h2.gh.calls.filter((call) => call.url.endsWith("/releases/latest")).length, 1);
+    assert.equal(h2.gh.calls.filter((call) => call.url.endsWith("/releases/tags/v1.0.0")).length, 1);
     assert.equal(h2.gh.calls.filter((call) => call.url.includes("/releases/assets/")).length, 1);
     const first = h2.gh.calls.length - before;
-    await h2.call(`${REPO}/-/releases/latest/archive`);
+    await h2.call(`${REPO}/-/releases/v1.0.0/archive`);
     assert.equal(h2.gh.calls.length - before, first, "reused");
     h2.tick(301_000);
-    await h2.call(`${REPO}/-/releases/latest/archive`);
-    assert.ok(h2.gh.calls.length - before > first);
+    await h2.call(`${REPO}/-/releases/v1.0.0/archive`);
+    assert.equal(h2.gh.calls.length - before, first);
   } finally { await h2.done(); }
 });
 
@@ -1079,9 +1118,9 @@ test("archive yanks reject exact variants before fetching but allow announcement
     };
     await reject("v2.0.0");
     assert.equal((await h.call(REPO)).status, 404);
-    assert.equal((await h.call(`${REPO}?tag=v1.0.0`, { method: "POST" })).status, 200);
+    assert.equal((await h.call(`${REPO}/-/releases/v1.0.0`, { method: "POST" })).status, 200);
     await reject("v2.0.0");
-    assert.equal((await h.call(`${REPO}?tag=v2.0.0`, { method: "POST" })).status, 200);
+    assert.equal((await h.call(`${REPO}/-/releases/v2.0.0`, { method: "POST" })).status, 200);
     await reject("v2.0.0");
   } finally { await h.done(); }
 });
@@ -1091,7 +1130,7 @@ test("old broad yank rules are rejected rather than silently weakened", async ()
   const h = await harness({ "owner/any-name": [{ tag: "v1.0.0", id: 1, assetId: 11, zip }] });
   let yanked: ReturnType<typeof createProxy> | undefined;
   try {
-    assert.equal((await h.call(REPO, { method: "POST" })).status, 200);
+    assert.equal((await h.call(`${REPO}/-/releases/v1.0.0`, { method: "POST" })).status, 200);
     assert.throws(() => h.open({ config: { yanked: [{ source: "https://github.com/owner/any-name", reason: "bad" }] } }),
       /migrate old repository\/tag yanks/);
   } finally { await yanked?.close(); await h.done(); }
@@ -1103,12 +1142,12 @@ test("attestations: fetch, dedupe, upload rules, persistence", async () => {
   const h = await harness({ "owner/any-name": [{ tag: "v1.0.0", id: 1, assetId: 11, zip }] }, { config: { uploadToken: "secret" } });
   try {
     h.gh.state.attestations = [bundle(sha), bundle(sha)];
-    await h.call(`${REPO}/-/releases/latest/archive`);
+    await h.call(`${REPO}/-/releases/v1.0.0/archive`);
     const set = await (await h.call(attestations(sha))).json() as { bundles: unknown[]; github: { checkedAt: string } };
     assert.equal(set.bundles.length, 1);
     assert.ok(set.github.checkedAt);
     h.gh.state.attestations = [bundle("0".repeat(64))];
-    const mod = await (await h.call(REPO, { method: "POST" })).json() as { releases: { mods: { alpha: { attestations: number }[] } }[] };
+    const mod = await (await h.call(`${REPO}/-/releases/v1.0.0`, { method: "POST" })).json() as { releases: { mods: { alpha: { attestations: number }[] } }[] };
     assert.equal(mod.releases[0].mods.alpha[0].attestations, 1, "mismatch fails the lookup, keeps bundles");
     const failed = await (await h.call(attestations(sha))).json() as { github: { error?: string } };
     assert.match(failed.github.error!, /subject/);
@@ -1134,9 +1173,9 @@ test("fresh announcements query attestations once", async () => {
   const zip = await archive("1.0.0");
   const h = await harness({ "owner/any-name": [{ tag: "v1.0.0", id: 1, assetId: 11, zip }] });
   try {
-    assert.equal((await h.call(REPO, { method: "POST" })).status, 200);
+    assert.equal((await h.call(`${REPO}/-/releases/v1.0.0`, { method: "POST" })).status, 200);
     assert.equal(h.gh.calls.filter(({ url }) => url.includes("/attestations/")).length, 1);
-    assert.equal((await h.call(REPO, { method: "POST" })).status, 200);
+    assert.equal((await h.call(`${REPO}/-/releases/v1.0.0`, { method: "POST" })).status, 200);
     assert.equal(h.gh.calls.filter(({ url }) => url.includes("/attestations/")).length, 2);
   } finally { await h.done(); }
 });
@@ -1156,9 +1195,9 @@ test("attestation lookups for the same bytes in two repositories both run", asyn
     return gh.fetcher(input, init);
   } });
   try {
-    const first = h.call(REPO, { method: "POST" });
+    const first = h.call(`${REPO}/-/releases/v1.0.0`, { method: "POST" });
     await within(started, "the first attestation lookup started");
-    const second = h.call("/repos/github.com/other/copy", { method: "POST" });
+    const second = h.call("/repos/github.com/other/copy/-/releases/v1.0.0", { method: "POST" });
     await new Promise((resolve) => setTimeout(resolve, 100));
     release();
     assert.deepEqual([(await first).status, (await second).status], [200, 200]);
@@ -1173,7 +1212,7 @@ test("attestation API pages large cached sets independently of catalog", async (
   const h = await harness({ "owner/any-name": [{ tag: "v1.0.0", id: 1, assetId: 11, zip }] }, { config: { uploadToken: "secret" } });
   const original = globalThis.fetch;
   try {
-    await h.call(`${REPO}/-/releases/latest/archive`);
+    await h.call(`${REPO}/-/releases/v1.0.0/archive`);
     for (let i = 0; i < 3; i++) {
       const b = bundle(sha, String(i), "https://spdx.dev/Document");
       const response = await h.call(attestations(sha), {
@@ -1199,7 +1238,7 @@ test("refresh updates only cached repository stars and preserves counts on failu
   const logs: string[] = [];
   const proxy = createProxy({ dir, fetch: gh.fetcher, refresh: false, log: (line) => logs.push(line), env: { GITHUB_TOKEN: "tok" } });
   try {
-    assert.equal((await proxy.handle(new Request(`${BASE}${REPO}`, { method: "POST" }))).status, 200);
+    assert.equal((await proxy.handle(new Request(`${BASE}${REPO}/-/releases/v1.0.0`, { method: "POST" }))).status, 200);
     assert.ok(calls.some((c) => c.url.startsWith("https://objects.githubusercontent.com/")));
     for (const c of calls) assert.equal(c.auth, c.url.startsWith("https://api.github.com/") ? "Bearer tok" : null, c.url);
     calls.length = 0;
@@ -1221,11 +1260,11 @@ test("resolving a release saves the repository's stars without another request",
   const h = await harness({ "owner/any-name": [{ tag: "v1.0.0", id: 1, assetId: 11, zip }] });
   const stars = async () => ((await (await h.call(`${REPO}/-/stars`)).json()) as { stars: number | null }).stars;
   try {
-    assert.equal((await h.call(REPO, { method: "POST" })).status, 200);
+    assert.equal((await h.call(`${REPO}/-/releases/v1.0.0`, { method: "POST" })).status, 200);
     assert.equal(await stars(), 7);
     assert.equal(h.gh.calls.filter(({ url }) => url === "https://api.github.com/repos/owner/any-name").length, 1);
     (h.gh.state as { stars: unknown }).stars = "many";
-    assert.equal((await h.call(REPO, { method: "POST" })).status, 200, "a bad count does not fail the resolve");
+    assert.equal((await h.call(`${REPO}/-/releases/v1.0.0`, { method: "POST" })).status, 200, "a bad count does not fail the resolve");
     assert.equal(await stars(), 7);
   } finally { await h.done(); }
 });
@@ -1236,7 +1275,7 @@ test("automatic refresh starts after the interval and only fetches stars", async
   let running: ReturnType<typeof createProxy> | undefined;
   let timeout: NodeJS.Timeout | undefined;
   try {
-    assert.equal((await h.call(REPO, { method: "POST" })).status, 200);
+    assert.equal((await h.call(`${REPO}/-/releases/v1.0.0`, { method: "POST" })).status, 200);
     await h.proxy.close();
     h.gh.calls.length = 0;
     let notify!: () => void;
@@ -1273,7 +1312,7 @@ test("proxy rejects forge configuration and unsupported hosts", async () => {
   try {
     assert.equal((await h.call("/repos/codeberg.org/owner/repo", { method: "POST" })).status, 404);
     assert.equal((await h.call("/repos/gitlab.com/owner/repo", { method: "POST" })).status, 404);
-    assert.equal((await h.call("/repos/github.enterprise.example/owner/repo/-/releases/latest/archive")).status, 404);
+    assert.equal((await h.call("/repos/github.enterprise.example/owner/repo/-/releases/v1.0.0/archive")).status, 404);
   } finally { await h.done(); }
 });
 
@@ -1354,7 +1393,7 @@ test("closing the proxy lets running handlers finish before it closes the store"
   const zip = await archive("1.0.0");
   const h = await harness({ "owner/any-name": [{ tag: "v1.0.0", id: 1, assetId: 11, zip }] });
   try {
-    assert.equal((await h.call(REPO, { method: "POST" })).status, 200);
+    assert.equal((await h.call(`${REPO}/-/releases/v1.0.0`, { method: "POST" })).status, 200);
     await h.proxy.close();
     const reopened = h.open();
     const pending = reopened.handle(new Request(`${BASE}${REPO}/-/releases/v1.0.0/mods/alpha/variants/${await sha256Hex(zip)}/archive`));
@@ -1390,7 +1429,7 @@ test("server shutdown cancels upstream work and does not wait for open connectio
   const reader = download.body!.getReader();
   try {
     await reader.read();
-    const announce = fetch(`${running.url}/repos/github.com/owner/other`, { method: "POST", signal: client.signal })
+    const announce = fetch(`${running.url}/repos/github.com/owner/other/-/releases/v1.0.0`, { method: "POST", signal: client.signal })
       .then((r) => r.status, () => "closed");
     await within(started, "the upstream request started");
     await within(running.close(), "shutdown with a stalled download and a hanging upstream request");
