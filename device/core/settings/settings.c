@@ -824,6 +824,34 @@ static void restore_selection(console_t *c, const frame_t *f) {
     anchor_selection(c, f);
 }
 
+/* FNV-1a over what a frame shows: its strings by content, since they are rebuilt every render */
+static uint64_t g_drawn;   /* the last frame's hash; 0: draw the next one (first, or after a key's modal) */
+static void hash_bytes(uint64_t *h, const void *p, size_t n) {
+    for (size_t i = 0; i < n; i++) *h = (*h ^ ((const unsigned char *)p)[i]) * 0x100000001b3ull;
+}
+static void hash_str(uint64_t *h, const char *s) { hash_bytes(h, s ? s : "\xff", s ? strlen(s) + 1 : 1); }
+static void hash_int(uint64_t *h, long long v) { hash_bytes(h, &v, sizeof v); }
+
+static uint64_t screen_hash(const tg_ui_screen *s) {
+    uint64_t h = 0xcbf29ce484222325ull;
+    for (int i = 0; i < s->ntabs; i++) {
+        hash_str(&h, s->tabs[i].label); hash_str(&h, s->tabs[i].value);
+        hash_int(&h, s->tabs[i].icon); hash_int(&h, s->tabs[i].dot);
+    }
+    hash_int(&h, s->tab); hash_int(&h, s->focus); hash_int(&h, s->dim_rail);
+    hash_str(&h, s->head.title); hash_str(&h, s->head.note); hash_int(&h, s->head.note_failed); hash_str(&h, s->head.status);
+    for (int i = 0; i < s->nlive; i++) { hash_str(&h, s->live[i].label); hash_str(&h, s->live[i].value); hash_int(&h, s->live[i].dot); }
+    hash_int(&h, s->nlive);
+    for (int i = 0; i < s->n; i++) {
+        const tg_ui_item *it = &s->items[i];
+        hash_str(&h, it->label); hash_str(&h, it->detail); hash_str(&h, it->value); hash_str(&h, it->tag);
+        long long v[] = { it->kind, it->pos, it->min, it->max, it->icon, it->level, it->dot, it->danger };
+        hash_bytes(&h, v, sizeof v);
+    }
+    hash_int(&h, s->n); hash_int(&h, s->sel); hash_str(&h, s->hint);
+    return h ? h : 1;
+}
+
 static void render(tg_ui *ui, console_t *c, frame_t *f) {
     g_strn = 0;
     f->n = f->first_line = 0;
@@ -859,6 +887,10 @@ static void render(tg_ui *ui, console_t *c, frame_t *f) {
     restore_selection(c, f);
     tg_ui_screen sc = { .tabs = tabs, .ntabs = NTABS, .tab = c->tab, .focus = c->content, .dim_rail = c->page >= 0,
                         .head = head, .live = footer, .nlive = nfooter, .items = f->it, .n = f->n, .sel = *selection(c), .hint = hint };
+    /* a log or status change often shows nowhere (an info line on Home): a full redraw costs ~0.1 s of CPU */
+    uint64_t h = screen_hash(&sc);
+    if (h == g_drawn) return;
+    g_drawn = h;
     tg_ui_pane(ui, &sc);
     tg_ui_present(ui);
 }
@@ -1065,6 +1097,7 @@ int main(void) {
         if (key != TG_UI_NONE) {
             if (handle_key(ui, &c, &frame, key) && (prepare_close(&c) || key == TG_UI_EXIT)) break;
             draw = 1;
+            g_drawn = 0;   /* a dialog, dropdown or detail may have drawn over the canvas */
         }
         if (key == TG_UI_NONE || tgc_mono_ms() - polled >= interval) {
             draw |= refresh(&c);

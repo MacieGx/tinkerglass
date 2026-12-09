@@ -2,7 +2,7 @@
 // from $TG_UI_KEYS; device paths live under a temporary $TG_ROOT.
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { dirname, join, resolve } from "node:path";
 import { linuxC } from "../../../../host/testing.ts";
@@ -24,7 +24,7 @@ before(() => {
     "-DTG_HOST", "-O1", "-Wall", "-Wextra", "-Wno-unused-parameter", "-Wno-format-truncation", "-std=gnu11",
     "-I", join(REPO, "device/sdk"), "-I", join(REPO, "device/runtime/common"), "-I", join(REPO, "device/lib/ui"),
   ];
-  for (const [bin, src] of [[BIN, "settings.c"], [join(TMP, "refresh"), "test/refresh_driver.c"]]) {
+  for (const [bin, src] of [[BIN, "settings.c"], [join(TMP, "refresh"), "test/refresh_driver.c"], [join(TMP, "render"), "test/render_driver.c"]]) {
     execFileSync("cc", [...common, "-o", bin, join(REPO, "device/core/settings", src), join(REPO, "device/lib/ui/ui.c"),
       join(REPO, "device/lib/ui/draw.c"), join(REPO, "device/runtime/common/tgc.c"), "-lm", "-lpthread"], { stdio: "inherit" });
   }
@@ -785,6 +785,40 @@ test("unchanged tails are cached; appends keep the selected line and rotation cl
     assert.equal(await step("poll"), "1\t*\tmenu: rewritten", "a rewrite in place");
     rmSync(path);
     assert.equal(await step("poll"), "1\t*\tAll mods");
+  } finally {
+    const exited = new Promise((done) => p.once("exit", done));
+    p.stdin.end();
+    if (p.exitCode === null && p.signalCode === null) await exited;
+  }
+});
+
+test("a refresh draws only when the screen changes: an info line on Home is not drawn, an error or a warning on Logs is", async () => {
+  const r = root();
+  const log = join(r, "data/tinkerglass/log/tinkerglass.log");
+  writeFileSync(log, "2026-12-07T00:00:00.000Z I menu[3] first\n");
+  const text = join(mkdtempSync(join(TMP, "text-")), "screens.txt");
+  const p = spawn(join(TMP, "render"), [], {
+    env: { ...process.env, TG_ROOT: r, TG_UI_FONTS: join(REPO, "device/lib/ui/font"), TG_UI_TEXT: text },
+  });
+  const lines = createInterface({ input: p.stdout })[Symbol.asyncIterator]();
+  const drawn = () => readFileSync(text, "utf8").split("\n").filter((l) => l.startsWith("screen\t")).length;
+  async function step(cmd: string, append?: string) {
+    if (append) appendFileSync(log, append);
+    p.stdin.write(`${cmd}\n`);
+    await lines.next();
+    return drawn();
+  }
+  try {
+    assert.equal(await step("poll"), 1, "idle: the first frame only");
+    assert.equal(await step("poll", "2026-12-07T00:00:01.000Z I menu[3] info\n"), 1, "an info line does not show on Home");
+    assert.equal(await step("poll", "2026-12-07T00:00:02.000Z E menu[3] broke\n"), 2, "an error shows in RECENT ERRORS");
+    assert.equal(await step("poll"), 2);
+    assert.equal(await step("down"), 3, "a key draws");
+    assert.equal(await step("down"), 4);
+    assert.equal(await step("down"), 5, "on Logs");
+    assert.equal(await step("poll"), 5);
+    assert.equal(await step("poll", "2026-12-07T00:00:03.000Z I menu[3] another\n"), 5, "Logs starts at warnings + errors");
+    assert.equal(await step("poll", "2026-12-07T00:00:04.000Z W menu[3] careful\n"), 6, "Logs shows the warning");
   } finally {
     const exited = new Promise((done) => p.once("exit", done));
     p.stdin.end();
