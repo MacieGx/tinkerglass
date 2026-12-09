@@ -54,6 +54,12 @@ function jsonResponse(status: number, body: unknown, headers: Record<string, str
   });
 }
 
+const METADATA_CACHE_CONTROL = "public, max-age=0, s-maxage=60, must-revalidate";
+
+function metadataResponse(body: unknown): Response {
+  return jsonResponse(200, body, { "cache-control": METADATA_CACHE_CONTROL });
+}
+
 async function readLimited(request: Request, max: number): Promise<Uint8Array> {
   const length = request.headers.get("content-length");
   if (length && /^\d+$/.test(length) && Number(length) > max) throw new ProxyError(413, "request body too large");
@@ -204,10 +210,10 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
           store.writeBlob(digest, bytes);
           rows.push({
             mod: ref.key, tag: fr.tag, mod_id: manifest.id, release_id: fr.releaseId, asset_id: asset.assetId,
-            sha256: digest, size: bytes.length, manifest: JSON.stringify(manifest), first_seen: iso(), downloads: 0,
+            sha256: digest, size: bytes.length, manifest: JSON.stringify(manifest), downloads: 0,
           });
         }
-        fresh = store.addModRelease({ key: ref.key, host: ref.host, url: ref.url }, iso(), rows);
+        fresh = store.addModRelease({ key: ref.key, host: ref.host, url: ref.url }, rows);
         if (fresh) log(`cached ${ref.key}@${fr.tag} (${rows.length} archives)`);
         else {
           const concurrent = store.release(ref.key, fr.tag);
@@ -218,7 +224,7 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
           rows = concurrent;
         }
       }
-      store.touchMod({ key: ref.key, host: ref.host, url: ref.url }, iso());
+      store.touchMod({ key: ref.key, host: ref.host, url: ref.url });
       // a new mod would otherwise have no stars until the next refresh
       if (fr.stars !== undefined) store.setStars(ref.key, fr.stars);
       return { rows, fresh };
@@ -253,8 +259,7 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
     if (!mod) return undefined;
     const releases = new Map<string, {
       tag: string; releaseId: number;
-      mods: Record<string, { assetId: number; sha256: string; size: number; manifest: unknown;
-        firstSeen: string; downloads: number; attestations: number; yanked?: string }[]>;
+      mods: Record<string, { assetId: number; sha256: string; size: number; manifest: unknown; yanked?: string }[]>;
     }>();
     for (const r of store.releases(key)) {
       let release = releases.get(r.tag);
@@ -265,14 +270,10 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
       const y = yankReason(mod.url, r.tag, r.mod_id, r.sha256);
       (release.mods[r.mod_id] ??= []).push({
         assetId: r.asset_id, sha256: r.sha256, size: r.size, manifest: JSON.parse(r.manifest) as unknown,
-        firstSeen: r.first_seen, downloads: r.downloads, attestations: store.bundleCount(r.sha256),
         ...(y ? { yanked: y } : {}),
       });
     }
-    return {
-      url: mod.url, firstSeen: mod.first_seen, lastSeen: mod.last_seen,
-      releases: [...releases.values()],
-    };
+    return { url: mod.url, releases: [...releases.values()] };
   }
 
   function attestationSet(digest: string, after?: string) {
@@ -319,14 +320,14 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
       const headers: Record<string, string> = {
         "content-type": "application/zip", etag, "x-mod-tag": row.tag, "x-mod-sha256": row.sha256,
         "x-mod-release-id": String(row.release_id), "x-mod-asset-id": String(row.asset_id),
-        "cache-control": "no-cache",
+        "cache-control": "public, max-age=0, s-maxage=300, must-revalidate",
       };
       const match = request.headers.get("if-none-match");
       if (match && match.split(",").some((t) => { const v = t.trim().replace(/^W\//, ""); return v === "*" || v === etag; }))
         return new Response(null, { status: 304, headers });
       headers["content-length"] = String(row.size);
       if (request.method === "HEAD") return new Response(null, { status: 200, headers });
-      store.countDownload(row, iso());
+      store.countDownload(row);
       const stream = file.createReadStream({ start: 0 });
       const body = Readable.toWeb(stream, {
         strategy: { highWaterMark: stream.readableHighWaterMark, size: (chunk: Uint8Array) => chunk.byteLength },
@@ -357,7 +358,7 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
         const ref = makeRef(host, rest.slice(0, dash));
         const repo = store.mod(ref.key);
         if (!repo) throw new ProxyError(404, "repository not found");
-        return jsonResponse(200, { stars: repo.stars });
+        return metadataResponse({ stars: repo.stars });
       }
       if (tail.length === 3 && tail[0] === "mods" && tail[2] === "downloads") {
         allow(request, ["GET"]);
@@ -366,7 +367,7 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
         if (!store.mod(ref.key)) throw new ProxyError(404, "repository not found");
         const variants = store.releases(ref.key).filter((row) => row.mod_id === tail[1]);
         if (!variants.length) throw new ProxyError(404, "mod not found");
-        return jsonResponse(200, { downloads: variants.reduce((total, variant) => total + variant.downloads, 0) });
+        return metadataResponse({ downloads: variants.reduce((total, variant) => total + variant.downloads, 0) });
       }
       if (tail.length === 7 && tail[0] === "releases" && tail[2] === "mods" && tail[4] === "variants" &&
         (tail[6] === "archive" || tail[6] === "attestations")) {
@@ -386,21 +387,22 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
       const ref = makeRef(host, rest.slice(0, dash));
       const mod = view(ref.key);
       if (!mod) throw new ProxyError(404, "mod not found");
-      if (tail.length === 1) return jsonResponse(200, { releases: mod.releases });
+      if (tail.length === 1) return metadataResponse({ releases: mod.releases });
       const release = mod.releases.find((r) => r.tag === tail[1]);
       if (!release) throw new ProxyError(404, "release not found");
-      if (tail.length === 3) return jsonResponse(200, { mods: release.mods });
+      if (tail.length === 3) return metadataResponse({ mods: release.mods });
       const variants = release.mods[tail[3]];
       if (!variants) throw new ProxyError(404, "mod not found in release");
       if (tail[4] === "downloads")
-        return jsonResponse(200, { downloads: variants.reduce((total, variant) => total + variant.downloads, 0) });
-      return jsonResponse(200, { variants });
+        return metadataResponse({ downloads: store.release(ref.key, tail[1])
+          .filter((row) => row.mod_id === tail[3]).reduce((total, row) => total + row.downloads, 0) });
+      return metadataResponse({ variants });
     }
     const ref = makeRef(host, rest);
     allow(request, ["GET"]);
     const v = view(ref.key);
     if (!v) throw new ProxyError(404, "mod not found");
-    return jsonResponse(200, v);
+    return metadataResponse(v);
   }
 
   async function attestationRoute(request: Request, ref: Ref, tag: string, modId: string, digest: string): Promise<Response> {
@@ -417,7 +419,7 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
       const params = new URL(request.url).searchParams;
       const after = params.has("after") ? params.get("after")! : undefined;
       if (after !== undefined && after !== "" && !DIGEST.test(after)) throw new ProxyError(400, "invalid attestation cursor");
-      return jsonResponse(200, attestationSet(digest, after));
+      return metadataResponse(attestationSet(digest, after));
     }
     const owners = store.releasesByDigest(digest, GITHUB_HOST);
     if (owners.every((o) => yankReason(o.url, o.tag, o.mod_id, o.sha256))) throw new ProxyError(410, "release yanked");
@@ -443,7 +445,7 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
       if (pathname !== prefix && !pathname.startsWith(`${prefix}/`)) throw new ProxyError(404, "not found");
       pathname = pathname.slice(prefix.length) || "/";
     }
-    if (request.method === "OPTIONS") return new Response(null, { status: 204 });
+    if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
     const raw = pathname.replace(/^\//, "").replace(/\/$/, "");
     const segments = raw === "" ? [] : raw.split("/").map((s) => {
       let decoded: string;
@@ -460,8 +462,8 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
         if (segments.length === 1) {
           allow(request, ["GET"]);
           const repos = store.mods().filter((m) => m.host === GITHUB_HOST);
-          repos.sort((a, b) => b.downloads - a.downloads || (a.url < b.url ? -1 : a.url > b.url ? 1 : 0));
-          return jsonResponse(200, { repos: repos.map((repo) => view(repo.key)!) });
+          repos.sort((a, b) => a.url < b.url ? -1 : a.url > b.url ? 1 : 0);
+          return metadataResponse({ repos: repos.map((repo) => view(repo.key)!) });
         }
         return repoRoute(request, segments.slice(1), beforeUpstream);
     }
@@ -471,7 +473,7 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
   const CORS = {
     "access-control-allow-origin": "*",
     "access-control-allow-methods": "GET, HEAD, POST, OPTIONS",
-    "access-control-allow-headers": "accept, content-type, authorization",
+    "access-control-allow-headers": "accept, content-type, authorization, if-none-match",
     "access-control-expose-headers": "content-length, etag, x-mod-tag, x-mod-sha256, x-mod-release-id, x-mod-asset-id, retry-after",
   };
 

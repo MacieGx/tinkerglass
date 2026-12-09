@@ -7,11 +7,11 @@ import { rcompare, valid } from "semver";
 
 export interface ModRow {
   key: string; host: string; url: string;
-  first_seen: string; last_seen: string; downloads: number; stars: number | null;
+  downloads: number; stars: number | null;
 }
 export interface ReleaseRow {
   mod: string; tag: string; mod_id: string; release_id: number; asset_id: number; sha256: string; size: number;
-  manifest: string; first_seen: string; downloads: number;
+  manifest: string; downloads: number;
 }
 export interface CheckRow { checked_at: string; error: string | null; }
 
@@ -28,7 +28,7 @@ export class Store {
     mkdirSync(join(dir, "bundles"), { recursive: true });
     this.db = new DatabaseSync(join(dir, "db.sqlite"));
     const version = (this.db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
-    if (version > 1) {
+    if (version > 2) {
       this.db.close();
       throw new Error(`unsupported proxy database version ${version}`);
     }
@@ -37,45 +37,55 @@ export class Store {
       PRAGMA busy_timeout = 5000;
       CREATE TABLE IF NOT EXISTS mods (
         key TEXT PRIMARY KEY, host TEXT NOT NULL, url TEXT NOT NULL,
-        first_seen TEXT NOT NULL, last_seen TEXT NOT NULL, downloads INTEGER NOT NULL DEFAULT 0,
-        stars INTEGER, latest TEXT);
+        downloads INTEGER NOT NULL DEFAULT 0, stars INTEGER, latest TEXT);
       CREATE TABLE IF NOT EXISTS releases (
         mod TEXT NOT NULL, tag TEXT NOT NULL, mod_id TEXT NOT NULL, release_id INTEGER NOT NULL, asset_id INTEGER NOT NULL,
-        sha256 TEXT NOT NULL, size INTEGER NOT NULL, manifest TEXT NOT NULL, first_seen TEXT NOT NULL,
-        downloads INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (mod, tag, mod_id, sha256),
+        sha256 TEXT NOT NULL, size INTEGER NOT NULL, manifest TEXT NOT NULL, downloads INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (mod, tag, mod_id, sha256),
         UNIQUE (mod, tag, asset_id));
       CREATE TABLE IF NOT EXISTS bundles (digest TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY (digest, id));
       CREATE TABLE IF NOT EXISTS checks (digest TEXT PRIMARY KEY, checked_at TEXT NOT NULL, error TEXT);
     `);
     const columns = this.db.prepare("PRAGMA table_info(releases)").all() as unknown as { name: string }[];
-    if (!columns.some((column) => column.name === "mod_id")) {
+    if (version < 2) {
       this.db.exec("BEGIN IMMEDIATE");
       try {
-        this.db.exec(`ALTER TABLE releases RENAME TO releases_old;
-          CREATE TABLE releases (
-            mod TEXT NOT NULL, tag TEXT NOT NULL, mod_id TEXT NOT NULL, release_id INTEGER NOT NULL,
-            asset_id INTEGER NOT NULL, sha256 TEXT NOT NULL, size INTEGER NOT NULL, manifest TEXT NOT NULL,
-            first_seen TEXT NOT NULL, downloads INTEGER NOT NULL DEFAULT 0,
-            PRIMARY KEY (mod, tag, mod_id, sha256), UNIQUE (mod, tag, asset_id));`);
-        const rows = this.db.prepare("SELECT * FROM releases_old").all() as unknown as Omit<ReleaseRow, "mod_id">[];
-        const insert = this.db.prepare(`INSERT INTO releases
-          (mod, tag, mod_id, release_id, asset_id, sha256, size, manifest, first_seen, downloads)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
-        for (const row of rows) {
-          const manifest: unknown = JSON.parse(row.manifest);
-          if (!manifest || typeof manifest !== "object" || !("id" in manifest) ||
-              typeof manifest.id !== "string" || !/^[a-z][a-z0-9_]{1,31}$/.test(manifest.id))
-            throw new Error(`cannot migrate release ${row.mod}@${row.tag}: invalid manifest id`);
-          insert.run(row.mod, row.tag, manifest.id, row.release_id, row.asset_id, row.sha256,
-            row.size, row.manifest, row.first_seen, row.downloads);
+        if (!columns.some((column) => column.name === "mod_id")) {
+          this.db.exec(`ALTER TABLE releases RENAME TO releases_old;
+            CREATE TABLE releases (
+              mod TEXT NOT NULL, tag TEXT NOT NULL, mod_id TEXT NOT NULL, release_id INTEGER NOT NULL,
+              asset_id INTEGER NOT NULL, sha256 TEXT NOT NULL, size INTEGER NOT NULL, manifest TEXT NOT NULL,
+              downloads INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (mod, tag, mod_id, sha256),
+              UNIQUE (mod, tag, asset_id));`);
+          const rows = this.db.prepare("SELECT * FROM releases_old").all() as unknown as
+            { mod: string; tag: string; release_id: number; asset_id: number; sha256: string; size: number;
+              manifest: string; downloads: number }[];
+          const insert = this.db.prepare(`INSERT INTO releases
+            (mod, tag, mod_id, release_id, asset_id, sha256, size, manifest, downloads)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+          for (const row of rows) {
+            const manifest: unknown = JSON.parse(row.manifest);
+            if (!manifest || typeof manifest !== "object" || !("id" in manifest) ||
+                typeof manifest.id !== "string" || !/^[a-z][a-z0-9_]{1,31}$/.test(manifest.id))
+              throw new Error(`cannot migrate release ${row.mod}@${row.tag}: invalid manifest id`);
+            insert.run(row.mod, row.tag, manifest.id, row.release_id, row.asset_id, row.sha256,
+              row.size, row.manifest, row.downloads);
+          }
+          this.db.exec("DROP TABLE releases_old");
+        } else if (columns.some((column) => column.name === "first_seen")) {
+          this.db.exec("ALTER TABLE releases DROP COLUMN first_seen");
         }
-        this.db.exec("DROP TABLE releases_old; PRAGMA user_version = 1; COMMIT");
+        const modColumns = this.db.prepare("PRAGMA table_info(mods)").all() as unknown as { name: string }[];
+        for (const name of ["first_seen", "last_seen"])
+          if (modColumns.some((column) => column.name === name))
+            this.db.exec(`ALTER TABLE mods DROP COLUMN ${name}`);
+        this.db.exec("PRAGMA user_version = 2; COMMIT");
       } catch (error) {
         this.db.exec("ROLLBACK");
         this.db.close();
         throw error;
       }
-    } else this.db.exec("PRAGMA user_version = 1");
+    }
     this.db.exec("CREATE INDEX IF NOT EXISTS releases_sha ON releases (sha256)");
   }
 
@@ -100,40 +110,36 @@ export class Store {
       .all(digest, host) as unknown as (ReleaseRow & { url: string })[];
   }
 
-  touchMod(m: { key: string; host: string; url: string }, now: string) {
-    this.db.prepare(`INSERT INTO mods (key, host, url, first_seen, last_seen) VALUES (?, ?, ?, ?, ?)
-      ON CONFLICT(key) DO UPDATE SET last_seen = excluded.last_seen`)
-      .run(m.key, m.host, m.url, now, now);
+  touchMod(m: { key: string; host: string; url: string }) {
+    this.db.prepare("INSERT INTO mods (key, host, url) VALUES (?, ?, ?) ON CONFLICT(key) DO NOTHING")
+      .run(m.key, m.host, m.url);
   }
-  addModRelease(m: { key: string; host: string; url: string }, now: string, rows: Omit<ReleaseRow, "downloads">[]) {
+  addModRelease(m: { key: string; host: string; url: string }, rows: Omit<ReleaseRow, "downloads">[]) {
     this.db.exec("BEGIN IMMEDIATE");
     try {
-      this.touchMod(m, now);
+      this.touchMod(m);
       if (this.release(m.key, rows[0].tag).length) {
         this.db.exec("COMMIT");
         return false;
       }
       const insert = this.db.prepare(`INSERT INTO releases
-        (mod, tag, mod_id, release_id, asset_id, sha256, size, manifest, first_seen)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+        (mod, tag, mod_id, release_id, asset_id, sha256, size, manifest)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
       for (const r of rows)
-        insert.run(r.mod, r.tag, r.mod_id, r.release_id, r.asset_id, r.sha256, r.size, r.manifest, r.first_seen);
+        insert.run(r.mod, r.tag, r.mod_id, r.release_id, r.asset_id, r.sha256, r.size, r.manifest);
       this.db.exec("COMMIT");
       return true;
     } catch (error) { this.db.exec("ROLLBACK"); throw error; }
   }
   setStars(key: string, stars: number) { this.db.prepare("UPDATE mods SET stars = ? WHERE key = ?").run(stars, key); }
-  countDownload(row: ReleaseRow, now: string) {
-    this.db.prepare("UPDATE mods SET downloads = downloads + 1, last_seen = ? WHERE key = ?").run(now, row.mod);
+  countDownload(row: ReleaseRow) {
+    this.db.prepare("UPDATE mods SET downloads = downloads + 1 WHERE key = ?").run(row.mod);
     this.db.prepare("UPDATE releases SET downloads = downloads + 1 WHERE mod = ? AND tag = ? AND mod_id = ? AND sha256 = ?")
       .run(row.mod, row.tag, row.mod_id, row.sha256);
   }
 
   bundleIds(digest: string): string[] {
     return (this.db.prepare("SELECT id FROM bundles WHERE digest = ? ORDER BY id").all(digest) as unknown as { id: string }[]).map((r) => r.id);
-  }
-  bundleCount(digest: string): number {
-    return (this.db.prepare("SELECT COUNT(*) AS n FROM bundles WHERE digest = ?").get(digest) as unknown as { n: number }).n;
   }
   addBundles(digest: string, items: { id: string; text: string }[]) {
     for (const { id, text } of items) this.writeAtomic(join(this.dir, "bundles", id), text);

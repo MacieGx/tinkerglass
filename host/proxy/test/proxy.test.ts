@@ -18,9 +18,14 @@ import { serveProxy } from "../src/server.ts";
 import { Store } from "../src/store.ts";
 
 const BASE = "http://proxy.test";
+const METADATA_CACHE_CONTROL = "public, max-age=0, s-maxage=60, must-revalidate";
 
 test("proxy attestation limits match the OpenAPI contract", () => {
   assert.deepEqual(proxyOpenApi["x-tinkerglass-limits"], proxyLimits.limits);
+});
+
+test("metadata cache policy matches the OpenAPI contract", () => {
+  assert.equal(proxyOpenApi.components.headers.MetadataCacheControl.schema.const, METADATA_CACHE_CONTROL);
 });
 
 test("the OpenAPI Manifest schema accepts a valid schema 3 manifest", () => {
@@ -199,7 +204,8 @@ test("repository catalog returns a RepoList and old routes are unavailable", asy
     await download.arrayBuffer();
     const reordered = await (await h.call("/repos")).json() as { repos: { url: string }[] };
     assert.deepEqual(reordered.repos.map((repo) => repo.url),
-      ["https://github.com/owner/any-name", "https://github.com/other/repo"]);
+      ["https://github.com/other/repo", "https://github.com/owner/any-name"]);
+    assert.deepEqual(reordered, listing);
     const before = h.gh.calls.length;
     assert.equal((await h.call("/mods")).status, 404);
     assert.equal((await h.call("/mods/github.com/owner/any-name", { method: "POST" })).status, 404);
@@ -323,6 +329,40 @@ test("repository mod downloads sum cached releases and variants", async () => {
   } finally { await yanked?.close(); await h.done(); }
 });
 
+test("catalog metadata stays unchanged when downloads and attestations change", async () => {
+  const zip = await archive("1.0.0");
+  const digest = await sha256Hex(zip);
+  const h = await harness({ "owner/any-name": [{ tag: "v1.0.0", id: 1, assetId: 11, zip }] },
+    { config: { uploadToken: "secret" } });
+  const release = `${REPO}/-/releases/v1.0.0`;
+  const paths = ["/repos", REPO, `${REPO}/-/releases`, `${release}/mods`, `${release}/mods/alpha/variants`];
+  const snapshot = () => Promise.all(paths.map(async (path) => {
+    const response = await h.call(path);
+    assert.equal(response.status, 200, path);
+    return response.json();
+  }));
+  try {
+    const announced = await h.call(release, { method: "POST" });
+    const repo = await announced.json() as { releases: { mods: { alpha: object[] } }[] };
+    assert.ok(!Object.hasOwn(repo, "firstSeen"));
+    assert.ok(!Object.hasOwn(repo, "lastSeen"));
+    for (const field of ["firstSeen", "lastSeen", "downloads", "attestations"])
+      assert.ok(!Object.hasOwn(repo.releases[0].mods.alpha[0], field), field);
+    const before = await snapshot();
+    const response = await h.call(`${release}/mods/alpha/variants/${digest}/archive`);
+    assert.equal(response.status, 200);
+    await response.arrayBuffer();
+    const upload = await h.call(attestations(digest), {
+      method: "POST", headers: { authorization: "Bearer secret" }, body: JSON.stringify(bundle(digest)),
+    });
+    assert.equal(upload.status, 200);
+    assert.deepEqual(await snapshot(), before);
+    assert.deepEqual(await (await h.call(`${release}/mods/alpha/downloads`)).json(), { downloads: 1 });
+    const set = await (await h.call(attestations(digest))).json() as { bundles: unknown[] };
+    assert.equal(set.bundles.length, 1);
+  } finally { await h.done(); }
+});
+
 test("cached release, mod and variant listings support GET and HEAD without contacting GitHub", async () => {
   const first = await archive("1.0.0");
   const variant = await archive("1.0.0", "alpha", { other: "2.0.0" });
@@ -374,7 +414,7 @@ test("cached release, mod and variant listings support GET and HEAD without cont
       assert.equal(head.status, 200, path);
       assert.equal(head.body, null);
       assert.equal(head.headers.get("content-type"), get.headers.get("content-type"));
-      assert.equal(head.headers.get("cache-control"), "no-store");
+      assert.equal(head.headers.get("cache-control"), METADATA_CACHE_CONTROL);
       assert.equal(head.headers.get("access-control-allow-origin"), "*");
       assert.equal((await h.call(path, { method: "POST" })).status, 405);
       assert.equal((await h.call(path, { method: "OPTIONS" })).status, 204);
@@ -430,7 +470,7 @@ test("indexes mod IDs and digest-selected variants atomically", async () => {
     const announced = await h.call(`${REPO}/-/releases/v1.0.0`, { method: "POST" });
     assert.equal(announced.status, 200);
     const catalog = await announced.json() as { releases: {
-      tag: string; mods: Record<string, { sha256: string; manifest: { id: string; platforms: Record<string, string> }; downloads: number }[]>;
+      tag: string; mods: Record<string, { sha256: string; manifest: { id: string; platforms: Record<string, string> } }[]>;
     }[] };
     assert.equal(Object.hasOwn(catalog, "latest"), false);
     const mods = catalog.releases[0].mods;
@@ -604,13 +644,13 @@ test("migrates legacy cache metadata and rolls back invalid manifests", async ()
       fetch: async () => new Response("down", { status: 503 }) });
     try {
       const listing = await (await proxy.handle(new Request(`${BASE}${REPO}`))).json() as {
-        releases: { mods: { alpha: { downloads: number; sha256: string }[] } }[];
+        releases: { mods: { alpha: { sha256: string }[] } }[];
       };
       assert.deepEqual(await (await proxy.handle(new Request(
         `${BASE}${REPO}/-/releases/v1.0.0/mods/alpha/downloads`))).json(), { downloads: 4 });
       assert.deepEqual(await (await proxy.handle(new Request(`${BASE}${REPO}/-/stars`))).json(), { stars: 7 });
       assert.equal(Object.hasOwn(listing, "latest"), false);
-      assert.equal(listing.releases[0].mods.alpha[0].downloads, 4);
+      assert.equal(Object.hasOwn(listing.releases[0].mods.alpha[0], "downloads"), false);
       assert.equal(listing.releases[0].mods.alpha[0].sha256, digest);
       const set = await (await proxy.handle(new Request(`${BASE}${attestations(digest)}`))).json() as {
         github: { checkedAt: string; error: string };
@@ -620,6 +660,45 @@ test("migrates legacy cache metadata and rolls back invalid manifests", async ()
       assert.equal(response.status, 200);
       assert.deepEqual(new Uint8Array(await response.arrayBuffer()), zip);
     } finally { await proxy.close(); }
+    const migrated = new DatabaseSync(join(dir, "db.sqlite"));
+    try {
+      for (const table of ["mods", "releases"]) {
+        const columns = migrated.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
+        assert.ok(!columns.some(({ name }) => name === "first_seen" || name === "last_seen"), table);
+      }
+      assert.equal((migrated.prepare("PRAGMA user_version").get() as { user_version: number }).user_version, 2);
+    } finally { migrated.close(); }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("removes timestamps from current proxy databases without losing cached data", () => {
+  const dir = mkdtempSync(join(tmpdir(), "tg-proxy-migration-"));
+  const db = new DatabaseSync(join(dir, "db.sqlite"));
+  db.exec(`CREATE TABLE mods (
+      key TEXT PRIMARY KEY, host TEXT NOT NULL, url TEXT NOT NULL, first_seen TEXT NOT NULL,
+      last_seen TEXT NOT NULL, downloads INTEGER NOT NULL DEFAULT 0, stars INTEGER, latest TEXT);
+    CREATE TABLE releases (
+      mod TEXT NOT NULL, tag TEXT NOT NULL, mod_id TEXT NOT NULL, release_id INTEGER NOT NULL,
+      asset_id INTEGER NOT NULL, sha256 TEXT NOT NULL, size INTEGER NOT NULL, manifest TEXT NOT NULL,
+      first_seen TEXT NOT NULL, downloads INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (mod, tag, mod_id, sha256), UNIQUE (mod, tag, asset_id));
+    INSERT INTO mods VALUES ('github.com/a/b', 'github.com', 'https://github.com/a/b',
+      'old', 'old', 4, 7, 'v1.0.0');
+    INSERT INTO releases VALUES ('github.com/a/b', 'v1.0.0', 'alpha', 1, 11,
+      '${"a".repeat(64)}', 1, '{}', 'old', 3);
+    PRAGMA user_version = 1;`);
+  db.close();
+  try {
+    const store = new Store(dir);
+    try {
+      assert.equal(store.mod("github.com/a/b")?.downloads, 4);
+      assert.equal(store.mod("github.com/a/b")?.stars, 7);
+      assert.equal(store.release("github.com/a/b", "v1.0.0")[0].downloads, 3);
+      for (const table of ["mods", "releases"]) {
+        const columns = store.db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
+        assert.ok(!columns.some(({ name }) => name === "first_seen" || name === "last_seen"), table);
+      }
+    } finally { store.close(); }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -685,6 +764,7 @@ test("upstream requests are limited to five per IP per minute, without blocking 
     const limited = await call(`${REPO}/-/releases/v1.0.0`, "POST");
     assert.equal(limited.status, 429);
     assert.equal(limited.headers.get("retry-after"), "60");
+    assert.equal(limited.headers.get("cache-control"), "no-store");
     assert.equal(limited.headers.get("access-control-allow-origin"), "*");
     assert.match(limited.headers.get("access-control-expose-headers")!, /retry-after/);
     assert.match((await limited.json() as { error: string }).error, /5 upstream requests per minute per IP; retry in 60 seconds/);
@@ -872,9 +952,9 @@ test("failed release insertion does not leave an empty catalog entry", () => {
   const store = new Store(dir);
   try {
     store.db.exec("CREATE TRIGGER reject_release BEFORE INSERT ON releases BEGIN SELECT RAISE(FAIL, 'test failure'); END");
-    assert.throws(() => store.addModRelease({ key: "github.com/a/b", host: "github.com", url: "https://github.com/a/b" }, "now", [{
+    assert.throws(() => store.addModRelease({ key: "github.com/a/b", host: "github.com", url: "https://github.com/a/b" }, [{
       mod: "github.com/a/b", tag: "v1.0.0", mod_id: "alpha", release_id: 1, asset_id: 1, sha256: "a".repeat(64),
-      size: 1, manifest: "{}", first_seen: "now",
+      size: 1, manifest: "{}",
     }]), /test failure/);
     assert.equal(store.mod("github.com/a/b"), undefined);
   } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
@@ -925,7 +1005,9 @@ test("serves, counts downloads, handles ETag, HEAD and cache headers", async () 
     assert.equal((await h.call("/repos/github.com/unknown/repo")).status, 404);
     const latest = await h.call(`${REPO}/-/releases/v1.0.0/archive`);
     assert.equal(latest.status, 200);
-    assert.equal(latest.headers.get("cache-control"), "no-cache");
+    const cacheControl = "public, max-age=0, s-maxage=300, must-revalidate";
+    assert.equal(latest.headers.get("cache-control"), cacheControl);
+    assert.equal(proxyOpenApi.components.headers.ArchiveCacheControl.schema.const, cacheControl);
     assert.equal(latest.headers.get("x-mod-tag"), "v1.0.0");
     assert.equal(latest.headers.get("x-mod-release-id"), "1");
     assert.equal(latest.headers.get("x-mod-asset-id"), "11");
@@ -935,31 +1017,94 @@ test("serves, counts downloads, handles ETag, HEAD and cache headers", async () 
     assert.match(latest.headers.get("access-control-expose-headers")!, /x-mod-release-id, x-mod-asset-id/);
     assert.deepEqual(new Uint8Array(await latest.arrayBuffer()), zip);
     const tagged = await h.call(`${REPO}/-/releases/v1.0.0/archive`);
-    assert.equal(tagged.headers.get("cache-control"), "no-cache");
-    assert.equal((await h.call(`${REPO}/-/releases/v1.0.0/archive`, { headers: { "if-none-match": `"sha256-${sha}"` } })).status, 304);
+    assert.equal(tagged.headers.get("cache-control"), cacheControl);
+    await tagged.arrayBuffer();
+    const notModified = await h.call(`${REPO}/-/releases/v1.0.0/archive`, { headers: { "if-none-match": `"sha256-${sha}"` } });
+    assert.equal(notModified.status, 304);
+    assert.equal(notModified.headers.get("cache-control"), cacheControl);
+    assert.equal(notModified.headers.get("etag"), `"sha256-${sha}"`);
     const head = await h.call(`${REPO}/-/releases/v1.0.0/archive`, { method: "HEAD" });
     assert.equal(head.status, 200);
+    assert.equal(head.headers.get("cache-control"), cacheControl);
     assert.equal(head.headers.get("x-mod-sha256"), sha);
     assert.equal(head.headers.get("x-mod-release-id"), "1");
     assert.equal(head.headers.get("x-mod-asset-id"), "11");
-    const mod = await (await h.call(REPO)).json() as { releases: { mods: { alpha: { downloads: number; manifest: { id: string } }[] } }[] };
+    const mod = await (await h.call(REPO)).json() as { releases: { mods: { alpha: { manifest: { id: string } }[] } }[] };
     assert.ok(!Object.hasOwn(mod, "downloads"));
     assert.ok(!Object.hasOwn(mod, "stars"));
     assert.deepEqual(await (await h.call(`${REPO}/-/releases/v1.0.0/mods/alpha/downloads`)).json(), { downloads: 2 });
-    assert.equal(mod.releases[0].mods.alpha[0].downloads, 2);
-    const listing = await (await h.call("/repos")).json() as { repos: { releases: { mods: { alpha: { downloads: number }[] } }[] }[] };
+    assert.ok(!Object.hasOwn(mod.releases[0].mods.alpha[0], "downloads"));
+    const listing = await (await h.call("/repos")).json() as { repos: { releases: { mods: { alpha: object[] } }[] }[] };
     assert.ok(!Object.hasOwn(listing.repos[0], "downloads"));
     assert.ok(!Object.hasOwn(listing.repos[0], "stars"));
-    assert.equal(listing.repos[0].releases[0].mods.alpha[0].downloads, 2);
+    assert.ok(!Object.hasOwn(listing.repos[0].releases[0].mods.alpha[0], "downloads"));
     assert.equal(mod.releases[0].mods.alpha[0].manifest.id, "alpha");
     assert.equal((await h.call("/health")).status, 200);
     assert.equal((await h.call("/repos/", { method: "DELETE" })).status, 405);
-    assert.equal((await h.call("/repos", { method: "OPTIONS" })).status, 204);
+    const preflight = await h.call("/repos", { method: "OPTIONS" });
+    assert.equal(preflight.status, 204);
+    assert.equal(preflight.headers.get("cache-control"), "no-store");
+    assert.equal(preflight.headers.get("cache-control"), proxyOpenApi.components.responses.Preflight.headers["Cache-Control"].schema.const);
+    assert.match(preflight.headers.get("access-control-allow-headers")!, /\bif-none-match\b/);
     assert.equal((await h.call(`${REPO}/-/releases/1.0.0-rc.1/archive`)).status, 400);
     assert.equal((await h.call("/repos/github.com/a%2Fb/c/-/releases/v1.0.0/archive")).status, 400);
     assert.equal((await h.call("/repos/github.com/a/b/c")).status, 400);
     assert.equal((await h.call("/repos/example.org/a/b")).status, 404);
   } finally { await h.done(); }
+});
+
+test("metadata reads and archives use shared-cache policies; errors and writes do not", async () => {
+  const zip = await archive("1.0.0");
+  const digest = await sha256Hex(zip);
+  const h = await harness({ "owner/any-name": [{ tag: "v1.0.0", id: 1, assetId: 11, zip }] },
+    { config: { uploadToken: "secret" } });
+  let running: Awaited<ReturnType<typeof serveProxy>> | undefined;
+  let yanked: ReturnType<typeof createProxy> | undefined;
+  try {
+    const release = `${REPO}/-/releases/v1.0.0`;
+    const archivePath = `${release}/mods/alpha/variants/${digest}/archive`;
+    const announcement = await h.call(release, { method: "POST" });
+    assert.equal(announcement.status, 200);
+    assert.equal(announcement.headers.get("cache-control"), "no-store");
+    for (const path of [
+      "/repos", REPO, `${REPO}/-/stars`, `${REPO}/-/mods/alpha/downloads`,
+      `${REPO}/-/releases`, `${release}/mods`, `${release}/mods/alpha/downloads`,
+      `${release}/mods/alpha/variants`, attestations(digest), `${attestations(digest)}?after=`,
+    ]) {
+      const response = await h.call(path);
+      assert.equal(response.status, 200, path);
+      assert.equal(response.headers.get("cache-control"), METADATA_CACHE_CONTROL, path);
+    }
+    assert.equal((await h.call("/health")).headers.get("cache-control"), "no-store");
+    const upload = await h.call(attestations(digest), {
+      method: "POST", headers: { authorization: "Bearer secret", "content-type": "application/json" },
+      body: JSON.stringify(bundle(digest)),
+    });
+    assert.equal(upload.status, 200);
+    assert.equal(upload.headers.get("cache-control"), "no-store");
+    const missing = await h.call(archivePath.replace(digest, "a".repeat(64)));
+    assert.equal(missing.status, 404);
+    assert.equal(missing.headers.get("cache-control"), "no-store");
+    yanked = h.open({ config: { yanked: [
+      { source: "https://github.com/owner/any-name", tag: "v1.0.0", modId: "alpha", sha256: digest },
+    ] } });
+    const gone = await yanked.handle(new Request(`${BASE}${archivePath}`));
+    assert.equal(gone.status, 410);
+    assert.equal(gone.headers.get("cache-control"), "no-store");
+
+    running = await serveProxy({ dir: h.dir, port: 0, refresh: false, env: {}, log: () => {} });
+    const url = `${running.url}${archivePath}`;
+    const response = await fetch(url);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("cache-control"), "public, max-age=0, s-maxage=300, must-revalidate");
+    assert.deepEqual(new Uint8Array(await response.arrayBuffer()), zip);
+    const revalidated = await fetch(url, { headers: { "if-none-match": `"sha256-${digest}"` } });
+    assert.equal(revalidated.status, 304);
+    assert.equal(revalidated.headers.get("cache-control"), response.headers.get("cache-control"));
+    const head = await fetch(url, { method: "HEAD" });
+    assert.equal(head.headers.get("cache-control"), response.headers.get("cache-control"));
+    assert.equal(head.headers.get("etag"), response.headers.get("etag"));
+  } finally { await running?.close(); await yanked?.close(); await h.done(); }
 });
 
 test("rejects non-mods and pins release identity", async () => {
@@ -1147,9 +1292,9 @@ test("attestations: fetch, dedupe, upload rules, persistence", async () => {
     assert.equal(set.bundles.length, 1);
     assert.ok(set.github.checkedAt);
     h.gh.state.attestations = [bundle("0".repeat(64))];
-    const mod = await (await h.call(`${REPO}/-/releases/v1.0.0`, { method: "POST" })).json() as { releases: { mods: { alpha: { attestations: number }[] } }[] };
-    assert.equal(mod.releases[0].mods.alpha[0].attestations, 1, "mismatch fails the lookup, keeps bundles");
-    const failed = await (await h.call(attestations(sha))).json() as { github: { error?: string } };
+    await h.call(`${REPO}/-/releases/v1.0.0`, { method: "POST" });
+    const failed = await (await h.call(attestations(sha))).json() as { bundles: unknown[]; github: { error?: string } };
+    assert.equal(failed.bundles.length, 1, "mismatch fails the lookup, keeps bundles");
     assert.match(failed.github.error!, /subject/);
     const post = (body: unknown, token = "secret") => h.call(attestations(sha), {
       method: "POST", headers: { authorization: `Bearer ${token}` }, body: JSON.stringify(body) });
@@ -1321,11 +1466,11 @@ test("cached unsupported hosts are not exposed or refreshed", async () => {
   try {
     const db = new DatabaseSync(join(h.dir, "db.sqlite"));
     try {
-      db.exec(`INSERT INTO mods (key, host, url, first_seen, last_seen)
+      db.exec(`INSERT INTO mods (key, host, url)
         VALUES ('github.enterprise.example/owner/repo', 'github.enterprise.example',
-          'https://github.enterprise.example/owner/repo', 'old', 'old');
-        INSERT INTO releases (mod, tag, mod_id, release_id, asset_id, sha256, size, manifest, first_seen)
-        VALUES ('github.enterprise.example/owner/repo', 'v1.0.0', 'alpha', 1, 2, '${"a".repeat(64)}', 1, '{}', 'old');`);
+          'https://github.enterprise.example/owner/repo');
+        INSERT INTO releases (mod, tag, mod_id, release_id, asset_id, sha256, size, manifest)
+        VALUES ('github.enterprise.example/owner/repo', 'v1.0.0', 'alpha', 1, 2, '${"a".repeat(64)}', 1, '{}');`);
     } finally { db.close(); }
     assert.deepEqual(await (await h.call("/repos")).json(), { repos: [] });
     assert.equal((await h.call(attestations("a".repeat(64), "v1.0.0",
@@ -1341,9 +1486,9 @@ test("server streams archives without buffering and handles cancelled downloads"
   const digest = await sha256Hex(bytes);
   const store = new Store(dir);
   store.writeBlob(digest, bytes);
-  store.addModRelease({ key: "github.com/owner/any-name", host: "github.com", url: "https://github.com/owner/any-name" }, "now", [{
+  store.addModRelease({ key: "github.com/owner/any-name", host: "github.com", url: "https://github.com/owner/any-name" }, [{
     mod: "github.com/owner/any-name", tag: "v1.0.0", mod_id: "alpha", release_id: 1, asset_id: 11,
-    sha256: digest, size: bytes.length, manifest: "{}", first_seen: "now",
+    sha256: digest, size: bytes.length, manifest: "{}",
   }]);
   store.close();
   const running = await serveProxy({ dir, port: 0, refresh: false, log: () => {} });
@@ -1411,9 +1556,9 @@ test("server shutdown cancels upstream work and does not wait for open connectio
   const digest = await sha256Hex(bytes);
   const store = new Store(dir);
   store.writeBlob(digest, bytes);
-  store.addModRelease({ key: "github.com/owner/any-name", host: "github.com", url: "https://github.com/owner/any-name" }, "now", [{
+  store.addModRelease({ key: "github.com/owner/any-name", host: "github.com", url: "https://github.com/owner/any-name" }, [{
     mod: "github.com/owner/any-name", tag: "v1.0.0", mod_id: "alpha", release_id: 1, asset_id: 11,
-    sha256: digest, size: bytes.length, manifest: "{}", first_seen: "now",
+    sha256: digest, size: bytes.length, manifest: "{}",
   }]);
   store.close();
   let entered!: () => void;

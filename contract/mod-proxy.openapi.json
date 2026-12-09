@@ -9,7 +9,7 @@
   "info": {
     "title": "Tinkerglass mod proxy",
     "version": "2.0.0",
-    "description": "Caches standalone releases from github.com repositories with the exact tinkerglass-mod topic. Topic admission is checked before upstream release fetches, not on offline cache hits; it is not publisher verification. Catalog and archive access have no client authentication, including cached private releases accessible to configured GitHub tokens. Only attestation uploads require a bearer token. Announcements and archive requests requiring upstream resolution or repair count once toward a per-IP fixed-window limit (default 5/minute); cache-only reads, catalog and attestation reads, health and OPTIONS are exempt. Retry-After reports seconds. CF-Connecting-IP is trusted only from explicitly configured socket peers; X-Forwarded-For is ignored. All responses allow origin * and expose content-length, etag, x-mod-tag, x-mod-sha256, x-mod-release-id, x-mod-asset-id and retry-after. OPTIONS returns 204 anywhere under the configured prefix, allowing GET, HEAD, POST, OPTIONS and request headers accept, content-type, authorization. Unsupported methods return 405; malformed paths return 400, unknown routes 404 and unexpected failures 500. Errors use the Error schema. JSON responses use Cache-Control: no-store. Archive digests detect corruption, not publisher identity. Attestations are checked for structure and matching subject digest, not signatures or publisher identity."
+    "description": "Caches standalone releases from github.com repositories with the exact tinkerglass-mod topic. Topic admission is checked before upstream release fetches, not on offline cache hits; it is not publisher verification. Catalog and archive access have no client authentication, including cached private releases accessible to configured GitHub tokens. Only attestation uploads require a bearer token. Announcements and archive requests requiring upstream resolution or repair count once toward a per-IP fixed-window limit (default 5/minute); cache-only reads, catalog and attestation reads, health and OPTIONS are exempt. Retry-After reports seconds. CF-Connecting-IP is trusted only from explicitly configured socket peers; X-Forwarded-For is ignored. All responses allow origin * and expose content-length, etag, x-mod-tag, x-mod-sha256, x-mod-release-id, x-mod-asset-id and retry-after. OPTIONS returns 204 anywhere under the configured prefix, allowing GET, HEAD, POST, OPTIONS and request headers accept, content-type, authorization, if-none-match. Unsupported methods return 405; malformed paths return 400, unknown routes 404 and unexpected failures 500. Errors use the Error schema. Successful metadata GET/HEAD responses use Cache-Control: public, max-age=0, s-maxage=60, must-revalidate. Health, errors, announcements, uploads and preflight use Cache-Control: no-store. Archive digests detect corruption, not publisher identity. Attestations are checked for structure and matching subject digest, not signatures or publisher identity."
   },
   "servers": [
     { "url": "/", "description": "Replace with the deployment URL, including any configured path prefix." }
@@ -53,10 +53,11 @@
       "get": {
         "operationId": "listRepos",
         "summary": "List cached repositories",
-        "description": "No upstream discovery. Includes yanked variants. Repositories are sorted by downloads descending, then URL ascending.",
+        "description": "No upstream discovery. Includes yanked variants. Repositories are sorted by URL ascending.",
         "responses": {
           "200": {
             "description": "Cached catalog.",
+            "headers": { "Cache-Control": { "$ref": "#/components/headers/MetadataCacheControl" } },
             "content": {
               "application/json": {
                 "schema": { "$ref": "#/components/schemas/RepoList" }
@@ -81,7 +82,7 @@
         "operationId": "getRepo",
         "summary": "Read cached repository metadata",
         "responses": {
-          "200": { "$ref": "#/components/responses/Repo" },
+          "200": { "$ref": "#/components/responses/CachedRepo" },
           "400": { "$ref": "#/components/responses/Error" },
           "404": { "$ref": "#/components/responses/Error" },
           "default": { "$ref": "#/components/responses/Error" }
@@ -103,7 +104,8 @@
         "summary": "Read cached repository stars",
         "description": "Cache-only; returns null when no valid star count has been recorded. Unknown repositories return 404.",
         "responses": {
-          "200": { "description": "Cached star count.", "content": {
+          "200": { "description": "Cached star count.",
+            "headers": { "Cache-Control": { "$ref": "#/components/headers/MetadataCacheControl" } }, "content": {
             "application/json": { "schema": { "$ref": "#/components/schemas/Stars" } }
           } },
           "default": { "$ref": "#/components/responses/Error" }
@@ -126,7 +128,8 @@
         "summary": "Read cached mod downloads across releases",
         "description": "Cache-only sum across all cached releases and variants of this mod, including yanked variants. Unknown repositories or mods return 404.",
         "responses": {
-          "200": { "description": "Local download count.", "content": {
+          "200": { "description": "Local download count.",
+            "headers": { "Cache-Control": { "$ref": "#/components/headers/MetadataCacheControl" } }, "content": {
             "application/json": { "schema": { "$ref": "#/components/schemas/Downloads" } }
           } },
           "default": { "$ref": "#/components/responses/Error" }
@@ -148,7 +151,8 @@
         "summary": "List cached repository releases",
         "description": "Cache-only; does not contact the forge. Includes yanked variants.",
         "responses": {
-          "200": { "description": "Cached releases, newest first.", "content": {
+          "200": { "description": "Cached releases, newest first.",
+            "headers": { "Cache-Control": { "$ref": "#/components/headers/MetadataCacheControl" } }, "content": {
             "application/json": { "schema": { "$ref": "#/components/schemas/ReleaseList" } }
           } },
           "default": { "$ref": "#/components/responses/Error" }
@@ -157,7 +161,10 @@
       "head": {
         "operationId": "headReleases",
         "summary": "Check for cached repository releases",
-        "responses": { "200": { "description": "Same as GET, without a body." }, "default": { "$ref": "#/components/responses/Error" } }
+        "responses": { "200": {
+          "description": "Same as GET, without a body.",
+          "headers": { "Cache-Control": { "$ref": "#/components/headers/MetadataCacheControl" } }
+        }, "default": { "$ref": "#/components/responses/Error" } }
       },
       "options": {
         "operationId": "optionsReleases",
@@ -204,7 +211,8 @@
         "summary": "List cached mods in a repository release",
         "description": "Cache-only; it never contacts the forge.",
         "responses": {
-          "200": { "description": "Mod IDs mapped to variants.", "content": {
+          "200": { "description": "Mod IDs mapped to variants.",
+            "headers": { "Cache-Control": { "$ref": "#/components/headers/MetadataCacheControl" } }, "content": {
             "application/json": { "schema": { "$ref": "#/components/schemas/ModList" } }
           } },
           "default": { "$ref": "#/components/responses/Error" }
@@ -213,7 +221,10 @@
       "head": {
         "operationId": "headReleaseMods",
         "summary": "Check for a cached release",
-        "responses": { "200": { "description": "Same as GET, without a body." }, "default": { "$ref": "#/components/responses/Error" } }
+        "responses": { "200": {
+          "description": "Same as GET, without a body.",
+          "headers": { "Cache-Control": { "$ref": "#/components/headers/MetadataCacheControl" } }
+        }, "default": { "$ref": "#/components/responses/Error" } }
       },
       "options": {
         "operationId": "optionsReleaseMods",
@@ -233,7 +244,8 @@
         "summary": "Read cached mod downloads",
         "description": "Cache-only sum across all variants of this mod and tag, including yanked variants. Unknown repositories, releases or mods return 404.",
         "responses": {
-          "200": { "description": "Local download count.", "content": {
+          "200": { "description": "Local download count.",
+            "headers": { "Cache-Control": { "$ref": "#/components/headers/MetadataCacheControl" } }, "content": {
             "application/json": { "schema": { "$ref": "#/components/schemas/Downloads" } }
           } },
           "default": { "$ref": "#/components/responses/Error" }
@@ -257,7 +269,8 @@
         "summary": "List cached variants of a mod",
         "description": "Cache-only. Includes yanked variants.",
         "responses": {
-          "200": { "description": "Variants sorted by digest.", "content": {
+          "200": { "description": "Variants sorted by digest.",
+            "headers": { "Cache-Control": { "$ref": "#/components/headers/MetadataCacheControl" } }, "content": {
             "application/json": { "schema": { "$ref": "#/components/schemas/VariantList" } }
           } },
           "default": { "$ref": "#/components/responses/Error" }
@@ -266,7 +279,10 @@
       "head": {
         "operationId": "headModVariants",
         "summary": "Check for a cached mod",
-        "responses": { "200": { "description": "Same as GET, without a body." }, "default": { "$ref": "#/components/responses/Error" } }
+        "responses": { "200": {
+          "description": "Same as GET, without a body.",
+          "headers": { "Cache-Control": { "$ref": "#/components/headers/MetadataCacheControl" } }
+        }, "default": { "$ref": "#/components/responses/Error" } }
       },
       "options": {
         "operationId": "optionsModVariants",
@@ -296,7 +312,7 @@
       "get": {
         "operationId": "downloadArchive",
         "summary": "Stream a verified release archive",
-        "description": "Selects the exact manifest mod ID and digest. Fetches uncached releases atomically and repairs missing or corrupt blobs after topic admission. Cached releases remain available during transient upstream failures. Changed asset sets, identities or content are rejected. Every served GET 200 counts as one download; HEAD and 304 do not.",
+        "description": "Selects the exact manifest mod ID and digest. Fetches uncached releases atomically and repairs missing or corrupt blobs after topic admission. Cached releases remain available during transient upstream failures. Changed asset sets, identities or content are rejected. Each origin GET 200 counts as one download; CDN cache hits, HEAD and 304 do not. Shared caches may serve a yanked archive until its freshness expires or it is purged.",
         "responses": {
           "200": {
             "description": "Verified ZIP archive.",
@@ -379,7 +395,7 @@
           }
         ],
         "responses": {
-          "200": { "$ref": "#/components/responses/AttestationSet" },
+          "200": { "$ref": "#/components/responses/CachedAttestationSet" },
           "400": { "$ref": "#/components/responses/Error" },
           "404": { "$ref": "#/components/responses/Error" },
           "default": { "$ref": "#/components/responses/Error" }
@@ -432,7 +448,8 @@
       "ModId": { "name": "modId", "in": "path", "required": true, "schema": { "type": "string", "pattern": "^[a-z][a-z0-9_]{1,31}$" } }
     },
     "headers": {
-      "ArchiveCacheControl": { "schema": { "const": "no-cache" } },
+      "MetadataCacheControl": { "schema": { "const": "public, max-age=0, s-maxage=60, must-revalidate" } },
+      "ArchiveCacheControl": { "schema": { "const": "public, max-age=0, s-maxage=300, must-revalidate" } },
       "ArchiveETag": { "schema": { "type": "string", "pattern": "^\"sha256-[0-9a-f]{64}\"$" } },
       "ResolvedTag": { "schema": { "type": "string" }, "description": "Stable release tag." },
       "ArchiveDigest": { "schema": { "$ref": "#/components/schemas/Digest" } },
@@ -464,8 +481,18 @@
         "description": "Cached repository and its releases, indexed by manifest mod ID.",
         "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Repo" } } }
       },
+      "CachedRepo": {
+        "description": "Cached repository and its releases, indexed by manifest mod ID; shared caches may reuse this response for 60 seconds.",
+        "headers": { "Cache-Control": { "$ref": "#/components/headers/MetadataCacheControl" } },
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Repo" } } }
+      },
       "AttestationSet": {
         "description": "Cached bundles and the most recent GitHub lookup status. No signature verification is implied.",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AttestationSet" } } }
+      },
+      "CachedAttestationSet": {
+        "description": "Cached bundles and the most recent GitHub lookup status; shared caches may reuse this response for 60 seconds.",
+        "headers": { "Cache-Control": { "$ref": "#/components/headers/MetadataCacheControl" } },
         "content": { "application/json": { "schema": { "$ref": "#/components/schemas/AttestationSet" } } }
       },
       "NotModified": {
@@ -482,9 +509,10 @@
       "Preflight": {
         "description": "CORS preflight; no body. Also supported for otherwise unknown paths under the configured prefix.",
         "headers": {
+          "Cache-Control": { "schema": { "const": "no-store" } },
           "Access-Control-Allow-Origin": { "schema": { "const": "*" } },
           "Access-Control-Allow-Methods": { "schema": { "const": "GET, HEAD, POST, OPTIONS" } },
-          "Access-Control-Allow-Headers": { "schema": { "const": "accept, content-type, authorization" } }
+          "Access-Control-Allow-Headers": { "schema": { "const": "accept, content-type, authorization, if-none-match" } }
         }
       }
     },
@@ -528,15 +556,12 @@
       },
       "Variant": {
         "type": "object",
-        "required": ["assetId", "sha256", "size", "manifest", "firstSeen", "downloads", "attestations"],
+        "required": ["assetId", "sha256", "size", "manifest"],
         "properties": {
           "assetId": { "type": "integer", "minimum": 1 },
           "sha256": { "$ref": "#/components/schemas/Digest" },
           "size": { "type": "integer", "minimum": 0 },
           "manifest": { "$ref": "#/components/schemas/Manifest" },
-          "firstSeen": { "type": "string", "format": "date-time" },
-          "downloads": { "type": "integer", "minimum": 0 },
-          "attestations": { "type": "integer", "minimum": 0, "maximum": 100, "description": "Cached bundle count, not a verification result." },
           "yanked": { "type": "string", "description": "Yank reason; archive fetches return 410." }
         }
       },
@@ -632,11 +657,9 @@
       },
       "Repo": {
         "type": "object",
-        "required": ["url", "firstSeen", "lastSeen", "releases"],
+        "required": ["url", "releases"],
         "properties": {
           "url": { "type": "string", "format": "uri" },
-          "firstSeen": { "type": "string", "format": "date-time" },
-          "lastSeen": { "type": "string", "format": "date-time" },
           "releases": { "type": "array", "items": { "$ref": "#/components/schemas/Release" } }
         }
       }

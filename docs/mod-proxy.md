@@ -38,8 +38,12 @@ node host/proxy/src/main.ts [--port=8787] [--host=127.0.0.1] [--dir=<dir>] [--co
 
 ## HTTP API
 
-Every response has CORS headers (origin `*`; methods `GET, HEAD, POST, OPTIONS`; exposed `content-length, etag, x-mod-tag,
-x-mod-sha256, x-mod-release-id, x-mod-asset-id, retry-after`); `OPTIONS` answers 204. JSON responses are `cache-control: no-store`; errors are `{ "error": msg }`.
+Proxy responses have CORS headers (origin `*`; methods `GET, HEAD, POST, OPTIONS`; allowed request headers `accept`,
+`content-type`, `authorization`, `if-none-match`; exposed `content-length, etag, x-mod-tag, x-mod-sha256,
+x-mod-release-id, x-mod-asset-id, retry-after`); `OPTIONS` answers 204. Successful metadata GET/HEAD responses use
+`cache-control: public, max-age=0, s-maxage=60, must-revalidate`: browsers revalidate; shared caches may reuse for 60
+seconds. Health, errors, announcements, uploads and preflight responses use `cache-control: no-store`; errors are
+`{ "error": msg }`.
 
 `<forge>` is the host. `<path>` is owner plus repository. The literal segment `-` ends it, so any repository name is
 unambiguous. Routes remain host-keyed so other adapters can be added later; only `github.com` is supported now.
@@ -48,7 +52,7 @@ Announcements require a tag in the release path; the former `POST /repos/<forge>
 
 | Route | Result |
 |---|---|
-| `GET /repos` | `RepoList`: `{ repos: Repo[] }`, downloads descending, then URL |
+| `GET /repos` | `RepoList`: `{ repos: Repo[] }`, sorted by URL |
 | `GET /repos/<forge>/<path>` | one `Repo`; 404 if never seen (no forge contact) |
 | `POST /repos/<forge>/<path>/-/releases/<tag>` | announce: fetch, verify and cache the entire release; returns the `Repo` |
 | `GET /repos/<forge>/<path>/-/stars` | `{ stars: number \| null }`; cached GitHub stars |
@@ -70,9 +74,10 @@ Mod downloads sum all variants for that repository and mod ID, including yanked 
 for one tag. Unknown repositories, tags and mods return 404.
 
 Archive responses carry `application/zip`, `etag: "sha256-<digest>"` (`If-None-Match` gives 304), `x-mod-tag` (the
-tag), `x-mod-sha256`, `x-mod-release-id`, `x-mod-asset-id`, `cache-control: no-cache` and, except on
-304, `content-length`. Every non-HEAD, non-304 response counts as a download.
-Counts are local to this proxy and do not include GitHub downloads or downloads through other proxies.
+tag), `x-mod-sha256`, `x-mod-release-id`, `x-mod-asset-id`,
+`cache-control: public, max-age=0, s-maxage=300, must-revalidate` and, except on 304, `content-length`.
+Every origin GET 200 counts as a download. Counts exclude CDN cache hits, GitHub downloads and downloads through other
+proxies; they are not total client downloads.
 
 | Status | Cause |
 |---|---|
@@ -88,10 +93,10 @@ Counts are local to this proxy and do not include GitHub downloads or downloads 
 
 ### Data
 
-- **Repo:** repository `url`, `firstSeen`, `lastSeen`, `releases[]` (newest first).
+- **Repo:** repository `url`, `releases[]` (newest first).
 - **Release:** `tag`, `releaseId`, `mods` (an object mapping manifest mod IDs to arrays of variants).
-- **Variant:** `assetId`, `sha256`, `size`, `manifest` (the archive's `mod.json`), `firstSeen`,
-  `downloads`, `attestations` (bundle count), `yanked?`. Variants are sorted by digest.
+- **Variant:** `assetId`, `sha256`, `size`, `manifest` (the archive's `mod.json`), `yanked?`.
+  Variants are sorted by digest. Downloads and attestations are available from their separate routes.
 - **Attestation set:** `{ sha256, bundles: [...], github: { checkedAt, error? } | null }`; `github` is null until a GitHub
   lookup ran.
 
@@ -107,10 +112,7 @@ For example, one entry in `releases` can contain:
         "assetId": 456,
         "sha256": "<64 lowercase hex characters>",
         "size": 1024,
-        "manifest": { "id": "background", "version": "1.0.0", "platforms": { "zv902": "1.0.1600" } },
-        "firstSeen": "2026-01-01T00:00:00.000Z",
-        "downloads": 0,
-        "attestations": 0
+        "manifest": { "id": "background", "version": "1.0.0", "platforms": { "zv902": "1.0.1600" } }
       }
     ]
   }
@@ -149,6 +151,27 @@ the proxy does not select variants or verify that the requesting device is compa
 - Concurrent identical resolves (an archive request and an announcement of the same tag included), downloads and
   lookups share one operation.
 - If the forge fails and the release is cached, the cache is served.
+
+### CDN
+
+Successful metadata GET/HEAD responses are eligible for shared caching for 60 seconds. Repository, release, mod and
+variant listings can change when releases are added or yank configuration changes; stars, downloads and attestations
+also change. A CDN can therefore serve these values up to 60 seconds stale. Health, errors, announcements, uploads and
+preflights remain `no-store`. Metadata responses have no ETags; expiration triggers a full origin response.
+
+Configure the CDN to cache GET/HEAD archive and metadata URLs and respect origin cache headers, including `s-maxage`
+and `no-store`; do not override error TTLs or cache POSTs. Configure Cloudflare cache eligibility for these routes if
+needed: its default extension-based rules do not identify extensionless archive or JSON URLs as cacheable. Keep the
+full URL, including the query string, in the cache key. Verify actual cache hits and revalidation on the deployed CDN.
+Browsers must revalidate metadata immediately; shared caches may reuse metadata for 60 seconds. Archives may be reused
+for 300 seconds, then must revalidate.
+The same cache headers and ETag apply to 200, HEAD and 304 responses.
+
+Yanking a variant at the origin does not invalidate fresh CDN copies. Purge all cached URL variants for the archive
+when yanking or replacing the cache database; without a purge, a compliant shared cache can serve it until its 300-second
+freshness expires. Check CDN rules for longer TTLs or stale serving, which can extend that window. The proxy has no
+CDN purge integration. A public CDN exposes every cached archive it can reach, including private releases fetched with
+configured GitHub tokens.
 
 ## GitHub
 

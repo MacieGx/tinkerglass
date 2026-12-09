@@ -43,7 +43,7 @@ export async function serveProxy(options: ServeOptions = {}): Promise<RunningPro
           (options.log ?? ((line: string) => process.stderr.write(`${line}\n`)))(`response stream failed: ${error instanceof Error ? error.message : error}`);
         res.destroy();
       } else {
-        res.writeHead(400, { "content-type": "application/json" });
+        res.writeHead(400, { "content-type": "application/json", "cache-control": "no-store" });
         res.end(JSON.stringify({ error: "bad request" }));
       }
     }
