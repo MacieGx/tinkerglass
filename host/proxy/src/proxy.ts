@@ -158,7 +158,12 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
       const at = latestChecked.get(ref.key);
       if (at !== undefined && now() - at < LATEST_REUSE_MS) return cached;
     }
-    beforeUpstream();
+    try { beforeUpstream(); }
+    catch (error) {
+      // during a forge outage every latest lookup fails, so the limit would otherwise turn cache hits into 429s
+      if (cached && !force && error instanceof RateLimitError) return cached;
+      throw error;
+    }
     return flight(`r:${ref.key}:${tag}:${force}`, async () => {
       let fr: ForgeRelease;
       try { fr = await ref.forge.release(ref.path, tag === "latest" ? undefined : tag); }

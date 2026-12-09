@@ -186,12 +186,33 @@ test("blob recovery and expired latest lookups cannot bypass the upstream reques
     assert.equal((await call(`${REPO}?tag=v1.0.0`, "POST")).status, 200);
     const beforeLatest = h.gh.calls.length;
     assert.equal((await call(`${REPO}/-/releases/latest/archive`)).status, 429);
-    assert.equal(h.gh.calls.length, beforeLatest, "rate limits do not fall back to a stale latest lookup");
+    assert.equal(h.gh.calls.length, beforeLatest, "a missing blob still needs the forge");
     h.tick(60_000);
     const recovered = await call(`${REPO}/-/releases/latest/archive`);
     assert.equal(recovered.status, 200, "latest lookup and blob recovery charge the request only once");
     await recovered.arrayBuffer();
     assert.equal((await call(REPO, "POST")).status, 429);
+  } finally { await h.done(); }
+});
+
+test("a rate-limited latest request serves the cached release instead of 429", async () => {
+  const zip = await archive("1.0.0");
+  const h = await harness({ "owner/any-name": [{ tag: "v1.0.0", id: 1, assetId: 11, zip }] }, {
+    config: { requestsPerMinute: 1 },
+  });
+  const call = (path: string, method = "GET") =>
+    h.proxy.handle(new Request(`${BASE}${path}`, { method }), "198.51.100.1");
+  try {
+    assert.equal((await call(`${REPO}/-/releases/latest/archive`)).status, 200);
+    h.tick(301_000);
+    h.gh.state.down = true;
+    assert.equal((await call(`${REPO}/-/releases/latest/archive`)).status, 200, "forge down serves the cache");
+    const before = h.gh.calls.length;
+    const limited = await call(`${REPO}/-/releases/latest/archive`);
+    assert.equal(limited.status, 200);
+    assert.deepEqual(new Uint8Array(await limited.arrayBuffer()), zip);
+    assert.equal(h.gh.calls.length, before);
+    assert.equal((await call(REPO, "POST")).status, 429, "announce still needs the forge");
   } finally { await h.done(); }
 });
 

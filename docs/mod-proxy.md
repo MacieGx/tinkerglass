@@ -65,7 +65,7 @@ Counts are local to this proxy and do not include GitHub downloads or downloads 
 | 410 | yanked |
 | 413 | archive, upload or attestation bundle over the limit |
 | 422 | repository missing the `tinkerglass-mod` topic; not a valid mod release; invalid bundle |
-| 429 | per-IP upstream request limit reached; `Retry-After` gives seconds until retry |
+| 429 | per-IP upstream request limit reached and nothing cached to serve instead; `Retry-After` gives seconds until retry |
 | 502 | release changed upstream; GitHub returned a different tag; GitHub unreachable and nothing cached |
 
 ### Data
@@ -127,7 +127,8 @@ The HTTP server permits five upstream-triggering requests per client IP per 60-s
 Announcements always count; archive requests count when they need an upstream release lookup or blob recovery.
 A request counts once even if it needs both. Failed upstream requests also count. Cache-only reads, catalog and attestation
 reads, health checks and CORS preflights do not count. Background star refresh is independent of visitor requests.
-Excess requests receive HTTP 429 with an actionable error and `Retry-After`; they make no upstream request.
+Excess requests receive HTTP 429 with an actionable error and `Retry-After`; they make no upstream request. An archive
+request for `latest` over the limit gets the cached latest release instead, when there is one.
 Counters are per process, reset on restart, expire automatically, and track at most 10,000 IPs. At capacity, new IPs
 receive 429 rather than evicting active counters.
 
