@@ -8,7 +8,8 @@
  *                                          USB video interface, or TCP over the network mod's link
  *
  * Started by a launch request (tg screencast, the web panel, both through the control link): USB;
- * or by a press in More → Tinkerglass → Apps ($TG_LAUNCHED_BY=menu): it stops a running bridge, or else serves on
+ * with --network (tg screencast --serve) the network's link or, when none is up, nothing; with --stop
+ * (tg screencast --stop) it only stops a running bridge; or by a press in More → Tinkerglass → Apps ($TG_LAUNCHED_BY=menu): it stops a running bridge, or else serves on
  * the network mod's link when it is up or coming up (the Network switch), else USB. A bridge holds
  * $TG_RUN_DIR/bridge.lock for its lifetime; one that starts asks the holder to exit first.
  * USB: it takes the video interface (device/lib/usbvideo: one
@@ -1087,13 +1088,15 @@ static int serve_net(net_link_t link) {
 }
 
 int main(int argc, char **argv) {
-    if (argc > 1) {
-        fprintf(stderr, "usage: %s (the PC chooses the source, size and rate in its HELO)\n", argv[0]);
+    int only_net = argc == 2 && !strcmp(argv[1], "--network");
+    int stop = argc == 2 && !strcmp(argv[1], "--stop");
+    if (argc > 2 || (argc == 2 && !only_net && !stop)) {
+        fprintf(stderr, "usage: %s [--network | --stop] (the PC chooses the source, size and rate in its HELO)\n", argv[0]);
         return 2;
     }
     /* A tap in the menu stops a running bridge, or starts one on the network link when the network mod has one to
      * give. A launch request (tg screencast, the panel, also those of older versions) starts one for USB, replacing
-     * a running one. */
+     * a running one; with --network it serves the network link or fails (no USB), with --stop it only stops one. */
     const char *by = getenv("TG_LAUNCHED_BY");
     int tap = by && !strcmp(by, "menu");
     struct sigaction sa;
@@ -1125,12 +1128,13 @@ int main(int argc, char **argv) {
             fprintf(stderr, "[screencast] the running Screen Cast bridge does not exit\n");
             return 1;
         }
-        if (tap && prev > 0) {
+        if ((tap || stop) && prev > 0) {
             fprintf(stderr, "[screencast] stopped the running Screen Cast bridge\n");
             return 0;
         }
         if (!prev) usleep(50000);
     }
+    if (stop) return 0;
     /* what take_over reads: the holder serves "usb\n" (may be killed when it does not exit), "net\n", or "" undecided */
     if (ftruncate(g_lock, 0) < 0) {
         fprintf(stderr, "[screencast] cannot write %s: %s\n", TG_FILE_SCREENCAST_LOCK, strerror(errno));
@@ -1146,14 +1150,19 @@ int main(int argc, char **argv) {
     g_quota = quota == MAP_FAILED ? NULL : quota;
 
     net_link_t link;
-    if (tap) g_net = net_current(&g_exit, &link);
+    if (tap || only_net) g_net = net_current(&g_exit, &link);
     if (g_exit) return 0;
+    if (only_net && !g_net) {
+        vlog("not serving: the network mod has no link to give (switch Network on and wait for it to join)");
+        if (g_log) fclose(g_log);
+        return 1;
+    }
     if (pwrite(g_lock, g_net ? "net\n" : "usb\n", 4, 0) != 4) {
         vlog("cannot write %s: %s", TG_FILE_SCREENCAST_LOCK, strerror(errno));
         if (g_log) fclose(g_log);
         return 1;
     }
-    vlog("mode %s", g_net ? "network" : !tap ? "usb (asked)" : "usb (the network mod has no link to give)");
+    vlog("mode %s", g_net ? (tap ? "network" : "network (asked)") : !tap ? "usb (asked)" : "usb (the network mod has no link to give)");
     status_put(TG_TONE_AMBER, "Starting…", g_net ? "Opening the network listener" : "Opening the USB video interface", "Starting", 0, "");
     int rc;
     if (g_net) {

@@ -71,6 +71,9 @@ esac\n`, { mode: 0o700 });
     tap: () => spawn(BIN, ["--serve"], { env: { ...env, TG_LAUNCHED_BY: "menu" }, stdio: "ignore" }),
     /** a launch request, as from tg screencast or the panel */
     request: () => spawn(BIN, ["--serve"], { env: { ...env, TG_LAUNCHED_BY: "request" }, stdio: "ignore" }),
+    /** tg screencast --serve (a request that names the network) and --stop */
+    serve: () => spawn(BIN, ["--serve", "--network"], { env: { ...env, TG_LAUNCHED_BY: "request" }, stdio: "ignore" }),
+    stop: () => spawn(BIN, ["--serve", "--stop"], { env: { ...env, TG_LAUNCHED_BY: "request" }, stdio: "ignore" }),
     until: async (why: string, ok: () => boolean, ms = 5000) => {
       const end = Date.now() + ms;
       while (!ok() && Date.now() < end) await pause(25);
@@ -218,6 +221,64 @@ test("a USB bridge that does not exit is killed by its replacement; a tap stops 
     if (bridge.exitCode === null && bridge.signalCode === null) bridge.kill();
     await exited;
   }
+});
+
+test("a request that names the network serves it, replacing a running bridge, and --stop only stops", { timeout: 30000 }, async () => {
+  const [port] = await freePorts(1);
+  const g = goggles();
+  g.save(port, null);
+  const idle = g.stop();
+  assert.equal((await once(idle, "exit", { signal: AbortSignal.timeout(5000) }))[0], 0, "nothing to stop");
+  assert.ok(!existsSync(g.log) && !existsSync(g.ready), "a stop with no bridge starts nothing");
+  const first = g.serve();
+  const firstExit = once(first, "exit");
+  let second: ReturnType<typeof g.serve> | undefined;
+  try {
+    await g.until("startup", () => existsSync(g.ready));
+    assert.match(g.logText(), /mode network \(asked\)/);
+    const viewer = connect(port, loop);
+    try { await once(viewer, "connect"); } finally { viewer.destroy(); }
+    second = g.serve();
+    assert.equal((await firstExit)[0], 0, "a second request replaces the first, as any request does");
+    await g.until("served again", () => existsSync(g.ready) && g.logText().includes(`listening on ${loop} TCP ${port}`));
+    const secondExit = once(second, "exit");
+    const stop = g.stop();
+    assert.equal((await once(stop, "exit", { signal: AbortSignal.timeout(10000) }))[0], 0);
+    assert.equal((await secondExit)[0], 0);
+    assert.ok(!existsSync(g.ready));
+    assert.equal(g.status(), "", "stopped: Home shows the idle reading");
+    assert.ok(!existsSync(join(g.dir, "network/unexpected")), "the network belongs to the switch");
+  } finally {
+    for (const b of [first, second]) if (b && b.exitCode === null && b.signalCode === null) b.kill();
+    await firstExit;
+  }
+});
+
+test("a request that names the network fails without a link and never falls back to USB", { timeout: 20000 }, async () => {
+  const g = goggles();
+  g.save(47800, null);
+  mkdirSync(join(g.dir, "network"), { recursive: true });
+  writeFileSync(join(g.dir, "network/status"), "printf 'state=down\\npid=0\\nstart=0\\n'\n");
+  const bridge = g.serve();
+  assert.equal((await once(bridge, "exit", { signal: AbortSignal.timeout(10000) }))[0], 1);
+  assert.match(g.logText(), /not serving: the network mod has no link to give/);
+  assert.doesNotMatch(g.logText(), /mode usb/);
+  assert.ok(!existsSync(g.ready));
+  assert.equal(g.status(), "");
+  const tapped = g.tap();
+  const exited = once(tapped, "exit");
+  try {
+    await g.until("a tap still falls back to USB", () => g.logText().includes("mode usb (the network mod has no link to give)"));
+  } finally {
+    tapped.kill();
+    await exited;
+  }
+});
+
+test("an unknown argument is a usage error", async () => {
+  const g = goggles();
+  const bad = spawn(BIN, ["--serve", "--bogus"], { env: g.env, stdio: "ignore" });
+  assert.equal((await once(bad, "exit", { signal: AbortSignal.timeout(5000) }))[0], 2);
 });
 
 test("connections at any rate write at most the per-minute quota of log lines (I7)", { timeout: 20000 }, async () => {

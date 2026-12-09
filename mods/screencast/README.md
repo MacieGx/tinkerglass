@@ -126,15 +126,19 @@ USB. Choosing the menu entry again stops the bridge (a watching PC gets DONE); t
 you to switch off. When the Network mod no longer holds that link (taken down, replaced, or
 given up to DJI's own Wi-Fi, which may keep the address), the bridge closes its listeners and
 ends the session. After 30 minutes without a casting PC or a discovery request on the link the
-bridge exits. Only a tap in the menu serves the network: a launch request (`tg screencast` without
-`--host` or `--discover`, the panel, `tg dev open`) always starts the bridge for USB, replacing a
-running one.
+bridge exits. A tap in the menu serves the network; a launch request (`tg screencast` without
+`--host` or `--discover`, the panel, `tg dev open`) starts the bridge for USB, replacing a running
+one, unless it carries an argument: `--network` serves the network link and fails, without falling
+back to USB, when the link is not up; `--stop` only stops a running bridge. `tg screencast --serve`
+and `--stop` send those requests over ADB, so a cast can be started and ended from a script:
 
 ```sh
 tg network --mode=ap --ap_psk='a long passphrase'  # or --mode=join --ssid=home --psk='…'
 # on the goggles: More → Tinkerglass → Apps → Network on, then Apps → Screen Cast; on the PC:
 tg screencast --host=192.168.4.1                    # ap, once the PC has joined the hotspot
 tg screencast --discover                            # ap or join: finds the goggles
+tg screencast --serve                               # start the network cast from the PC (ADB), instead of the Apps switch
+tg screencast --stop                                # end it (a watching PC gets DONE; the link stays up)
 ```
 
 A web page cannot play the network stream (a browser opens no raw TCP or UDP connections):
@@ -168,7 +172,7 @@ active and the bridge logs the reason; choose a free port instead.
   broadcast reaches no other), but it answers only requests that arrive on the link's interface and
   address; `discovery=0` closes it.
 - Host tests: `test/net.test.ts` (discovery and the listener), `test/net_client.test.ts` (the PC
-  side), `test/net_ask.test.ts` (asking the Network mod for the link, against its program).
+  side), `test/net_ask.test.ts` (asking the Network mod for the link, against its program); `test/bridge.test.ts` covers `--network` and `--stop`, `host/cli/test/serve.test.ts` the CLI side.
 
 ## Wire format
 

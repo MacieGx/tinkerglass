@@ -25,6 +25,7 @@ import { DEV, ROOT, register, type Args, type Out } from "./registry.ts";
 import { containerRuntime, nativeComplete, noRuntimeReason } from "./devtest.ts";
 import { ciBundle } from "./web.ts";
 import { screencast } from "./screencast.ts";
+import { serveNetwork, stopServing } from "./serve.ts";
 import { installedNetwork, NETWORK_USAGE, networkChanges, networkJson, networkText } from "./network.ts";
 import { toConfig } from "../../../mods/network/web/settings.ts";
 import { explainUnopenable, windowsDrivers } from "./winusb.ts";
@@ -560,8 +561,24 @@ register("network", {
 
 register("screencast", {
   summary: "watch the goggles' H.264 liveview (drone video + OSD) or the drone's own picture (raw NV12) here (Screen Cast mod, over USB or the network)",
-  usage: "tg screencast [--serial=S | --host=HOST[:PORT] | --discover [--discovery-port=PORT]] [--source=liveview|drone] [--scale=1|2|4] [--fps=1..30] [--out=FILE | --stdout | --tcp[=PORT]]",
+  usage: "tg screencast [--serial=S | --host=HOST[:PORT] | --discover [--discovery-port=PORT]] [--source=liveview|drone] [--scale=1|2|4] [--fps=1..30] [--out=FILE | --stdout | --tcp[=PORT]]\n       tg screencast --serve [--serial=S]   start the goggles' bridge on the Network link (needs it up; no USB fallback), then watch with --discover\n       tg screencast --stop [--serial=S]    stop the running bridge",
   run: (a, out) => stdoutErrors(a, async () => {
+    if (a.flags.has("serve") || a.flags.has("stop")) {
+      const serve = shows(a, "serve"), stop = shows(a, "stop");
+      if (serve === stop) throw new Error(serve ? "use --serve or --stop, not both" : "--serve and --stop take no value");
+      const which = serve ? "serve" : "stop";
+      for (const k of a.flags.keys()) if (!["serve", "stop", "serial", "json"].includes(k)) throw new Error(`--${which} takes only --serial (got --${k})`);
+      if (a.pos.length) throw new Error(`unexpected screencast argument: ${a.pos[0]}`);
+      const dev = await connectDevice(serial(a));
+      if (which === "serve") {
+        const line = await serveNetwork(dev, progress(a, out));
+        out(line, { ok: true, serving: true });
+      } else {
+        const was = await stopServing(dev);
+        out(was ? "stopped the Screen Cast bridge" : "no Screen Cast bridge was running", { ok: true, stopped: was });
+      }
+      return 0;
+    }
     // a flag that takes a value must have one: `--fps` alone is an error, not the default
     for (const k of ["source", "scale", "fps", "out", "serial"])
       if (a.flags.has(k) && typeof a.flags.get(k) !== "string") throw new Error(`--${k} needs a value (--${k}=…)`);
