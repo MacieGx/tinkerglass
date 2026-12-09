@@ -37,10 +37,10 @@ export function parseConfig(value: unknown, env: Record<string, string | undefin
   noUnknown(value, ["refreshSeconds", "maxArchiveBytes", "adminPublicKey", "requestsPerMinute", "trustedProxies"], "config");
   if (env.TG_PROXY_UPLOAD_TOKEN !== undefined)
     throw new Error("TG_PROXY_UPLOAD_TOKEN is no longer supported; configure TG_PROXY_ADMIN_PUBLIC_KEY");
-  const refreshSeconds = value.refreshSeconds ?? 3600;
+  const refreshSeconds = value.refreshSeconds === undefined ? 3600 : value.refreshSeconds;
   if (typeof refreshSeconds !== "number" || !Number.isSafeInteger(refreshSeconds) || refreshSeconds < 0 || refreshSeconds > 2147483)
     throw new Error("config refreshSeconds must be an integer from 0 to 2147483");
-  const maxArchiveBytes = value.maxArchiveBytes ?? device.limits.ram_bytes;
+  const maxArchiveBytes = value.maxArchiveBytes === undefined ? device.limits.ram_bytes : value.maxArchiveBytes;
   if (typeof maxArchiveBytes !== "number" || !Number.isSafeInteger(maxArchiveBytes) || maxArchiveBytes <= 0 ||
       maxArchiveBytes > device.limits.ram_bytes)
     throw new Error(`config maxArchiveBytes must be 1..${device.limits.ram_bytes}`);

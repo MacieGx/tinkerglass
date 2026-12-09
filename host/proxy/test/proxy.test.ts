@@ -1685,6 +1685,9 @@ test("proxy rejects forge configuration and unsupported hosts", async () => {
     assert.throws(() => parseConfig({ trustedProxies }), /IP addresses/);
   assert.throws(() => parseConfig({ refreshSeconds: 2147484 }), /2147483/);
   assert.equal(parseConfig({ refreshSeconds: 2147483 }).refreshSeconds, 2147483);
+  assert.throws(() => parseConfig({ refreshSeconds: null }), /refreshSeconds/);
+  assert.throws(() => parseConfig({ maxArchiveBytes: null }), /maxArchiveBytes/);
+  assert.equal(parseConfig({ refreshSeconds: 0 }).refreshSeconds, 0);
   assert.throws(() => parseConfig({ adminPublicKey: 123 }), /adminPublicKey/);
   assert.equal(parseConfig({}, { TG_PROXY_ADMIN_PUBLIC_KEY: ADMIN_PUBLIC_KEY }).adminPublicKey, ADMIN_PUBLIC_KEY);
   assert.throws(() => parseConfig({ uploadToken: "secret" }), /unknown config key/);
