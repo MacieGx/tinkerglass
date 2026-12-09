@@ -30,9 +30,11 @@ export async function serveNetwork(dev: Device, log: (s: string) => void, timeou
   while (Date.now() < end) {
     await sleep(POLL_MS);
     now = await readLog(dev);
-    if (now.id === before.id && now.id) continue;
-    const bad = /\bnot serving: (.*)$/m.exec(now.text);
+    // a launch that fails before its own log opens appends its reason to the running bridge's
+    const same = now.id === before.id && !!now.id;
+    const bad = /\bnot serving: (.*)$/m.exec(same ? now.text.slice(before.text.length) : now.text);
     if (bad) throw new Error(bad[1]);
+    if (same) continue;
     const up = /\blistening on (\S+) TCP (\d+)$/m.exec(now.text);
     if (up) return `serving the network on ${up[1]}:${up[2]} (tg screencast --discover, or --host=${up[1]})`;
     if (/\bmode usb\b/.test(now.text)) throw new Error("the bridge chose USB: this build's bridge does not know --network (push the screencast mod)");

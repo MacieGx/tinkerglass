@@ -1123,6 +1123,23 @@ static int serve_net(net_link_t link) {
     return rc;
 }
 
+/* A launch that fails before it has a log of its own says so in the running bridge's, where tg screencast --serve
+ * looks for it (stderr goes nowhere from the menu). 1, the exit code. */
+static int launch_failed(const char *fmt, ...) {
+    char why[300];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(why, sizeof why, fmt, ap);
+    va_end(ap);
+    fprintf(stderr, "[screencast] %s\n", why);
+    int fd = open(tmp_path(TG_FILE_BRIDGE_LOG), O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0644);
+    if (fd >= 0) {
+        dprintf(fd, "%llu not serving: %s\n", (unsigned long long)(now_us() / 1000), why);
+        close(fd);
+    }
+    return 1;
+}
+
 int main(int argc, char **argv) {
     int only_net = argc == 2 && !strcmp(argv[1], "--network");
     int stop = argc == 2 && !strcmp(argv[1], "--stop");
@@ -1147,22 +1164,19 @@ int main(int argc, char **argv) {
     g_lock = open(tmp_path(TG_FILE_SCREENCAST_LOCK), O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0644);
     struct stat ls;
     if (g_lock < 0 || fstat(g_lock, &ls) < 0 || !S_ISREG(ls.st_mode) || ls.st_nlink != 1) {
-        fprintf(stderr, "[screencast] cannot use %s: %s\n", tmp_path(TG_FILE_SCREENCAST_LOCK),
-                g_lock < 0 ? strerror(errno) : "not a regular file of its own");
-        return 1;
+        return launch_failed("cannot use %s: %s", tmp_path(TG_FILE_SCREENCAST_LOCK),
+                             g_lock < 0 ? strerror(errno) : "not a regular file of its own");
     }
     uint64_t deadline = now_us() + 2 * NET_EXIT_MS * 1000ull;
     struct flock claim = { .l_type = F_WRLCK, .l_whence = SEEK_SET };
     while (fcntl(g_lock, F_SETLK, &claim) < 0) {
         if (errno != EAGAIN && errno != EACCES && errno != EINTR) {
-            fprintf(stderr, "[screencast] cannot lock bridge.lock: %s\n", strerror(errno));
-            return 1;
+            return launch_failed("cannot lock %s: %s", TG_FILE_SCREENCAST_LOCK, strerror(errno));
         }
         if (g_exit) return 0;
         int prev = take_over();
         if (prev < 0 || now_us() >= deadline) {
-            fprintf(stderr, "[screencast] the running Screen Cast bridge does not exit\n");
-            return 1;
+            return launch_failed("the running Screen Cast bridge does not exit");
         }
         if ((tap || stop) && prev > 0) {
             fprintf(stderr, "[screencast] stopped the running Screen Cast bridge\n");
@@ -1173,8 +1187,7 @@ int main(int argc, char **argv) {
     if (stop) return 0;
     /* what take_over reads: the holder serves "usb\n" (may be killed when it does not exit), "net\n", or "" undecided */
     if (ftruncate(g_lock, 0) < 0) {
-        fprintf(stderr, "[screencast] cannot write %s: %s\n", TG_FILE_SCREENCAST_LOCK, strerror(errno));
-        return 1;
+        return launch_failed("cannot write %s: %s", TG_FILE_SCREENCAST_LOCK, strerror(errno));
     }
     /* the PC reads it for a refusal's reason (web/cast.ts) */
     snprintf(g_log_path, sizeof g_log_path, "%s", tmp_path(TG_FILE_BRIDGE_LOG));

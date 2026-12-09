@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { createSocket } from "node:dgram";
 import { once } from "node:events";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { connect, createServer, type AddressInfo } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -336,6 +336,16 @@ test("a request that names the network fails without a link and never falls back
     tapped.kill();
     await exited;
   }
+});
+
+test("a launch that fails before its own log says why in the running bridge's", { timeout: 20000 }, async () => {
+  const g = goggles();
+  writeFileSync(g.log, "1 an earlier bridge\n");
+  writeFileSync(join(g.dir, "other"), "");
+  linkSync(join(g.dir, "other"), join(g.dir, "bridge.lock"));
+  const bridge = g.serve();
+  assert.equal((await once(bridge, "exit", { signal: AbortSignal.timeout(5000) }))[0], 1);
+  assert.match(g.logText(), /^1 an earlier bridge\n\d+ not serving: cannot use \S+bridge\.lock: not a regular file of its own\n$/);
 });
 
 test("an unknown argument is a usage error", async () => {

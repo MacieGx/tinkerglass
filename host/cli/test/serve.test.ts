@@ -45,6 +45,13 @@ test("--serve does not take an old bridge's log for the answer and times out wit
   await assert.rejects(serveNetwork(dev, () => {}, 600), /did not start listening/);
 });
 
+test("--serve throws at once the reason a launch appended to the running bridge's log", async () => {
+  const { dev } = fake({ log: old, after: (_l, s) => { s.log = { id: "10", text: `${old.text}6 not serving: the running Screen Cast bridge does not exit\n` }; } });
+  const t0 = Date.now();
+  await assert.rejects(serveNetwork(dev, () => {}, 5000), /^Error: the running Screen Cast bridge does not exit$/);
+  assert.ok(Date.now() - t0 < 2000);
+});
+
 test("--serve refuses a bridge that chose USB (one that predates --network)", async () => {
   const { dev } = fake({ log: old, after: (_l, s) => { s.log = { id: "13", text: "1 mode usb (asked)\n" }; } });
   await assert.rejects(serveNetwork(dev, () => {}, 2000), /does not know --network/);
