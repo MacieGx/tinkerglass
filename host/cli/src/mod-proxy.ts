@@ -1,16 +1,18 @@
 import { readFileSync } from "node:fs";
-import { createAdminToken, ADMIN_TOKEN_SCOPE, ADMIN_TOKEN_TTL_SECONDS } from "../../proxy/src/admin-auth.ts";
+import {
+  createAdminToken, ATTESTATIONS_WRITE_SCOPE, ADMIN_TOKEN_SCOPES, ADMIN_TOKEN_TTL_SECONDS, type AdminTokenScope,
+} from "../../proxy/src/admin-auth.ts";
 import { serveProxy } from "../../proxy/src/server.ts";
 import { proxyOptions } from "./proxy-options.ts";
 import { MOD, register } from "./registry.ts";
 
 register(`${MOD}proxy token`, {
-  summary: "create an Ed25519 JWT for admin attestation uploads (maximum lifetime 1 hour)",
-  usage: "tg mod proxy token --key=<private-key.pem> [--expires-in=<seconds>]",
+  summary: "create an Ed25519 JWT for mod proxy admin operations (maximum lifetime 1 hour)",
+  usage: "tg mod proxy token --key=<private-key.pem> [--expires-in=<seconds>] [--scope=<scope[,scope...]>]",
   run: (a, out) => {
     if (a.pos.length) throw new Error("tg mod proxy token takes no arguments");
     for (const [key, value] of a.flags) {
-      if (!["key", "expires-in", "json"].includes(key))
+      if (!["key", "expires-in", "scope", "json"].includes(key))
         throw new Error(`unknown mod proxy token option --${key}`);
       if (key !== "json" && (value === true || value === ""))
         throw new Error(`--${key} needs a value`);
@@ -24,11 +26,22 @@ register(`${MOD}proxy token`, {
         throw new Error("--expires-in must be a positive number of seconds");
       lifetime = Number(expiresIn);
     }
+    const scopeValue = a.flags.get("scope");
+    const scopes: AdminTokenScope[] = [];
+    if (scopeValue === undefined) scopes.push(ATTESTATIONS_WRITE_SCOPE);
+    else {
+      if (typeof scopeValue !== "string") throw new Error("--scope needs a comma-separated scope list");
+      for (const scope of scopeValue.split(",")) {
+        const supported = ADMIN_TOKEN_SCOPES.find((candidate) => candidate === scope);
+        if (!supported) throw new Error(`unsupported admin scope ${scope}`);
+        scopes.push(supported);
+      }
+    }
     let privateKey: string;
     try { privateKey = readFileSync(keyPath, "utf8"); }
     catch (error) { throw new Error(`cannot read admin private key ${keyPath}`, { cause: error }); }
-    const token = createAdminToken(privateKey, Date.now(), lifetime);
-    out(token, { ok: true, token, expiresIn: lifetime, scope: ADMIN_TOKEN_SCOPE });
+    const token = createAdminToken(privateKey, Date.now(), lifetime, scopes);
+    out(token, { ok: true, token, expiresIn: lifetime, scope: scopes.join(" ") });
     return 0;
   },
 });

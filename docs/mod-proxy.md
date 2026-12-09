@@ -38,7 +38,7 @@ node host/proxy/src/main.ts [--port=8787] [--host=127.0.0.1] [--dir=<dir>] [--co
 
 ## HTTP API
 
-Proxy responses have CORS headers (origin `*`; methods `GET, HEAD, POST, OPTIONS`; allowed request headers `accept`,
+Proxy responses have CORS headers (origin `*`; methods `GET, HEAD, POST, DELETE, OPTIONS`; allowed request headers `accept`,
 `content-type`, `authorization`, `if-none-match`; exposed `content-length, etag, x-mod-tag, x-mod-sha256,
 x-mod-release-id, x-mod-asset-id, retry-after`); `OPTIONS` answers 204. Successful metadata GET/HEAD responses use
 `cache-control: public, max-age=0, s-maxage=60, must-revalidate`: browsers revalidate; shared caches may reuse for 60
@@ -54,16 +54,21 @@ Announcements require a tag in the release path; the former `POST /repos/<forge>
 |---|---|
 | `GET /repos` | `RepoList`: `{ repos: Repo[] }`, sorted by URL |
 | `GET /repos/<forge>/<path>` | one `Repo`; 404 if never seen (no forge contact) |
+| `DELETE /repos/<forge>/<path>` | delete repository and its releases (needs `cache:delete`) |
 | `POST /repos/<forge>/<path>/-/releases/<tag>` | announce: fetch, verify and cache the entire release; returns the `Repo` |
+| `DELETE /repos/<forge>/<path>/-/releases/<tag>` | delete release and descendants (needs `cache:delete`) |
 | `GET /repos/<forge>/<path>/-/stars` | `{ stars: number \| null }`; cached GitHub stars |
 | `GET /repos/<forge>/<path>/-/mods/<mod-id>/downloads` | `{ downloads: number }`; sum across releases and variants |
 | `GET\|HEAD /repos/<forge>/<path>/-/releases` | `{ releases: Release[] }` |
 | `GET\|HEAD /repos/<forge>/<path>/-/releases/<tag>/mods` | `{ mods: { [mod-id]: Variant[] } }` |
 | `GET /repos/<forge>/<path>/-/releases/<tag>/mods/<mod-id>/downloads` | `{ downloads: number }`; sum across variants |
+| `DELETE /repos/<forge>/<path>/-/releases/<tag>/mods/<mod-id>` | delete mod and variants from release (needs `cache:delete`) |
 | `GET\|HEAD /repos/<forge>/<path>/-/releases/<tag>/mods/<mod-id>/variants` | `{ variants: Variant[] }` |
+| `DELETE /repos/<forge>/<path>/-/releases/<tag>/mods/<mod-id>/variants/<sha256>` | delete variant (needs `cache:delete`) |
 | `GET\|HEAD /repos/<forge>/<path>/-/releases/<tag>/mods/<mod-id>/variants/<sha256>/archive` | the selected zip |
 | `GET /repos/<forge>/<path>/-/releases/<tag>/mods/<mod-id>/variants/<sha256>/attestations` | stored bundles for a cached variant |
 | `POST /repos/<forge>/<path>/-/releases/<tag>/mods/<mod-id>/variants/<sha256>/attestations` | add bundles (needs admin JWT) |
+| `DELETE /repos/<forge>/<path>/-/releases/<tag>/mods/<mod-id>/variants/<sha256>/attestations` | delete all bundles and lookup status for the digest (needs `cache:delete`) |
 | `GET /health` | `{ "status": "ok" }` |
 
 The three listing routes read the cache only, including yanked variants. An unknown repository, tag or mod ID returns 404; HEAD has the same status and
@@ -82,8 +87,8 @@ proxies; they are not total client downloads.
 | Status | Cause |
 |---|---|
 | 400 | bad path, tag or body; nested owner; `/` inside a decoded segment |
-| 401 | upload without a valid token |
-| 404 | unsupported host; unknown release, mod or digest; uploads disabled |
+| 401 | upload or deletion without a valid token or required scope |
+| 404 | unsupported host; unknown repository, release, mod or digest; uploads or deletion disabled |
 | 405 | method not allowed |
 | 410 | yanked |
 | 413 | archive, upload or attestation bundle over the limit |
@@ -197,7 +202,7 @@ A JSON object read once at startup. Unknown keys are rejected; all keys are opti
 
 ### Admin tokens
 
-Only attestation uploads require admin authorization. Generate an Ed25519 key pair; keep the private key on the
+Attestation uploads and cache deletions require admin authorization. Generate an Ed25519 key pair; keep the private key on the
 operator's machine and configure only the public key on the proxy:
 
 ```sh
@@ -207,11 +212,15 @@ openssl pkey -in admin-private.pem -pubout -out admin-public.pem
 ```
 
 Set `adminPublicKey` to the public PEM in the proxy config, or set `TG_PROXY_ADMIN_PUBLIC_KEY` to its PEM contents.
-Create a scoped JWT with `./tg mod proxy token --key=admin-private.pem`; tokens expire after one hour by default.
+Create a JWT with `./tg mod proxy token --key=admin-private.pem`; tokens expire after one hour by default.
 `--expires-in=<seconds>` can shorten the lifetime (1–3600 seconds). Tokens use issuer and audience
-`tinkerglass-mod-proxy` and scope `attestations:write`. Treat the printed token as a secret. Never copy the private key
-to the proxy. Remove legacy `uploadToken` and `TG_PROXY_UPLOAD_TOKEN` settings; the old config key is rejected and the
-old environment variable now fails proxy startup.
+`tinkerglass-mod-proxy`; default scope is `attestations:write`. Use `--scope=cache:delete` for deletion-only tokens,
+or `--scope=attestations:write,cache:delete` for both permissions. All delete routes use the shared `cache:delete`
+scope. Parent deletions cascade; digest blobs, bundles and lookup status remain while any cached variant references
+the digest. Deleting attestations clears every bundle and lookup status for that digest, shared across variants.
+Missing targets return 404; successful deletions return 204. Treat the printed token as a secret. Never copy the
+private key to the proxy. Remove legacy `uploadToken` and `TG_PROXY_UPLOAD_TOKEN` settings; the old config key is
+rejected and the old environment variable now fails proxy startup.
 
 ### Migrating old yanks
 

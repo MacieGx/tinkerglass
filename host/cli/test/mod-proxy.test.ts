@@ -7,7 +7,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import proxyContract from "../../../contract/mod-proxy.json" with { type: "json" };
-import { readAdminPublicKey, verifyAdminToken } from "../../proxy/src/admin-auth.ts";
+import { CACHE_DELETE_SCOPE, readAdminPublicKey, verifyAdminToken } from "../../proxy/src/admin-auth.ts";
 import { modProxy } from "../src/proxy-dev.ts";
 import { setProxyEnv } from "../src/web.ts";
 
@@ -38,7 +38,17 @@ test("tg mod proxy token creates a one-hour Ed25519 JWT", () => {
     const response = JSON.parse(result.stdout) as { token: string; expiresIn: number; scope: string };
     assert.equal(response.expiresIn, 3600);
     assert.equal(response.scope, "attestations:write");
-    assert.ok(verifyAdminToken(response.token, readAdminPublicKey(publicKey)));
+    const publicKeyObject = readAdminPublicKey(publicKey);
+    assert.ok(verifyAdminToken(response.token, publicKeyObject));
+
+    const deleteOnly = spawnSync(process.execPath, [
+      cli, "mod", "proxy", "token", `--key=${keyPath}`, `--scope=${CACHE_DELETE_SCOPE}`, "--json",
+    ], { encoding: "utf8" });
+    assert.equal(deleteOnly.status, 0, deleteOnly.stderr);
+    const deleteResponse = JSON.parse(deleteOnly.stdout) as { token: string; scope: string };
+    assert.equal(deleteResponse.scope, CACHE_DELETE_SCOPE);
+    assert.ok(verifyAdminToken(deleteResponse.token, publicKeyObject, Date.now(), CACHE_DELETE_SCOPE));
+    assert.ok(!verifyAdminToken(deleteResponse.token, publicKeyObject));
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

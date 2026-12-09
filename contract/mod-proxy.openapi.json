@@ -9,7 +9,7 @@
   "info": {
     "title": "Tinkerglass mod proxy",
     "version": "2.0.0",
-    "description": "Caches standalone releases from github.com repositories with the exact tinkerglass-mod topic. Topic admission is checked before upstream release fetches, not on offline cache hits; it is not publisher verification. Catalog and archive access have no client authentication, including cached private releases accessible to configured GitHub tokens. Only attestation uploads require an Ed25519 JWT bearer token. Announcements and archive requests requiring upstream resolution or repair count once toward a per-IP fixed-window limit (default 5/minute); cache-only reads, catalog and attestation reads, health and OPTIONS are exempt. Retry-After reports seconds. CF-Connecting-IP is trusted only from explicitly configured socket peers; X-Forwarded-For is ignored. All responses allow origin * and expose content-length, etag, x-mod-tag, x-mod-sha256, x-mod-release-id, x-mod-asset-id and retry-after. OPTIONS returns 204 anywhere under the configured prefix, allowing GET, HEAD, POST, OPTIONS and request headers accept, content-type, authorization, if-none-match. Unsupported methods return 405; malformed paths return 400, unknown routes 404 and unexpected failures 500. Errors use the Error schema. Successful metadata GET/HEAD responses use Cache-Control: public, max-age=0, s-maxage=60, must-revalidate. Health, errors, announcements, uploads and preflight use Cache-Control: no-store. Archive digests detect corruption, not publisher identity. Attestations are checked for structure and matching subject digest, not signatures or publisher identity."
+    "description": "Caches standalone releases from github.com repositories with the exact tinkerglass-mod topic. Topic admission is checked before upstream release fetches, not on offline cache hits; it is not publisher verification. Catalog and archive access have no client authentication, including cached private releases accessible to configured GitHub tokens. Attestation uploads require an Ed25519 JWT bearer token with scope attestations:write; cache deletion requires scope cache:delete. Announcements and archive requests requiring upstream resolution or repair count once toward a per-IP fixed-window limit (default 5/minute); cache-only reads, catalog and attestation reads, health and OPTIONS are exempt. Retry-After reports seconds. CF-Connecting-IP is trusted only from explicitly configured socket peers; X-Forwarded-For is ignored. All responses allow origin * and expose content-length, etag, x-mod-tag, x-mod-sha256, x-mod-release-id, x-mod-asset-id and retry-after. OPTIONS returns 204 anywhere under the configured prefix, allowing GET, HEAD, POST, DELETE, OPTIONS and request headers accept, content-type, authorization, if-none-match. Unsupported methods return 405; malformed paths return 400, unknown routes 404 and unexpected failures 500. Errors use the Error schema. Successful metadata GET/HEAD responses use Cache-Control: public, max-age=0, s-maxage=60, must-revalidate. Health, errors, announcements, uploads, deletions and preflight use Cache-Control: no-store. Archive digests detect corruption, not publisher identity. Attestations are checked for structure and matching subject digest, not signatures or publisher identity."
   },
   "servers": [
     { "url": "/", "description": "Replace with the deployment URL, including any configured path prefix." }
@@ -84,6 +84,18 @@
         "responses": {
           "200": { "$ref": "#/components/responses/CachedRepo" },
           "400": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      },
+      "delete": {
+        "operationId": "deleteRepo",
+        "summary": "Delete a cached repository",
+        "description": "Deletes the repository and all releases. Removes blobs, bundles and lookup status only when no cached variant still references their digest.",
+        "security": [{ "AdminJWT": [] }],
+        "responses": {
+          "204": { "$ref": "#/components/responses/Deleted" },
+          "401": { "$ref": "#/components/responses/Error" },
           "404": { "$ref": "#/components/responses/Error" },
           "default": { "$ref": "#/components/responses/Error" }
         }
@@ -194,6 +206,18 @@
           "default": { "$ref": "#/components/responses/Error" }
         }
       },
+      "delete": {
+        "operationId": "deleteRelease",
+        "summary": "Delete a cached release",
+        "description": "Deletes all mods and variants in the release. Removes blobs, bundles and lookup status only when no cached variant still references their digest.",
+        "security": [{ "AdminJWT": [] }],
+        "responses": {
+          "204": { "$ref": "#/components/responses/Deleted" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      },
       "options": {
         "operationId": "optionsRelease",
         "responses": { "204": { "$ref": "#/components/responses/Preflight" } }
@@ -253,6 +277,31 @@
       },
       "options": {
         "operationId": "optionsModDownloads",
+        "responses": { "204": { "$ref": "#/components/responses/Preflight" } }
+      }
+    },
+    "/repos/{host}/{owner}/{repo}/-/releases/{tag}/mods/{modId}": {
+      "parameters": [
+        { "$ref": "#/components/parameters/Host" },
+        { "$ref": "#/components/parameters/Owner" },
+        { "$ref": "#/components/parameters/Repo" },
+        { "$ref": "#/components/parameters/Tag" },
+        { "$ref": "#/components/parameters/ModId" }
+      ],
+      "delete": {
+        "operationId": "deleteReleaseMod",
+        "summary": "Delete a cached mod from a release",
+        "description": "Deletes all cached variants for this mod and release. Removes blobs, bundles and lookup status only when no cached variant still references their digest.",
+        "security": [{ "AdminJWT": [] }],
+        "responses": {
+          "204": { "$ref": "#/components/responses/Deleted" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      },
+      "options": {
+        "operationId": "optionsReleaseMod",
         "responses": { "204": { "$ref": "#/components/responses/Preflight" } }
       }
     },
@@ -372,6 +421,32 @@
         "responses": { "204": { "$ref": "#/components/responses/Preflight" } }
       }
     },
+    "/repos/{host}/{owner}/{repo}/-/releases/{tag}/mods/{modId}/variants/{sha256}": {
+      "parameters": [
+        { "$ref": "#/components/parameters/Host" },
+        { "$ref": "#/components/parameters/Owner" },
+        { "$ref": "#/components/parameters/Repo" },
+        { "$ref": "#/components/parameters/Tag" },
+        { "$ref": "#/components/parameters/ModId" },
+        { "name": "sha256", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/Digest" } }
+      ],
+      "delete": {
+        "operationId": "deleteVariant",
+        "summary": "Delete a cached variant",
+        "description": "Deletes this variant. Removes its blob, bundles and lookup status only when no cached variant still references the digest.",
+        "security": [{ "AdminJWT": [] }],
+        "responses": {
+          "204": { "$ref": "#/components/responses/Deleted" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      },
+      "options": {
+        "operationId": "optionsVariant",
+        "responses": { "204": { "$ref": "#/components/responses/Preflight" } }
+      }
+    },
     "/repos/{host}/{owner}/{repo}/-/releases/{tag}/mods/{modId}/variants/{sha256}/attestations": {
       "parameters": [
         { "$ref": "#/components/parameters/Host" },
@@ -430,6 +505,18 @@
           "default": { "$ref": "#/components/responses/Error" }
         }
       },
+      "delete": {
+        "operationId": "deleteAttestations",
+        "summary": "Delete cached attestations for a digest",
+        "description": "Removes every stored bundle and the last GitHub lookup status for the digest. The collection is shared across variants with the same digest; the addressed variant must be cached.",
+        "security": [{ "AdminJWT": [] }],
+        "responses": {
+          "204": { "$ref": "#/components/responses/Deleted" },
+          "401": { "$ref": "#/components/responses/Error" },
+          "404": { "$ref": "#/components/responses/Error" },
+          "default": { "$ref": "#/components/responses/Error" }
+        }
+      },
       "options": {
         "operationId": "optionsAttestations",
         "responses": { "204": { "$ref": "#/components/responses/Preflight" } }
@@ -442,7 +529,7 @@
         "type": "http",
         "scheme": "bearer",
         "bearerFormat": "JWT",
-        "description": "Ed25519 JWT; attestation uploads require scope attestations:write."
+        "description": "Ed25519 JWT; attestation uploads require scope attestations:write and cache deletion requires scope cache:delete."
       }
     },
     "parameters": {
@@ -462,6 +549,9 @@
       "AssetId": { "schema": { "type": "integer", "minimum": 1 } }
     },
     "responses": {
+      "Deleted": {
+        "description": "Cache entry deleted; no response body."
+      },
       "Error": {
         "description": "Request failed; error contains an actionable explanation. HEAD responses have no body.",
         "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
@@ -516,7 +606,7 @@
         "headers": {
           "Cache-Control": { "schema": { "const": "no-store" } },
           "Access-Control-Allow-Origin": { "schema": { "const": "*" } },
-          "Access-Control-Allow-Methods": { "schema": { "const": "GET, HEAD, POST, OPTIONS" } },
+          "Access-Control-Allow-Methods": { "schema": { "const": "GET, HEAD, POST, DELETE, OPTIONS" } },
           "Access-Control-Allow-Headers": { "schema": { "const": "accept, content-type, authorization, if-none-match" } }
         }
       }

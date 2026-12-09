@@ -9,7 +9,9 @@ import { defaultDir, parseConfig, readConfigFile, type ProxyConfig } from "./con
 import { GITHUB_HOST, makeForge, type Forge, type ForgeAsset, type ForgeRelease } from "./forge.ts";
 import { ProxyError } from "./http.ts";
 import { RateLimitError, RateLimiter } from "./rate-limit.ts";
-import { readAdminPublicKey, verifyAdminToken } from "./admin-auth.ts";
+import {
+  ATTESTATIONS_WRITE_SCOPE, CACHE_DELETE_SCOPE, readAdminPublicKey, verifyAdminToken, type AdminTokenScope,
+} from "./admin-auth.ts";
 import { sha256, Store, type ReleaseRow } from "./store.ts";
 
 export interface ProxyOptions {
@@ -52,6 +54,10 @@ function jsonResponse(status: number, body: unknown, headers: Record<string, str
   return new Response(JSON.stringify(body), {
     status, headers: { "content-type": "application/json", "cache-control": "no-store", ...headers },
   });
+}
+
+function deletedResponse(): Response {
+  return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
 }
 
 const METADATA_CACHE_CONTROL = "public, max-age=0, s-maxage=60, must-revalidate";
@@ -289,8 +295,9 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
     };
   }
 
-  const bearer = (request: Request) =>
-    verifyAdminToken(/^Bearer ([^\s]+)$/i.exec(request.headers.get("authorization") ?? "")?.[1], adminPublicKey, now());
+  const bearer = (request: Request, scope: AdminTokenScope) =>
+    verifyAdminToken(/^Bearer ([^\s]+)$/i.exec(request.headers.get("authorization") ?? "")?.[1],
+      adminPublicKey, now(), scope);
 
   function allow(request: Request, methods: string[]) {
     if (!methods.includes(request.method)) throw new ProxyError(405, "method not allowed");
@@ -342,6 +349,14 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
     if (dash >= 0) {
       const tail = rest.slice(dash + 1);
       if (tail.length === 2 && tail[0] === "releases") {
+        if (request.method === "DELETE") {
+          if (adminPublicKey === undefined) throw new ProxyError(404, "admin operations are disabled");
+          if (!bearer(request, CACHE_DELETE_SCOPE)) throw new ProxyError(401, "invalid admin token");
+          const tag = checkTag(tail[1]);
+          const ref = makeRef(host, rest.slice(0, dash));
+          if (!store.deleteRelease(ref.key, tag)) throw new ProxyError(404, "release not found");
+          return deletedResponse();
+        }
         allow(request, ["POST"]);
         const tag = checkTag(tail[1]);
         const ref = makeRef(host, rest.slice(0, dash));
@@ -349,6 +364,27 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
         const rows = await resolve(ref, tag, true, beforeUpstream);
         for (const digest of new Set(rows.map((row) => row.sha256))) await lookup(ref, digest);
         return jsonResponse(200, view(ref.key));
+      }
+      if (tail.length === 4 && tail[0] === "releases" && tail[2] === "mods") {
+        allow(request, ["DELETE"]);
+        const tag = checkTag(tail[1]);
+        if (!MOD_ID.test(tail[3])) throw new ProxyError(400, "invalid mod id");
+        const ref = makeRef(host, rest.slice(0, dash));
+        if (adminPublicKey === undefined) throw new ProxyError(404, "admin operations are disabled");
+        if (!bearer(request, CACHE_DELETE_SCOPE)) throw new ProxyError(401, "invalid admin token");
+        if (!store.deleteMod(ref.key, tag, tail[3])) throw new ProxyError(404, "mod not found");
+        return deletedResponse();
+      }
+      if (tail.length === 6 && tail[0] === "releases" && tail[2] === "mods" && tail[4] === "variants") {
+        allow(request, ["DELETE"]);
+        const tag = checkTag(tail[1]);
+        if (!MOD_ID.test(tail[3]) || !DIGEST.test(tail[5]))
+          throw new ProxyError(400, "invalid mod id or digest");
+        const ref = makeRef(host, rest.slice(0, dash));
+        if (adminPublicKey === undefined) throw new ProxyError(404, "admin operations are disabled");
+        if (!bearer(request, CACHE_DELETE_SCOPE)) throw new ProxyError(401, "invalid admin token");
+        if (!store.deleteVariant(ref.key, tag, tail[3], tail[5])) throw new ProxyError(404, "mod variant not found");
+        return deletedResponse();
       }
       if (tail.length === 1 && tail[0] === "stars") {
         allow(request, ["GET"]);
@@ -396,6 +432,12 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
       return metadataResponse({ variants });
     }
     const ref = makeRef(host, rest);
+    if (request.method === "DELETE") {
+      if (adminPublicKey === undefined) throw new ProxyError(404, "admin operations are disabled");
+      if (!bearer(request, CACHE_DELETE_SCOPE)) throw new ProxyError(401, "invalid admin token");
+      if (!store.deleteRepo(ref.key)) throw new ProxyError(404, "repository not found");
+      return deletedResponse();
+    }
     allow(request, ["GET"]);
     const v = view(ref.key);
     if (!v) throw new ProxyError(404, "mod not found");
@@ -403,15 +445,21 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
   }
 
   async function attestationRoute(request: Request, ref: Ref, tag: string, modId: string, digest: string): Promise<Response> {
-    allow(request, ["GET", "POST"]);
+    allow(request, ["GET", "POST", "DELETE"]);
     checkTag(tag);
     if (!MOD_ID.test(modId) || !DIGEST.test(digest)) throw new ProxyError(400, "invalid mod id or digest");
-    if (request.method === "POST") {
-      if (config.adminPublicKey === undefined) throw new ProxyError(404, "uploads are disabled");
-      if (!bearer(request)) throw new ProxyError(401, "invalid admin token");
+    if (request.method === "POST" || request.method === "DELETE") {
+      if (config.adminPublicKey === undefined)
+        throw new ProxyError(404, request.method === "POST" ? "uploads are disabled" : "admin operations are disabled");
+      const scope = request.method === "POST" ? ATTESTATIONS_WRITE_SCOPE : CACHE_DELETE_SCOPE;
+      if (!bearer(request, scope)) throw new ProxyError(401, "invalid admin token");
     }
     if (!store.release(ref.key, tag).some((row) => row.mod_id === modId && row.sha256 === digest))
       throw new ProxyError(404, "mod variant not found");
+    if (request.method === "DELETE") {
+      store.deleteAttestations(digest);
+      return deletedResponse();
+    }
     if (request.method === "GET") {
       const params = new URL(request.url).searchParams;
       const after = params.has("after") ? params.get("after")! : undefined;
@@ -469,7 +517,7 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
 
   const CORS = {
     "access-control-allow-origin": "*",
-    "access-control-allow-methods": "GET, HEAD, POST, OPTIONS",
+    "access-control-allow-methods": "GET, HEAD, POST, DELETE, OPTIONS",
     "access-control-allow-headers": "accept, content-type, authorization, if-none-match",
     "access-control-expose-headers": "content-length, etag, x-mod-tag, x-mod-sha256, x-mod-release-id, x-mod-asset-id, retry-after",
   };

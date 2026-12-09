@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { generateKeyPairSync, sign } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,7 +13,8 @@ import { sha256Hex } from "../../core/src/bundle.ts";
 import { validateManifest } from "../../core/src/mod/manifest.ts";
 import { readModRelease, writeModRelease, type ModReleaseMeta } from "../../core/src/mod/release.ts";
 import { parseConfig } from "../src/config.ts";
-import { createAdminToken, readAdminPublicKey, verifyAdminToken } from "../src/admin-auth.ts";
+import { bundleId } from "../src/attest.ts";
+import { CACHE_DELETE_SCOPE, createAdminToken, readAdminPublicKey, verifyAdminToken } from "../src/admin-auth.ts";
 import { createProxy, type ProxyOptions } from "../src/proxy.ts";
 import { RateLimiter } from "../src/rate-limit.ts";
 import { serveProxy } from "../src/server.ts";
@@ -25,6 +26,7 @@ const adminKeys = generateKeyPairSync("ed25519");
 const ADMIN_PUBLIC_KEY = adminKeys.publicKey.export({ type: "spki", format: "pem" }).toString();
 const ADMIN_PRIVATE_KEY = adminKeys.privateKey.export({ type: "pkcs8", format: "pem" }).toString();
 const ADMIN_TOKEN = createAdminToken(ADMIN_PRIVATE_KEY, 1_000_000);
+const DELETE_TOKEN = createAdminToken(ADMIN_PRIVATE_KEY, 1_000_000, undefined, [CACHE_DELETE_SCOPE]);
 function signClaims(claims: object) {
   const header = Buffer.from(JSON.stringify({ alg: "EdDSA", typ: "JWT" })).toString("base64url");
   const payload = Buffer.from(JSON.stringify(claims)).toString("base64url");
@@ -40,9 +42,33 @@ test("metadata cache policy matches the OpenAPI contract", () => {
   assert.equal(proxyOpenApi.components.headers.MetadataCacheControl.schema.const, METADATA_CACHE_CONTROL);
 });
 
+test("cache DELETE routes document admin JWT protection", () => {
+  const paths = [
+    "/repos/{host}/{owner}/{repo}",
+    "/repos/{host}/{owner}/{repo}/-/releases/{tag}",
+    "/repos/{host}/{owner}/{repo}/-/releases/{tag}/mods/{modId}",
+    "/repos/{host}/{owner}/{repo}/-/releases/{tag}/mods/{modId}/variants/{sha256}",
+    "/repos/{host}/{owner}/{repo}/-/releases/{tag}/mods/{modId}/variants/{sha256}/attestations",
+  ] as const;
+  for (const path of paths) {
+    const operation = proxyOpenApi.paths[path].delete;
+    assert.deepEqual(operation.security, [{ AdminJWT: [] }], path);
+    assert.ok(operation.responses["204"], path);
+  }
+  assert.equal(proxyOpenApi.components.responses.Preflight.headers["Access-Control-Allow-Methods"].schema.const,
+    "GET, HEAD, POST, DELETE, OPTIONS");
+});
+
 test("admin JWTs require valid Ed25519 signatures, scope and lifetime", () => {
   const publicKey = readAdminPublicKey(ADMIN_PUBLIC_KEY);
   assert.ok(verifyAdminToken(ADMIN_TOKEN, publicKey, 1_000_000));
+  assert.ok(!verifyAdminToken(ADMIN_TOKEN, publicKey, 1_000_000, CACHE_DELETE_SCOPE));
+  assert.ok(verifyAdminToken(DELETE_TOKEN, publicKey, 1_000_000, CACHE_DELETE_SCOPE));
+  assert.ok(!verifyAdminToken(DELETE_TOKEN, publicKey, 1_000_000));
+  const multiScopeToken = createAdminToken(ADMIN_PRIVATE_KEY, 1_000_000, undefined,
+    ["attestations:write", CACHE_DELETE_SCOPE]);
+  assert.ok(verifyAdminToken(multiScopeToken, publicKey, 1_000_000));
+  assert.ok(verifyAdminToken(multiScopeToken, publicKey, 1_000_000, CACHE_DELETE_SCOPE));
   const tampered = `${ADMIN_TOKEN.slice(0, -1)}${ADMIN_TOKEN.endsWith("A") ? "B" : "A"}`;
   assert.ok(!verifyAdminToken(tampered, publicKey, 1_000_000));
   assert.ok(!verifyAdminToken(signClaims({
@@ -638,6 +664,69 @@ test("shared digest permits attestation upload while any owning variant is not y
     assert.equal((await h.call(attestations(digest), { method: "HEAD" })).status, 405);
     assert.equal((await h.call(attestations(digest), { method: "OPTIONS" })).status, 204);
     assert.equal(h.gh.calls.length, before);
+  } finally { await h.done(); }
+});
+
+test("JWT-protected deletes cascade and retain digest data while shared", async () => {
+  const first = await archive("1.0.0");
+  const second = await archive("2.0.0");
+  const third = await archive("3.0.0");
+  const digest1 = await sha256Hex(first);
+  const digest2 = await sha256Hex(second);
+  const digest3 = await sha256Hex(third);
+  const otherRepo = "/repos/github.com/other/repo";
+  const h = await harness({
+    "owner/any-name": [
+      { tag: "v1.0.0", id: 1, assetId: 11, zip: first },
+      { tag: "v2.0.0", id: 2, assetId: 12, zip: second },
+      { tag: "v3.0.0", id: 3, assetId: 13, zip: third },
+    ],
+    "other/repo": [{ tag: "v1.0.0", id: 4, assetId: 14, zip: first }],
+  }, { config: { adminPublicKey: ADMIN_PUBLIC_KEY } });
+  const auth = { authorization: `Bearer ${DELETE_TOKEN}` };
+  const del = (path: string) => h.call(path, { method: "DELETE", headers: auth });
+  const blob = (digest: string) => join(h.dir, "sha256", digest);
+  const bundleFile = join(h.dir, "bundles", bundleId(bundle(digest1)));
+  try {
+    for (const [repo, tag] of [
+      [REPO, "v1.0.0"], [REPO, "v2.0.0"], [REPO, "v3.0.0"], [otherRepo, "v1.0.0"],
+    ]) assert.equal((await h.call(`${repo}/-/releases/${tag}`, { method: "POST" })).status, 200);
+    assert.equal((await h.call(attestations(digest1), {
+      method: "POST", headers: { authorization: `Bearer ${ADMIN_TOKEN}` }, body: JSON.stringify(bundle(digest1)),
+    })).status, 200);
+    assert.ok(existsSync(blob(digest1)));
+    assert.ok(existsSync(bundleFile));
+
+    assert.equal((await h.call(REPO, { method: "DELETE", headers: { authorization: `Bearer ${ADMIN_TOKEN}` } })).status, 401);
+    const clear = await del(attestations(digest1));
+    assert.equal(clear.status, 204);
+    assert.equal(clear.body, null);
+    assert.equal(clear.headers.get("cache-control"), "no-store");
+    assert.equal(clear.headers.get("access-control-allow-methods"), "GET, HEAD, POST, DELETE, OPTIONS");
+    const cleared = await (await h.call(attestations(digest1))).json() as { bundles: unknown[]; github: unknown };
+    assert.deepEqual(cleared, { sha256: digest1, bundles: [], github: null });
+    assert.ok(!existsSync(bundleFile));
+
+    assert.equal((await h.call(attestations(digest1), {
+      method: "POST", headers: { authorization: `Bearer ${ADMIN_TOKEN}` }, body: JSON.stringify(bundle(digest1)),
+    })).status, 200);
+    assert.equal((await del(`${REPO}/-/releases/v1.0.0/mods/alpha/variants/${digest1}`)).status, 204);
+    assert.ok(existsSync(blob(digest1)), "other repository still owns the digest");
+    assert.ok(existsSync(bundleFile), "shared digest still owns its bundle");
+
+    assert.equal((await del(`${REPO}/-/releases/v2.0.0/mods/alpha`)).status, 204);
+    assert.ok(!existsSync(blob(digest2)));
+    assert.equal((await del(`${REPO}/-/releases/v3.0.0`)).status, 204);
+    assert.ok(!existsSync(blob(digest3)));
+    assert.equal((await del(REPO)).status, 204);
+    assert.equal((await h.call(REPO)).status, 404);
+    assert.ok(existsSync(blob(digest1)), "other repository still owns the digest");
+
+    assert.equal((await del(otherRepo)).status, 204);
+    assert.ok(!existsSync(blob(digest1)));
+    assert.ok(!existsSync(bundleFile));
+    assert.equal((await del(otherRepo)).status, 404);
+    assert.equal((await del(attestations(digest1))).status, 404);
   } finally { await h.done(); }
 });
 

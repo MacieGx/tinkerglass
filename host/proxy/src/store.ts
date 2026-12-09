@@ -138,6 +138,85 @@ export class Store {
       .run(row.mod, row.tag, row.mod_id, row.sha256);
   }
 
+  deleteRepo(key: string): boolean {
+    return this.deleteCached("mod = ?", [key], key);
+  }
+  deleteRelease(key: string, tag: string): boolean {
+    return this.deleteCached("mod = ? AND tag = ?", [key, tag]);
+  }
+  deleteMod(key: string, tag: string, modId: string): boolean {
+    return this.deleteCached("mod = ? AND tag = ? AND mod_id = ?", [key, tag, modId]);
+  }
+  deleteVariant(key: string, tag: string, modId: string, digest: string): boolean {
+    return this.deleteCached("mod = ? AND tag = ? AND mod_id = ? AND sha256 = ?", [key, tag, modId, digest]);
+  }
+  deleteAttestations(digest: string) {
+    this.db.exec("BEGIN IMMEDIATE");
+    let ids: string[];
+    try {
+      ids = this.bundleIds(digest);
+      this.db.prepare("DELETE FROM bundles WHERE digest = ?").run(digest);
+      this.db.prepare("DELETE FROM checks WHERE digest = ?").run(digest);
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+    this.removeUnreferencedBundles(ids);
+  }
+
+  private deleteCached(where: string, values: (string | number)[], repoKey?: string): boolean {
+    this.db.exec("BEGIN IMMEDIATE");
+    let digests: string[];
+    try {
+      const rows = this.db.prepare(`SELECT sha256 FROM releases WHERE ${where}`).all(...values) as unknown as
+        { sha256: string }[];
+      const repoExists = repoKey !== undefined &&
+        this.db.prepare("SELECT 1 FROM mods WHERE key = ?").get(repoKey) !== undefined;
+      if (!rows.length && !repoExists) {
+        this.db.exec("ROLLBACK");
+        return false;
+      }
+      this.db.prepare(`DELETE FROM releases WHERE ${where}`).run(...values);
+      if (repoKey !== undefined) this.db.prepare("DELETE FROM mods WHERE key = ?").run(repoKey);
+      this.db.exec("COMMIT");
+      digests = [...new Set(rows.map((row) => row.sha256))];
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+    for (const digest of digests) this.removeDigestIfUnreferenced(digest);
+    return true;
+  }
+
+  private removeDigestIfUnreferenced(digest: string) {
+    this.db.exec("BEGIN IMMEDIATE");
+    let ids: string[];
+    try {
+      if (this.db.prepare("SELECT 1 FROM releases WHERE sha256 = ? LIMIT 1").get(digest)) {
+        this.db.exec("ROLLBACK");
+        return;
+      }
+      ids = this.bundleIds(digest);
+      this.db.prepare("DELETE FROM bundles WHERE digest = ?").run(digest);
+      this.db.prepare("DELETE FROM checks WHERE digest = ?").run(digest);
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+    this.verifiedBlobs.delete(digest);
+    rmSync(join(this.dir, "sha256", digest), { force: true });
+    this.removeUnreferencedBundles(ids);
+  }
+
+  private removeUnreferencedBundles(ids: string[]) {
+    for (const id of ids) {
+      if (!this.db.prepare("SELECT 1 FROM bundles WHERE id = ? LIMIT 1").get(id))
+        rmSync(join(this.dir, "bundles", id), { force: true });
+    }
+  }
+
   bundleIds(digest: string): string[] {
     return (this.db.prepare("SELECT id FROM bundles WHERE digest = ? ORDER BY id").all(digest) as unknown as { id: string }[]).map((r) => r.id);
   }
