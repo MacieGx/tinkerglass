@@ -65,6 +65,8 @@ Announcements require a tag in the release path; the former `POST /repos/<forge>
 | `DELETE /repos/<forge>/<path>/-/releases/<tag>/mods/<mod-id>` | delete mod and variants from release (needs `cache:delete`) |
 | `GET\|HEAD /repos/<forge>/<path>/-/releases/<tag>/mods/<mod-id>/variants` | `{ variants: Variant[] }` |
 | `DELETE /repos/<forge>/<path>/-/releases/<tag>/mods/<mod-id>/variants/<sha256>` | delete variant (needs `cache:delete`) |
+| `POST /repos/<forge>/<path>/-/releases/<tag>/mods/<mod-id>/variants/<sha256>/yank` | set or update variant yank (needs `yanks:write`) |
+| `DELETE /repos/<forge>/<path>/-/releases/<tag>/mods/<mod-id>/variants/<sha256>/yank` | clear variant yank (needs `yanks:write`) |
 | `GET\|HEAD /repos/<forge>/<path>/-/releases/<tag>/mods/<mod-id>/variants/<sha256>/archive` | the selected zip |
 | `GET /repos/<forge>/<path>/-/releases/<tag>/mods/<mod-id>/variants/<sha256>/attestations` | stored bundles for a cached variant |
 | `POST /repos/<forge>/<path>/-/releases/<tag>/mods/<mod-id>/variants/<sha256>/attestations` | add bundles (needs admin JWT) |
@@ -87,8 +89,8 @@ proxies; they are not total client downloads.
 | Status | Cause |
 |---|---|
 | 400 | bad path, tag or body; nested owner; `/` inside a decoded segment |
-| 401 | upload or deletion without a valid token or required scope |
-| 404 | unsupported host; unknown repository, release, mod or digest; uploads or deletion disabled |
+| 401 | upload, deletion or yank change without a valid token or required scope |
+| 404 | unsupported host; unknown repository, release, mod or digest; admin operations disabled |
 | 405 | method not allowed |
 | 410 | yanked |
 | 413 | archive, upload or attestation bundle over the limit |
@@ -160,7 +162,7 @@ the proxy does not select variants or verify that the requesting device is compa
 ### CDN
 
 Successful metadata GET/HEAD responses are eligible for shared caching for 60 seconds. Repository, release, mod and
-variant listings can change when releases are added or yank configuration changes; stars, downloads and attestations
+variant listings can change when releases are added or yanks change through the admin API; stars, downloads and attestations
 also change. A CDN can therefore serve these values up to 60 seconds stale. Health, errors, announcements, uploads and
 preflights remain `no-store`. Metadata responses have no ETags; expiration triggers a full origin response.
 
@@ -189,21 +191,21 @@ The API is `https://api.github.com`. Authentication uses `Authorization: Bearer`
 
 ## Configuration
 
-A JSON object read once at startup. Unknown keys are rejected; all keys are optional.
+A JSON object read once at startup. Unknown keys are rejected; all keys are optional. Yank state is stored in the cache
+database per variant and changed through the admin API; `yanked` is not a configuration key.
 
 | Key | Default |
 |---|---|
-| `yanked` | `[]`; entries `{ source, tag, modId, sha256, reason? }` yank one exact variant |
 | `refreshSeconds` | 3600; integer from 0 to 2147483 seconds between star refreshes, 0 turns the refresh off |
 | `maxArchiveBytes` | `device.limits.ram_bytes` (also the maximum) |
-| `adminPublicKey` | unset disables uploads (404); Ed25519 public key PEM; `TG_PROXY_ADMIN_PUBLIC_KEY` also works |
+| `adminPublicKey` | unset disables uploads, cache deletes and yank changes (404); Ed25519 public key PEM; `TG_PROXY_ADMIN_PUBLIC_KEY` also works |
 | `requestsPerMinute` | 5; positive integer, per client IP |
 | `trustedProxies` | `[]`; exact IP addresses allowed to supply `CF-Connecting-IP` |
 
 ### Admin tokens
 
-Attestation uploads and cache deletions require admin authorization. Generate an Ed25519 key pair; keep the private key on the
-operator's machine and configure only the public key on the proxy:
+Attestation uploads, cache deletions and yank changes require admin authorization. Generate an Ed25519 key pair; keep
+the private key on the operator's machine and configure only the public key on the proxy:
 
 ```sh
 umask 077
@@ -215,23 +217,24 @@ Set `adminPublicKey` to the public PEM in the proxy config, or set `TG_PROXY_ADM
 Create a JWT with `./tg mod proxy token --key=admin-private.pem`; tokens expire after one hour by default.
 `--expires-in=<seconds>` can shorten the lifetime (1–3600 seconds). Tokens use issuer and audience
 `tinkerglass-mod-proxy`; default scope is `attestations:write`. Use `--scope=cache:delete` for deletion-only tokens,
-or `--scope=attestations:write,cache:delete` for both permissions. All delete routes use the shared `cache:delete`
-scope. Parent deletions cascade; digest blobs, bundles and lookup status remain while any cached variant references
+or `--scope=yanks:write` for yank changes. Comma-separate multiple scopes, for example
+`--scope=attestations:write,cache:delete,yanks:write`. All delete routes use the shared `cache:delete` scope.
+Yank routes use `yanks:write`; POST sets or updates a reason (optional JSON body `{ "reason": "..." }`, defaults to
+`yanked`) and DELETE clears it. Missing variants or yanks return 404; successful updates return 200 or 204.
+Parent cache deletions cascade; digest blobs, bundles and lookup status remain while any cached variant references
 the digest. Deleting attestations clears every bundle and lookup status for that digest, shared across variants.
-Missing targets return 404; successful deletions return 204. Treat the printed token as a secret. Never copy the
-private key to the proxy. Remove legacy `uploadToken` and `TG_PROXY_UPLOAD_TOKEN` settings; the old config key is
-rejected and the old environment variable now fails proxy startup.
+Treat the printed token as a secret. Never copy the private key to the proxy. Remove legacy `uploadToken` and
+`TG_PROXY_UPLOAD_TOKEN` settings; the old config key is rejected and the old environment variable now fails proxy startup.
 
 ### Migrating old yanks
 
 The archive API and catalog are breaking changes. Existing cache databases migrate automatically, preserving
 download counts and blobs. Back up the cache before upgrading; old proxy versions cannot use the migrated database.
-Old repository-wide and tag-wide yank entries are rejected at startup. Convert them to
-one entry per affected cached variant using each repository's catalog (`releases[].tag` and
-`releases[].mods[modId][].sha256`), retaining the reason. Start a proxy against a copy of the cache with the old
-rules removed to inspect that catalog offline, then update the real configuration before restarting the real proxy.
-Stop the proxy before copying its SQLite database, WAL and blob directories.
-Enumerate uncached releases and variants separately: exact rules do not cover unseen or future variants.
+The `yanked` config key is rejected at startup and existing rules are not imported. Recreate each desired yank
+manually after its variant is cached. Use the repository catalog (`releases[].tag` and
+`releases[].mods[modId][].sha256`) to identify variants. Create a token with `yanks:write`, then POST to the variant's
+`/yank` route with the reason. Old broad rules must be resolved to their intended variants manually. Database v3
+adds a nullable yank reason to each cached variant.
 
 ### Rate limiting and Cloudflare Tunnel
 

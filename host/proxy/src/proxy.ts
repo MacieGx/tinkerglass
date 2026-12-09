@@ -10,7 +10,8 @@ import { GITHUB_HOST, makeForge, type Forge, type ForgeAsset, type ForgeRelease 
 import { ProxyError } from "./http.ts";
 import { RateLimitError, RateLimiter } from "./rate-limit.ts";
 import {
-  ATTESTATIONS_WRITE_SCOPE, CACHE_DELETE_SCOPE, readAdminPublicKey, verifyAdminToken, type AdminTokenScope,
+  ATTESTATIONS_WRITE_SCOPE, CACHE_DELETE_SCOPE, YANKS_WRITE_SCOPE, readAdminPublicKey, verifyAdminToken,
+  type AdminTokenScope,
 } from "./admin-auth.ts";
 import { sha256, Store, type ReleaseRow } from "./store.ts";
 
@@ -39,6 +40,7 @@ export interface Proxy {
 const SEGMENT = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$/;
 const DIGEST = /^[0-9a-f]{64}$/;
 const MOD_ID = /^[a-z][a-z0-9_]{1,31}$/;
+const MAX_YANK_BODY_BYTES = 4096;
 
 interface Ref { host: string; path: string; key: string; url: string; forge: Forge; source: ModSource; }
 
@@ -110,13 +112,6 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
     flights.set(key, promise);
     return promise;
   }
-
-  const yankReason = (url: string, tag: string, modId: string, digest: string): string | undefined => {
-    for (const y of config.yanked)
-      if (y.source === url && stripV(y.tag) === stripV(tag) && y.modId === modId && y.sha256 === digest)
-        return y.reason ?? "yanked";
-    return undefined;
-  };
 
   function makeRef(host: string, segments: string[]): Ref {
     if (host !== GITHUB_HOST) throw new ProxyError(404, `unsupported host ${host}`);
@@ -217,7 +212,7 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
           store.writeBlob(digest, bytes);
           rows.push({
             mod: ref.key, tag: fr.tag, mod_id: manifest.id, release_id: fr.releaseId, asset_id: asset.assetId,
-            sha256: digest, size: bytes.length, manifest: JSON.stringify(manifest), downloads: 0,
+            sha256: digest, size: bytes.length, manifest: JSON.stringify(manifest), downloads: 0, yanked: null,
           });
         }
         fresh = store.addModRelease({ key: ref.key, host: ref.host, url: ref.url }, rows);
@@ -274,10 +269,9 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
         release = { tag: r.tag, releaseId: r.release_id, mods: Object.create(null) };
         releases.set(r.tag, release);
       }
-      const y = yankReason(mod.url, r.tag, r.mod_id, r.sha256);
       (release.mods[r.mod_id] ??= []).push({
         assetId: r.asset_id, sha256: r.sha256, size: r.size, manifest: JSON.parse(r.manifest) as unknown,
-        ...(y ? { yanked: y } : {}),
+        ...(r.yanked !== null ? { yanked: r.yanked } : {}),
       });
     }
     return { url: mod.url, releases: [...releases.values()] };
@@ -309,13 +303,12 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
     checkTag(tag);
     if (!MOD_ID.test(modId) || !DIGEST.test(digest))
       throw new ProxyError(400, "invalid mod id or digest");
-    const early = yankReason(ref.url, tag, modId, digest);
-    if (early) throw new ProxyError(410, `yanked: ${early}`);
-    const rows = await resolve(ref, tag, false, beforeUpstream);
-    const row = rows.find((r) => r.mod_id === modId && r.sha256 === digest);
+    const early = store.variant(ref.key, tag, modId, digest);
+    if (early && early.yanked !== null) throw new ProxyError(410, `yanked: ${early.yanked}`);
+    await resolve(ref, tag, false, beforeUpstream);
+    const row = store.variant(ref.key, tag, modId, digest);
     if (!row) throw new ProxyError(404, "mod variant not found");
-    const yank = yankReason(ref.url, row.tag, modId, digest);
-    if (yank) throw new ProxyError(410, `yanked: ${yank}`);
+    if (row.yanked !== null) throw new ProxyError(410, `yanked: ${row.yanked}`);
     if (row.size > config.maxArchiveBytes) throw new ProxyError(413, "archive exceeds size limit");
     const file = await ensureBlob(ref, row, beforeUpstream);
     let streaming = false;
@@ -403,12 +396,14 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
         return metadataResponse({ downloads: variants.reduce((total, variant) => total + variant.downloads, 0) });
       }
       if (tail.length === 7 && tail[0] === "releases" && tail[2] === "mods" && tail[4] === "variants" &&
-        (tail[6] === "archive" || tail[6] === "attestations")) {
+        (tail[6] === "archive" || tail[6] === "attestations" || tail[6] === "yank")) {
         const ref = makeRef(host, rest.slice(0, dash));
         if (tail[6] === "archive")
           return archive(request, ref, tail[1], tail[3], tail[5], beforeUpstream);
         if (tail[6] === "attestations")
           return attestationRoute(request, ref, tail[1], tail[3], tail[5]);
+        if (tail[6] === "yank")
+          return yankRoute(request, ref, tail[1], tail[3], tail[5]);
       }
       if (tail[0] !== "releases" || !(tail.length === 1 ||
           (tail.length === 3 && tail[2] === "mods") ||
@@ -467,7 +462,7 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
       return metadataResponse(attestationSet(digest, after));
     }
     const owners = store.releasesByDigest(digest, GITHUB_HOST);
-    if (owners.every((o) => yankReason(o.url, o.tag, o.mod_id, o.sha256))) throw new ProxyError(410, "release yanked");
+    if (owners.every((owner) => owner.yanked !== null)) throw new ProxyError(410, "release yanked");
     let body: unknown;
     try { body = JSON.parse(new TextDecoder().decode(await readLimited(request, MAX_BUNDLE_BYTES))); }
     catch (error) { if (error instanceof ProxyError) throw error; throw new ProxyError(400, "body is not JSON"); }
@@ -481,6 +476,38 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
     if (known.size + fresh.length > MAX_BUNDLES) throw new ProxyError(413, "too many attestations");
     if (fresh.length) store.addBundles(digest, fresh);
     return jsonResponse(200, attestationSet(digest));
+  }
+
+  async function yankRoute(request: Request, ref: Ref, tag: string, modId: string, digest: string): Promise<Response> {
+    allow(request, ["POST", "DELETE"]);
+    checkTag(tag);
+    if (!MOD_ID.test(modId) || !DIGEST.test(digest)) throw new ProxyError(400, "invalid mod id or digest");
+    if (adminPublicKey === undefined) throw new ProxyError(404, "admin operations are disabled");
+    if (!bearer(request, YANKS_WRITE_SCOPE)) throw new ProxyError(401, "invalid admin token");
+    if (!store.variant(ref.key, tag, modId, digest)) throw new ProxyError(404, "mod variant not found");
+    if (request.method === "DELETE") {
+      if (!store.deleteYank(ref.key, tag, modId, digest)) throw new ProxyError(404, "yank not found");
+      return deletedResponse();
+    }
+
+    let reason = "yanked";
+    if (request.body) {
+      let body: unknown;
+      try { body = JSON.parse(new TextDecoder().decode(await readLimited(request, MAX_YANK_BODY_BYTES))); }
+      catch (error) {
+        if (error instanceof ProxyError) throw error;
+        throw new ProxyError(400, "yank body is not JSON");
+      }
+      if (!body || typeof body !== "object" || Array.isArray(body))
+        throw new ProxyError(400, "yank body must be an object");
+      const fields = body as Record<string, unknown>;
+      if (Object.keys(fields).some((key) => key !== "reason") ||
+          (fields.reason !== undefined && typeof fields.reason !== "string"))
+        throw new ProxyError(400, "yank body accepts only a string reason");
+      if (typeof fields.reason === "string" && fields.reason) reason = fields.reason;
+    }
+    if (!store.setYank(ref.key, tag, modId, digest, reason)) throw new ProxyError(404, "mod variant not found");
+    return jsonResponse(200, { sha256: digest, yanked: reason });
   }
 
   async function route(request: Request, beforeUpstream: () => void): Promise<Response> {

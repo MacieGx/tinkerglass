@@ -14,7 +14,9 @@ import { validateManifest } from "../../core/src/mod/manifest.ts";
 import { readModRelease, writeModRelease, type ModReleaseMeta } from "../../core/src/mod/release.ts";
 import { parseConfig } from "../src/config.ts";
 import { bundleId } from "../src/attest.ts";
-import { CACHE_DELETE_SCOPE, createAdminToken, readAdminPublicKey, verifyAdminToken } from "../src/admin-auth.ts";
+import {
+  CACHE_DELETE_SCOPE, YANKS_WRITE_SCOPE, createAdminToken, readAdminPublicKey, verifyAdminToken,
+} from "../src/admin-auth.ts";
 import { createProxy, type ProxyOptions } from "../src/proxy.ts";
 import { RateLimiter } from "../src/rate-limit.ts";
 import { serveProxy } from "../src/server.ts";
@@ -27,6 +29,7 @@ const ADMIN_PUBLIC_KEY = adminKeys.publicKey.export({ type: "spki", format: "pem
 const ADMIN_PRIVATE_KEY = adminKeys.privateKey.export({ type: "pkcs8", format: "pem" }).toString();
 const ADMIN_TOKEN = createAdminToken(ADMIN_PRIVATE_KEY, 1_000_000);
 const DELETE_TOKEN = createAdminToken(ADMIN_PRIVATE_KEY, 1_000_000, undefined, [CACHE_DELETE_SCOPE]);
+const YANK_TOKEN = createAdminToken(ADMIN_PRIVATE_KEY, 1_000_000, undefined, [YANKS_WRITE_SCOPE]);
 function signClaims(claims: object) {
   const header = Buffer.from(JSON.stringify({ alg: "EdDSA", typ: "JWT" })).toString("base64url");
   const payload = Buffer.from(JSON.stringify(claims)).toString("base64url");
@@ -49,12 +52,15 @@ test("cache DELETE routes document admin JWT protection", () => {
     "/repos/{host}/{owner}/{repo}/-/releases/{tag}/mods/{modId}",
     "/repos/{host}/{owner}/{repo}/-/releases/{tag}/mods/{modId}/variants/{sha256}",
     "/repos/{host}/{owner}/{repo}/-/releases/{tag}/mods/{modId}/variants/{sha256}/attestations",
+    "/repos/{host}/{owner}/{repo}/-/releases/{tag}/mods/{modId}/variants/{sha256}/yank",
   ] as const;
   for (const path of paths) {
     const operation = proxyOpenApi.paths[path].delete;
     assert.deepEqual(operation.security, [{ AdminJWT: [] }], path);
     assert.ok(operation.responses["204"], path);
   }
+  const yank = proxyOpenApi.paths["/repos/{host}/{owner}/{repo}/-/releases/{tag}/mods/{modId}/variants/{sha256}/yank"];
+  assert.deepEqual(yank.post.security, [{ AdminJWT: [] }]);
   assert.equal(proxyOpenApi.components.responses.Preflight.headers["Access-Control-Allow-Methods"].schema.const,
     "GET, HEAD, POST, DELETE, OPTIONS");
 });
@@ -193,6 +199,8 @@ async function harness(releases: Record<string, Release[]>, extra: Partial<Proxy
 const REPO = "/repos/github.com/owner/any-name";
 const attestations = (digest: string, tag = "v1.0.0", repo = REPO, id = "alpha") =>
   `${repo}/-/releases/${tag}/mods/${id}/variants/${digest}/attestations`;
+const yankRoute = (digest: string, tag = "v1.0.0", repo = REPO, id = "alpha") =>
+  `${repo}/-/releases/${tag}/mods/${id}/variants/${digest}/yank`;
 
 test("announces only explicit tagged releases at the release endpoint", async () => {
   const zip = await archive("1.0.0");
@@ -276,10 +284,9 @@ test("cached stars and mod downloads expose separate statistics including yanked
     { name: "tinkerglass-mod-one.zip", assetId: 11, zip: first },
     { name: "tinkerglass-mod-two.zip", assetId: 12, zip: second },
     { name: "tinkerglass-mod-three.zip", assetId: 13, zip: beta },
-  ] }] });
+  ] }] }, { config: { adminPublicKey: ADMIN_PUBLIC_KEY } });
   const base = `${REPO}/-/releases`;
   const path = (tag: string, id: string) => `${base}/${tag}/mods/${id}/downloads`;
-  let yanked: ReturnType<typeof createProxy> | undefined;
   try {
     (h.gh.state as { stars: unknown }).stars = "invalid";
     assert.equal((await h.call(`${REPO}/-/releases/v1.0.0`, { method: "POST" })).status, 200);
@@ -290,12 +297,12 @@ test("cached stars and mod downloads expose separate statistics including yanked
       assert.equal(response.status, 200);
       await response.arrayBuffer();
     }
-    yanked = h.open({ config: { yanked: [
-      { source: "https://github.com/owner/any-name", tag: "v1.0.0", modId: "alpha", sha256: sha1 },
-    ] } });
+    assert.equal((await h.call(yankRoute(sha1), {
+      method: "POST", headers: { authorization: `Bearer ${YANK_TOKEN}` },
+    })).status, 200);
     const before = h.gh.calls.length;
     h.gh.state.down = true;
-    const call = (path: string, method = "GET") => yanked!.handle(new Request(`${BASE}${path}`, { method }));
+    const call = (path: string, method = "GET") => h.call(path, { method });
     const ajv = new Ajv2020({ strict: false });
     ajv.addSchema({ $id: "proxy", components: proxyOpenApi.components });
     for (const [route, expected, schema] of [
@@ -321,7 +328,7 @@ test("cached stars and mod downloads expose separate statistics including yanked
     for (const route of [path("invalid", "alpha"), path("v1.0.0", "INVALID")])
       assert.equal((await call(route)).status, 400, route);
     assert.equal(h.gh.calls.length, before);
-  } finally { await yanked?.close(); await h.done(); }
+  } finally { await h.done(); }
 });
 
 test("repository mod downloads sum cached releases and variants", async () => {
@@ -340,9 +347,8 @@ test("repository mod downloads sum cached releases and variants", async () => {
       { tag: "v2.0.0", id: 2, assetId: 14, zip: second },
     ],
     "other/repo": [{ tag: "v1.0.0", id: 3, assetId: 15, zip: first }],
-  });
+  }, { config: { adminPublicKey: ADMIN_PUBLIC_KEY } });
   const path = (id: string) => `${REPO}/-/mods/${id}/downloads`;
-  let yanked: ReturnType<typeof createProxy> | undefined;
   try {
     for (const repo of [REPO, "/repos/github.com/other/repo"]) {
       assert.equal((await h.call(`${repo}/-/releases/v1.0.0`, { method: "POST" })).status, 200);
@@ -357,12 +363,12 @@ test("repository mod downloads sum cached releases and variants", async () => {
       assert.equal(response.status, 200);
       await response.arrayBuffer();
     }
-    yanked = h.open({ config: { yanked: [
-      { source: "https://github.com/owner/any-name", tag: "v1.0.0", modId: "alpha", sha256: sha1 },
-    ] } });
+    assert.equal((await h.call(yankRoute(sha1), {
+      method: "POST", headers: { authorization: `Bearer ${YANK_TOKEN}` },
+    })).status, 200);
     const before = h.gh.calls.length;
     h.gh.state.down = true;
-    const call = (route: string, method = "GET") => yanked!.handle(new Request(`${BASE}${route}`, { method }));
+    const call = (route: string, method = "GET") => h.call(route, { method });
     const response = await call(path("alpha"));
     assert.equal(response.status, 200);
     const body: unknown = await response.json();
@@ -380,7 +386,7 @@ test("repository mod downloads sum cached releases and variants", async () => {
     assert.equal((await call(path("alpha"), "POST")).status, 405);
     assert.equal((await call(path("alpha"), "OPTIONS")).status, 204);
     assert.equal(h.gh.calls.length, before);
-  } finally { await yanked?.close(); await h.done(); }
+  } finally { await h.done(); }
 });
 
 test("catalog metadata stays unchanged when downloads and attestations change", async () => {
@@ -428,14 +434,15 @@ test("cached release, mod and variant listings support GET and HEAD without cont
       { name: "tinkerglass-mod-two.zip", assetId: 12, zip: variant },
     ] },
     { tag: "v2.0.0", id: 2, assetId: 13, zip: second },
-  ] }, { config: { yanked: [
-    { source: "https://github.com/owner/any-name", tag: "v1.0.0", modId: "alpha", sha256: digest, reason: "bad" },
-  ] } });
+  ] }, { config: { adminPublicKey: ADMIN_PUBLIC_KEY } });
   const base = `${REPO}/-/releases`;
   try {
     assert.equal((await h.call(`${REPO}/-/releases/v1.0.0`, { method: "POST" })).status, 200);
     assert.equal((await h.call(`${base}/latest/mods`)).status, 400);
     assert.equal((await h.call(`${REPO}/-/releases/v2.0.0`, { method: "POST" })).status, 200);
+    assert.deepEqual(await (await h.call(yankRoute(digest), {
+      method: "POST", headers: { authorization: `Bearer ${YANK_TOKEN}` }, body: JSON.stringify({ reason: "bad" }),
+    })).json(), { sha256: digest, yanked: "bad" });
     const catalog = await (await h.call(REPO)).json() as {
       releases: { tag: string; mods: Record<string, { sha256: string; yanked?: string }[]> }[];
     };
@@ -490,10 +497,7 @@ test("cached release, mod and variant listings support GET and HEAD without cont
       assert.equal(head.body, null);
     }
     assert.equal(h.gh.calls.length, before);
-    const running = await serveProxy({ dir: h.dir, port: 0, refresh: false, env: {}, log: () => {},
-      config: { yanked: [
-        { source: "https://github.com/owner/any-name", tag: "v1.0.0", modId: "alpha", sha256: digest, reason: "bad" },
-      ] } });
+    const running = await serveProxy({ dir: h.dir, port: 0, refresh: false, env: {}, log: () => {} });
     try {
       const get = await fetch(`${running.url}${base}/v1.0.0/mods/alpha/variants`);
       assert.equal(get.status, 200);
@@ -606,12 +610,13 @@ test("archive yanks and blob repair target only the selected variant", async () 
   const h = await harness({ "owner/any-name": [{ tag: "v1.0.0", id: 1, assetId: 11, zip: first, variants: [
     { name: "tinkerglass-mod-one.zip", assetId: 11, zip: first },
     { name: "tinkerglass-mod-two.zip", assetId: 12, zip: second },
-  ] }] }, { config: { adminPublicKey: ADMIN_PUBLIC_KEY, yanked: [
-    { source: "https://github.com/owner/any-name", tag: "v1.0.0", modId: "alpha", sha256: sha1 },
-  ] } });
+  ] }] }, { config: { adminPublicKey: ADMIN_PUBLIC_KEY } });
   const path = (digest: string) => `${REPO}/-/releases/v1.0.0/mods/alpha/variants/${digest}/archive`;
   try {
     assert.equal((await h.call(`${REPO}/-/releases/v1.0.0`, { method: "POST" })).status, 200);
+    assert.equal((await h.call(yankRoute(sha1), {
+      method: "POST", headers: { authorization: `Bearer ${YANK_TOKEN}` },
+    })).status, 200);
     assert.equal((await h.call(path(sha1))).status, 410);
     assert.equal((await h.call(attestations(sha1), { method: "POST",
       headers: { authorization: `Bearer ${ADMIN_TOKEN}` }, body: JSON.stringify(bundle(sha1)) })).status, 410);
@@ -631,11 +636,12 @@ test("shared digest permits attestation upload while any owning variant is not y
   const h = await harness({
     "owner/any-name": [{ tag: "v1.0.0", id: 1, assetId: 11, zip }],
     "other/repo": [{ tag: "v1.0.0", id: 2, assetId: 12, zip }],
-  }, { config: { adminPublicKey: ADMIN_PUBLIC_KEY, yanked: [
-    { source: "https://github.com/owner/any-name", tag: "v1.0.0", modId: "alpha", sha256: digest },
-  ] } });
+  }, { config: { adminPublicKey: ADMIN_PUBLIC_KEY } });
   try {
     assert.equal((await h.call(`${REPO}/-/releases/v1.0.0`, { method: "POST" })).status, 200);
+    assert.equal((await h.call(yankRoute(digest), {
+      method: "POST", headers: { authorization: `Bearer ${YANK_TOKEN}` },
+    })).status, 200);
     assert.equal((await h.call(attestations(digest, "latest"))).status, 400);
     assert.equal((await h.call("/repos/github.com/other/repo/-/releases/v1.0.0", { method: "POST" })).status, 200);
     const before = h.gh.calls.length;
@@ -768,6 +774,7 @@ test("migrates legacy cache metadata and rolls back invalid manifests", async ()
       assert.deepEqual(await (await proxy.handle(new Request(`${BASE}${REPO}/-/stars`))).json(), { stars: 7 });
       assert.equal(Object.hasOwn(listing, "latest"), false);
       assert.equal(Object.hasOwn(listing.releases[0].mods.alpha[0], "downloads"), false);
+      assert.equal(Object.hasOwn(listing.releases[0].mods.alpha[0], "yanked"), false);
       assert.equal(listing.releases[0].mods.alpha[0].sha256, digest);
       const set = await (await proxy.handle(new Request(`${BASE}${attestations(digest)}`))).json() as {
         github: { checkedAt: string; error: string };
@@ -783,7 +790,8 @@ test("migrates legacy cache metadata and rolls back invalid manifests", async ()
         const columns = migrated.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
         assert.ok(!columns.some(({ name }) => name === "first_seen" || name === "last_seen"), table);
       }
-      assert.equal((migrated.prepare("PRAGMA user_version").get() as { user_version: number }).user_version, 2);
+      assert.equal((migrated.prepare("PRAGMA user_version").get() as { user_version: number }).user_version, 3);
+      assert.equal((migrated.prepare("SELECT yanked FROM releases").get() as { yanked: string | null }).yanked, null);
     } finally { migrated.close(); }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
@@ -815,6 +823,8 @@ test("removes timestamps from current proxy databases without losing cached data
         const columns = store.db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
         assert.ok(!columns.some(({ name }) => name === "first_seen" || name === "last_seen"), table);
       }
+      assert.equal((store.db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version, 3);
+      assert.equal(store.release("github.com/a/b", "v1.0.0")[0].yanked, null);
     } finally { store.close(); }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
@@ -1176,7 +1186,6 @@ test("metadata reads and archives use shared-cache policies; errors and writes d
   const h = await harness({ "owner/any-name": [{ tag: "v1.0.0", id: 1, assetId: 11, zip }] },
     { config: { adminPublicKey: ADMIN_PUBLIC_KEY } });
   let running: Awaited<ReturnType<typeof serveProxy>> | undefined;
-  let yanked: ReturnType<typeof createProxy> | undefined;
   try {
     const release = `${REPO}/-/releases/v1.0.0`;
     const archivePath = `${release}/mods/alpha/variants/${digest}/archive`;
@@ -1202,12 +1211,15 @@ test("metadata reads and archives use shared-cache policies; errors and writes d
     const missing = await h.call(archivePath.replace(digest, "a".repeat(64)));
     assert.equal(missing.status, 404);
     assert.equal(missing.headers.get("cache-control"), "no-store");
-    yanked = h.open({ config: { yanked: [
-      { source: "https://github.com/owner/any-name", tag: "v1.0.0", modId: "alpha", sha256: digest },
-    ] } });
-    const gone = await yanked.handle(new Request(`${BASE}${archivePath}`));
+    assert.equal((await h.call(yankRoute(digest), {
+      method: "POST", headers: { authorization: `Bearer ${YANK_TOKEN}` },
+    })).status, 200);
+    const gone = await h.call(archivePath);
     assert.equal(gone.status, 410);
     assert.equal(gone.headers.get("cache-control"), "no-store");
+    assert.equal((await h.call(yankRoute(digest), {
+      method: "DELETE", headers: { authorization: `Bearer ${YANK_TOKEN}` },
+    })).status, 204);
 
     running = await serveProxy({ dir: h.dir, port: 0, refresh: false, env: {}, log: () => {} });
     const url = `${running.url}${archivePath}`;
@@ -1221,7 +1233,7 @@ test("metadata reads and archives use shared-cache policies; errors and writes d
     const head = await fetch(url, { method: "HEAD" });
     assert.equal(head.headers.get("cache-control"), response.headers.get("cache-control"));
     assert.equal(head.headers.get("etag"), response.headers.get("etag"));
-  } finally { await running?.close(); await yanked?.close(); await h.done(); }
+  } finally { await running?.close(); await h.done(); }
 });
 
 test("rejects non-mods and pins release identity", async () => {
@@ -1324,21 +1336,27 @@ test("tagged requests are single-flight; yank; prefix", async () => {
   const zip = await archive("1.0.0");
   const sha256 = await sha256Hex(zip);
   const h = await harness({ "owner/any-name": [{ tag: "v1.0.0", id: 1, assetId: 11, zip }] }, {
-    prefix: "/api", config: { yanked: [{ source: "https://github.com/owner/any-name", tag: "v1.0.0", modId: "alpha", sha256, reason: "bad" }] },
+    prefix: "/api", config: { adminPublicKey: ADMIN_PUBLIC_KEY },
   });
   try {
     assert.equal((await h.call("/repos")).status, 404);
     assert.equal((await h.call("/api/repos/github.com/owner/any-name/-/releases/v1.0.0", { method: "POST" })).status, 200);
+    assert.equal((await h.call(`/api${yankRoute(sha256)}`, {
+      method: "POST", headers: { authorization: `Bearer ${YANK_TOKEN}` }, body: JSON.stringify({ reason: "bad" }),
+    })).status, 200);
     const res = await h.call("/api/repos/github.com/owner/any-name/-/releases/v1.0.0/archive");
     assert.equal(res.status, 410);
     const listed = await (await h.call("/api/repos/github.com/owner/any-name")).json() as { releases: { mods: { alpha: { yanked?: string }[] } }[] };
     assert.equal(listed.releases[0].mods.alpha[0].yanked, "bad");
   } finally { await h.done(); }
   const empty = await harness({ "owner/any-name": [{ tag: "v1.0.0", id: 1, assetId: 11, zip }] }, {
-    config: { yanked: [{ source: "https://github.com/owner/any-name", tag: "v1.0.0", modId: "alpha", sha256, reason: "" }] },
+    config: { adminPublicKey: ADMIN_PUBLIC_KEY },
   });
   try {
     assert.equal((await empty.call(`${REPO}/-/releases/v1.0.0`, { method: "POST" })).status, 200);
+    assert.equal((await empty.call(yankRoute(sha256), {
+      method: "POST", headers: { authorization: `Bearer ${YANK_TOKEN}` }, body: JSON.stringify({ reason: "" }),
+    })).status, 200);
     assert.equal((await empty.call(`${REPO}/-/releases/v1.0.0/archive`)).status, 410);
     assert.equal((await empty.call(`${REPO}/-/releases/v1.0.0/archive`)).status, 410);
     const listed = await (await empty.call(REPO)).json() as { releases: { mods: { alpha: { yanked?: string }[] } }[] };
@@ -1366,11 +1384,15 @@ test("archive yanks reject exact variants before fetching but allow announcement
   const h = await harness({ "owner/any-name": [
     { tag: "v1.0.0", id: 1, assetId: 11, zip: first },
     { tag: "v2.0.0", id: 2, assetId: 12, zip: second },
-  ] }, {
-    config: { yanked: [{ source: "https://github.com/owner/any-name", tag: "v2.0.0",
-      modId: "alpha", sha256: await sha256Hex(second), reason: "bad" }] },
-  });
+  ] }, { config: { adminPublicKey: ADMIN_PUBLIC_KEY } });
+  const secondDigest = await sha256Hex(second);
   try {
+    assert.equal((await h.call(REPO)).status, 404);
+    assert.equal((await h.call(`${REPO}/-/releases/v1.0.0`, { method: "POST" })).status, 200);
+    assert.equal((await h.call(`${REPO}/-/releases/v2.0.0`, { method: "POST" })).status, 200);
+    assert.equal((await h.call(yankRoute(secondDigest, "v2.0.0"), {
+      method: "POST", headers: { authorization: `Bearer ${YANK_TOKEN}` }, body: JSON.stringify({ reason: "bad" }),
+    })).status, 200);
     const reject = async (tag: string) => {
       const before = h.gh.calls.length;
       const response = await h.call(`${REPO}/-/releases/${tag}/archive`);
@@ -1379,23 +1401,76 @@ test("archive yanks reject exact variants before fetching but allow announcement
       assert.equal(h.gh.calls.length, before);
     };
     await reject("v2.0.0");
-    assert.equal((await h.call(REPO)).status, 404);
-    assert.equal((await h.call(`${REPO}/-/releases/v1.0.0`, { method: "POST" })).status, 200);
-    await reject("v2.0.0");
     assert.equal((await h.call(`${REPO}/-/releases/v2.0.0`, { method: "POST" })).status, 200);
     await reject("v2.0.0");
   } finally { await h.done(); }
 });
 
-test("old broad yank rules are rejected rather than silently weakened", async () => {
+test("static yank configuration is rejected", () => {
+  assert.throws(() => parseConfig({ yanked: [] }), /unknown config key yanked/);
+});
+
+test("yank API is scoped, per variant and persistent", async () => {
   const zip = await archive("1.0.0");
-  const h = await harness({ "owner/any-name": [{ tag: "v1.0.0", id: 1, assetId: 11, zip }] });
-  let yanked: ReturnType<typeof createProxy> | undefined;
+  const digest = await sha256Hex(zip);
+  const otherRepo = "/repos/github.com/other/repo";
+  const h = await harness({
+    "owner/any-name": [{ tag: "v1.0.0", id: 1, assetId: 11, zip }],
+    "other/repo": [{ tag: "v1.0.0", id: 2, assetId: 12, zip }],
+  }, { config: { adminPublicKey: ADMIN_PUBLIC_KEY } });
+  let reopened: ReturnType<typeof createProxy> | undefined;
+  let disabled: ReturnType<typeof createProxy> | undefined;
+  const invoke = (proxy: ReturnType<typeof createProxy>, path: string, init?: RequestInit) =>
+    proxy.handle(new Request(`${BASE}${path}`, init));
+  const view = async (proxy: ReturnType<typeof createProxy>, repo: string) =>
+    await (await invoke(proxy, repo)).json() as {
+      releases: { mods: { alpha: { yanked?: string }[] } }[];
+    };
   try {
-    assert.equal((await h.call(`${REPO}/-/releases/v1.0.0`, { method: "POST" })).status, 200);
-    assert.throws(() => h.open({ config: { yanked: [{ source: "https://github.com/owner/any-name", reason: "bad" }] } }),
-      /migrate old repository\/tag yanks/);
-  } finally { await yanked?.close(); await h.done(); }
+    for (const repo of [REPO, otherRepo])
+      assert.equal((await h.call(`${repo}/-/releases/v1.0.0`, { method: "POST" })).status, 200);
+    const path = yankRoute(digest);
+    assert.equal((await h.call(path, {
+      method: "POST", headers: { authorization: `Bearer ${ADMIN_TOKEN}` }, body: JSON.stringify({ reason: "unsafe" }),
+    })).status, 401);
+    assert.equal((await h.call(path, {
+      method: "POST", headers: { authorization: `Bearer ${YANK_TOKEN}` }, body: JSON.stringify({ reason: 7 }),
+    })).status, 400);
+    assert.deepEqual(await (await h.call(path, {
+      method: "POST", headers: { authorization: `Bearer ${YANK_TOKEN}` }, body: JSON.stringify({ reason: "unsafe" }),
+    })).json(), { sha256: digest, yanked: "unsafe" });
+    assert.equal((await view(h.proxy, REPO)).releases[0].mods.alpha[0].yanked, "unsafe");
+    assert.equal((await view(h.proxy, otherRepo)).releases[0].mods.alpha[0].yanked, undefined);
+    assert.equal((await h.call(`${REPO}/-/releases/v1.0.0/archive`)).status, 410);
+    assert.equal((await h.call(`${otherRepo}/-/releases/v1.0.0/archive`)).status, 200);
+
+    await h.proxy.close();
+    reopened = h.open();
+    assert.equal((await view(reopened, REPO)).releases[0].mods.alpha[0].yanked, "unsafe");
+    assert.equal((await invoke(reopened, path, {
+      method: "DELETE", headers: { authorization: `Bearer ${YANK_TOKEN}` },
+    })).status, 204);
+    assert.equal((await view(reopened, REPO)).releases[0].mods.alpha[0].yanked, undefined);
+    assert.equal((await invoke(reopened, path, {
+      method: "DELETE", headers: { authorization: `Bearer ${YANK_TOKEN}` },
+    })).status, 404);
+    assert.equal((await invoke(reopened, yankRoute(digest, "v1.0.0", otherRepo), {
+      method: "POST", headers: { authorization: `Bearer ${YANK_TOKEN}` },
+    })).status, 200);
+    assert.equal((await view(reopened, otherRepo)).releases[0].mods.alpha[0].yanked, "yanked");
+    assert.equal((await invoke(reopened, yankRoute(digest, "v1.0.0", "/repos/github.com/missing/repo"), {
+      method: "POST", headers: { authorization: `Bearer ${YANK_TOKEN}` },
+    })).status, 404);
+
+    disabled = h.open({ config: {} });
+    assert.equal((await invoke(disabled, path, {
+      method: "POST", headers: { authorization: `Bearer ${YANK_TOKEN}` },
+    })).status, 404);
+  } finally {
+    await disabled?.close();
+    await reopened?.close();
+    await h.done();
+  }
 });
 
 test("attestations: fetch, dedupe, upload rules, persistence", async () => {
@@ -1577,9 +1652,6 @@ test("proxy rejects forge configuration and unsupported hosts", async () => {
   assert.throws(() => parseConfig({}, { TG_PROXY_UPLOAD_TOKEN: "secret" }), /no longer supported/);
   await assert.rejects(serveProxy({ host: "", env: {} }), /invalid --host/);
   assert.throws(() => parseConfig({ forges: {} }), /unknown config key forges/);
-  assert.throws(() => parseConfig({ yanked: [{ source: "https://github.enterprise.example/owner/repo",
-    tag: "v1.0.0", modId: "alpha", sha256: "a".repeat(64) }] }),
-    /expected an HTTPS github.com repository URL/);
   const h = await harness({});
   try {
     assert.equal((await h.call("/repos/codeberg.org/owner/repo", { method: "POST" })).status, 404);

@@ -4,7 +4,8 @@ export const ADMIN_TOKEN_ISSUER = "tinkerglass-mod-proxy";
 export const ADMIN_TOKEN_AUDIENCE = "tinkerglass-mod-proxy";
 export const ATTESTATIONS_WRITE_SCOPE = "attestations:write";
 export const CACHE_DELETE_SCOPE = "cache:delete";
-export const ADMIN_TOKEN_SCOPES = [ATTESTATIONS_WRITE_SCOPE, CACHE_DELETE_SCOPE] as const;
+export const YANKS_WRITE_SCOPE = "yanks:write";
+export const ADMIN_TOKEN_SCOPES = [ATTESTATIONS_WRITE_SCOPE, CACHE_DELETE_SCOPE, YANKS_WRITE_SCOPE] as const;
 export type AdminTokenScope = (typeof ADMIN_TOKEN_SCOPES)[number];
 export const ADMIN_TOKEN_TTL_SECONDS = 3600;
 

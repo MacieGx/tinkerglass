@@ -11,7 +11,7 @@ export interface ModRow {
 }
 export interface ReleaseRow {
   mod: string; tag: string; mod_id: string; release_id: number; asset_id: number; sha256: string; size: number;
-  manifest: string; downloads: number;
+  manifest: string; downloads: number; yanked: string | null;
 }
 export interface CheckRow { checked_at: string; error: string | null; }
 
@@ -28,7 +28,7 @@ export class Store {
     mkdirSync(join(dir, "bundles"), { recursive: true });
     this.db = new DatabaseSync(join(dir, "db.sqlite"));
     const version = (this.db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
-    if (version > 2) {
+    if (version > 3) {
       this.db.close();
       throw new Error(`unsupported proxy database version ${version}`);
     }
@@ -86,6 +86,19 @@ export class Store {
         throw error;
       }
     }
+    if (version < 3) {
+      this.db.exec("BEGIN IMMEDIATE");
+      try {
+        const currentColumns = this.db.prepare("PRAGMA table_info(releases)").all() as unknown as { name: string }[];
+        if (!currentColumns.some((column) => column.name === "yanked"))
+          this.db.exec("ALTER TABLE releases ADD COLUMN yanked TEXT");
+        this.db.exec("PRAGMA user_version = 3; COMMIT");
+      } catch (error) {
+        this.db.exec("ROLLBACK");
+        this.db.close();
+        throw error;
+      }
+    }
     this.db.exec("CREATE INDEX IF NOT EXISTS releases_sha ON releases (sha256)");
   }
 
@@ -105,6 +118,10 @@ export class Store {
     return this.db.prepare("SELECT * FROM releases WHERE mod = ? AND tag = ? ORDER BY mod_id, sha256")
       .all(key, tag) as unknown as ReleaseRow[];
   }
+  variant(key: string, tag: string, modId: string, digest: string): ReleaseRow | undefined {
+    return this.db.prepare("SELECT * FROM releases WHERE mod = ? AND tag = ? AND mod_id = ? AND sha256 = ?")
+      .get(key, tag, modId, digest) as unknown as ReleaseRow | undefined;
+  }
   releasesByDigest(digest: string, host: string): (ReleaseRow & { url: string })[] {
     return this.db.prepare("SELECT r.*, m.url AS url FROM releases r JOIN mods m ON m.key = r.mod WHERE r.sha256 = ? AND m.host = ?")
       .all(digest, host) as unknown as (ReleaseRow & { url: string })[];
@@ -114,7 +131,8 @@ export class Store {
     this.db.prepare("INSERT INTO mods (key, host, url) VALUES (?, ?, ?) ON CONFLICT(key) DO NOTHING")
       .run(m.key, m.host, m.url);
   }
-  addModRelease(m: { key: string; host: string; url: string }, rows: Omit<ReleaseRow, "downloads">[]) {
+  addModRelease(m: { key: string; host: string; url: string },
+    rows: Omit<ReleaseRow, "downloads" | "yanked">[]) {
     this.db.exec("BEGIN IMMEDIATE");
     try {
       this.touchMod(m);
@@ -136,6 +154,16 @@ export class Store {
     this.db.prepare("UPDATE mods SET downloads = downloads + 1 WHERE key = ?").run(row.mod);
     this.db.prepare("UPDATE releases SET downloads = downloads + 1 WHERE mod = ? AND tag = ? AND mod_id = ? AND sha256 = ?")
       .run(row.mod, row.tag, row.mod_id, row.sha256);
+  }
+  setYank(key: string, tag: string, modId: string, digest: string, reason: string): boolean {
+    return this.db.prepare(`UPDATE releases SET yanked = ?
+      WHERE mod = ? AND tag = ? AND mod_id = ? AND sha256 = ?`)
+      .run(reason, key, tag, modId, digest).changes > 0;
+  }
+  deleteYank(key: string, tag: string, modId: string, digest: string): boolean {
+    return this.db.prepare(`UPDATE releases SET yanked = NULL
+      WHERE mod = ? AND tag = ? AND mod_id = ? AND sha256 = ? AND yanked IS NOT NULL`)
+      .run(key, tag, modId, digest).changes > 0;
   }
 
   deleteRepo(key: string): boolean {

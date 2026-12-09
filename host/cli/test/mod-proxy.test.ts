@@ -7,7 +7,9 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import proxyContract from "../../../contract/mod-proxy.json" with { type: "json" };
-import { CACHE_DELETE_SCOPE, readAdminPublicKey, verifyAdminToken } from "../../proxy/src/admin-auth.ts";
+import {
+  CACHE_DELETE_SCOPE, YANKS_WRITE_SCOPE, readAdminPublicKey, verifyAdminToken,
+} from "../../proxy/src/admin-auth.ts";
 import { modProxy } from "../src/proxy-dev.ts";
 import { setProxyEnv } from "../src/web.ts";
 
@@ -49,6 +51,15 @@ test("tg mod proxy token creates a one-hour Ed25519 JWT", () => {
     assert.equal(deleteResponse.scope, CACHE_DELETE_SCOPE);
     assert.ok(verifyAdminToken(deleteResponse.token, publicKeyObject, Date.now(), CACHE_DELETE_SCOPE));
     assert.ok(!verifyAdminToken(deleteResponse.token, publicKeyObject));
+
+    const yankOnly = spawnSync(process.execPath, [
+      cli, "mod", "proxy", "token", `--key=${keyPath}`, `--scope=${YANKS_WRITE_SCOPE}`, "--json",
+    ], { encoding: "utf8" });
+    assert.equal(yankOnly.status, 0, yankOnly.stderr);
+    const yankResponse = JSON.parse(yankOnly.stdout) as { token: string; scope: string };
+    assert.equal(yankResponse.scope, YANKS_WRITE_SCOPE);
+    assert.ok(verifyAdminToken(yankResponse.token, publicKeyObject, Date.now(), YANKS_WRITE_SCOPE));
+    assert.ok(!verifyAdminToken(yankResponse.token, publicKeyObject));
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
