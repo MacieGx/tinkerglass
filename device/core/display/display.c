@@ -97,6 +97,7 @@ static volatile int g_popup_now;     /* an app's popup is shown (keys kept from 
 static volatile int g_ui_busy;       /* the UI shows something that takes the buttons (UI thread) */
 static volatile int g_ui_home;       /* the UI's focus is on its OSD view: the home screen (UI thread) */
 static volatile int g_console_want;  /* the console key was pressed on the home screen; the worker asks */
+static volatile int g_console_key;   /* setting "console_key" */
 #define MAX_CLAIM 6
 static unsigned g_claim[MAX_CLAIM];  /* the lease's keys, kept from a shown UI while it is not busy */
 static volatile int g_nclaim;
@@ -267,7 +268,8 @@ static ssize_t ui_read(int fd, void *buf, size_t count) {
             ndrop = __atomic_load_n(&g_nclaim, __ATOMIC_ACQUIRE);
         }
         /* the console key, only where the UI itself would ignore it (see ui_tick) */
-        unsigned trigger = !ndrop && !__atomic_load_n(&g_hidden_now, __ATOMIC_RELAXED) &&
+        unsigned trigger = !ndrop && __atomic_load_n(&g_console_key, __ATOMIC_RELAXED) &&
+                           !__atomic_load_n(&g_hidden_now, __ATOMIC_RELAXED) &&
                            __atomic_load_n(&g_ui_home, __ATOMIC_RELAXED) ? TG_KEY_LEFT_CODE : 0;
         int fired = 0;
         size_t n = kf_filter(&g_kf, (struct input_event *)buf, in, drop, ndrop, g_kf_codes, ncodes, trigger, &fired);
@@ -607,8 +609,11 @@ static void badge_load(void) {
 }
 
 __attribute__((visibility("default"))) void tg_mod_changed(int what) {
-    if (!(what & TG_CHANGED_CONFIG) || !g_nbsrc) return;
+    if (!(what & TG_CHANGED_CONFIG)) return;
     char value[16];
+    int key = H->cfg_get(NULL, "console_key", value, sizeof value) > 0 && value[0] == '1';
+    __atomic_store_n(&g_console_key, key, __ATOMIC_RELAXED);
+    if (!g_nbsrc) return;
     badge_show mode = badge_show_of(H->cfg_get(NULL, "status_icons", value, sizeof value) >= 0 ? value : NULL);
     __atomic_store_n(&g_badge_mode, mode, __ATOMIC_RELAXED);
 }

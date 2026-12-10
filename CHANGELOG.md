@@ -29,7 +29,8 @@ manifest's `sdk` and `requires` ([docs/mods.md](docs/mods.md)). Newest first.
 ### core.display 1.1.0
 
 - Status pills next to DJI's readouts, from `home.pills`, and the `status_icons` setting.
-- The console key: LEFT on the home screen opens the console; LEFT anywhere else stays DJI's.
+- The console key: LEFT on the home screen opens the console; LEFT anywhere else stays DJI's. The
+  `console_key` setting turns it off.
 - Popups slide in from the right edge.
 
 ### core.link 1.1.1

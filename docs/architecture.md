@@ -157,8 +157,9 @@ Result:
   repeats and its release from the UI only while it holds, no popup shows and no app holds the
   lease, and the worker leaves core.menu a launch request for `core.settings` (writer `display`,
   started with `TG_LAUNCHED_BY=menu` like a tap). A second press while the console starts starts
-  a second instance that cannot take the popup lock and exits. Every new popup slides in from the
-  right edge (ease-out over `limits.popup_slide_ms`), moved on the UI thread; frames copied
+  a second instance that cannot take the popup lock and exits. With core.display's `console_key`
+  setting off (it is on by default), LEFT reaches the UI untouched. Every new popup slides in
+  from the right edge (ease-out over `limits.popup_slide_ms`), moved on the UI thread; frames copied
   meanwhile are invalidated in the popup's own coordinates.
   It also draws the status pills (`badge.h`): a card left of DJI's bottom readouts, as tall as
   their icons (`contract/device.json` `status_badge`), with the pills the mods declare
