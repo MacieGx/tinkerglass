@@ -251,7 +251,11 @@ static void st_write(tg_ui *ui, int shown) {
     int ok = write(fd, head, (size_t)hn) == hn && write(fd, ui->st_out, n) == (ssize_t)n;
     fchmod(fd, 0644);
     close(fd);
-    if (!ok || rename(tmp, p) < 0) { unlink(tmp); return; }   /* st_last unchanged: retried at the next call */
+    if (!ok || rename(tmp, p) < 0) {             /* retried at the next call, the key wait's polls included */
+        unlink(tmp);
+        ui->st_written[0] = 0;
+        return;
+    }
     memcpy(ui->st_last, ui->st_out, n);
     ui->st_last_n = n;
     snprintf(ui->st_written, sizeof ui->st_written, "%s", token);
