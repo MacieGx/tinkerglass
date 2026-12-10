@@ -38,6 +38,7 @@ typedef struct __attribute__((packed)) {
     uint32_t pos;
     int32_t x, y;
 } blend_t;
+typedef struct __attribute__((packed)) { uint8_t enable, vfirst, pad[2]; uint32_t type, w, h; } scale_t;
 typedef int (*pop_cb_t)(void *inst, int8_t plane, void *fb, void *user);
 
 static struct {
@@ -64,6 +65,7 @@ static struct {
     int (*c2d_create)(void *, uint8_t *, void **);
     int (*c2d_destroy)(void *, void **);
     int (*c2d_draw)(void *, void *);
+    int (*plane_scale)(void *, int8_t, void *);
 } H;
 
 enum { FREE, OURS, QUEUED };
@@ -78,6 +80,7 @@ static struct {
     pthread_mutex_t mu;
     screen_stats_t st;
     int lease;
+    int scaled;                         /* the plane's scaler is on: off again before it goes back */
 } S = { .mu = PTHREAD_MUTEX_INITIALIZER, .lease = -1 };
 
 static int load(void) {
@@ -108,6 +111,7 @@ static int load(void) {
     *(void **)&H.c2d_create = dlsym(h, "duss_hal_2d_create_instance");
     *(void **)&H.c2d_destroy = dlsym(h, "duss_hal_2d_destroy_instance");
     *(void **)&H.c2d_draw = dlsym(h, "duss_hal_2d_draw");
+    *(void **)&H.plane_scale = dlsym(h, "duss_hal_display_plane_scale_set");
     static hal_dev_t devs[4];
     devs[0] = (hal_dev_t){ "/dev/ion0", dlsym(h, "duss_hal_attach_ion_mem"), dlsym(h, "duss_hal_detach_ion_mem"), NULL };
     devs[1] = (hal_dev_t){ "/dev/dji_display", dlsym(h, "duss_hal_attach_disp"), dlsym(h, "duss_hal_detach_disp"), NULL };
@@ -420,11 +424,33 @@ int screen_c2d_slice(screen_buf_t *sb, int rows, int sa, int sb_, int a, int n) 
     return c2d_job(C.scr_f, w, off, on, b->fb, w, 1080, dy, on);
 }
 
+/* The plane's own scaler, as DJI's liveview display sink uses it (enable 1, vertical first 1, type 0, the size shown):
+ * not in /proc/display/feature, but there. */
+int screen_plane_scale(int src_w, int src_h, int out_w, int out_h, int type) {
+    if (!H.plane_scale || S.plane < 0) return -1;
+    pthread_mutex_lock(&S.mu);
+    for (int i = 0; i < BUFS; i++) {
+        uint8_t *f = S.buf[i].fb;
+        U32(f, FRM_W) = (uint32_t)src_w; U32(f, FRM_H) = (uint32_t)src_h; U32(f, FRM_LUMA_H) = (uint32_t)src_h;
+        U32(f, FRM_UV_H) = (uint32_t)src_h / 2;
+    }
+    S.width = src_w;
+    pthread_mutex_unlock(&S.mu);
+    blend_t b = { .enable = 1, .global_alpha = 1, .alpha = 255, .x = ((PANEL_W - out_w) / 2) & ~1, .y = ((PANEL_H - out_h) / 2) & ~1 };
+    int r = H.blending_set(S.disp, S.plane, &b);
+    scale_t s = { 1, 1, { 0, 0 }, (uint32_t)type, (uint32_t)out_w, (uint32_t)out_h };
+    if (!r) r = H.plane_scale(S.disp, S.plane, &s);
+    if (!r) S.scaled = 1;
+    fprintf(stderr, "screen: the plane scales %dx%d to %dx%d (type %d): %d\n", src_w, src_h, out_w, out_h, type, r);
+    return r ? -1 : 0;
+}
+
 void screen_c2d_stats(uint32_t *jobs, uint32_t *fails) { *jobs = C.jobs; *fails = C.fails; }
 
 void screen_close(void) {
     if (S.disp) {
         if (S.h && mode_set(S.mode)) fprintf(stderr, "screen: the panel keeps our timing\n");
+        if (S.scaled) { scale_t off = { 0 }; H.plane_scale(S.disp, S.plane, &off); S.scaled = 0; }
         if (S.plane >= 0) H.release_plane(S.disp, S.plane);
         H.display_close(S.dev, &S.disp);
     }

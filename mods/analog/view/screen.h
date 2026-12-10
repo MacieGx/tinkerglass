@@ -37,5 +37,7 @@ typedef struct { uint8_t *y, *uv; int stride, w, h; } screen_c2d_t;
 screen_c2d_t *screen_c2d_open(int src_w, int src_h, int scratch_h);
 int  screen_c2d_slice(screen_buf_t *b, int rows, int sa, int sb, int a, int n);
 void screen_c2d_stats(uint32_t *jobs, uint32_t *fails);
+/* The plane shows src_w x src_h of each buffer scaled to out_w x out_h, centred (a test) */
+int  screen_plane_scale(int src_w, int src_h, int out_w, int out_h, int type);
 void screen_close(void);
 #endif

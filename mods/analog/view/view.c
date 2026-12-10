@@ -191,10 +191,9 @@ static screen_c2d_t *g_c2d;
 #define C2D_SLICES 6
 #define C2D_OVER   16                   /* doubled rows of overlap on each side of a slice */
 
-static void c2d_pack(const field_t *f, int *packed, int have, int all) {
+static int g_plane_scale = -1;          /* the plane scales (setting hw_scale "Display"): its type */
+static void c2d_pack(const field_t *f, int *packed, int have, int all, uint8_t *Y, uint8_t *UV, int st) {
     const int rows = 2 * f->h;
-    uint8_t *const Y = g_c2d->y, *const UV = g_c2d->uv;
-    const int st = g_c2d->stride;
     for (int r = *packed; r < rows; r++) {
         const int q = r - f->lower;
         const int a = q < 0 ? 0 : q / 2, b = (q & 1) && a + 1 < f->h ? a + 1 : a;
@@ -257,10 +256,15 @@ static void *scaler(void *arg) {
             if (state == DROP) break;
             if (!b && !(b = screen_get())) { g_out.no_buffer++; state = DROP; }
             const uint64_t t0 = now_us();
-            if (b && g_c2d) {
+            if (b && g_plane_scale >= 0) {
+                static int shown_h;
+                if (f->h != shown_h && screen_plane_scale(FIELD_W, 2 * f->h, PIC_W, PIC_H, g_plane_scale) == 0) shown_h = f->h;
+                if (have > lines) field_calm(&calm, f, lines, have);
+                c2d_pack(f, &packed, have, state == SHOW && have >= f->h, b->y, b->uv, b->stride);
+            } else if (b && g_c2d) {
                 const int R2 = 2 * f->h, S2 = R2 / C2D_SLICES, all = state == SHOW && have >= f->h;
                 if (have > lines) field_calm(&calm, f, lines, have);
-                c2d_pack(f, &packed, have, all);
+                c2d_pack(f, &packed, have, all, g_c2d->y, g_c2d->uv, g_c2d->stride);
                 while (slice < C2D_SLICES) {
                     const int a = slice * S2, sa = a - C2D_OVER < 0 ? 0 : a - C2D_OVER, sb = a + S2 + C2D_OVER > R2 ? R2 : a + S2 + C2D_OVER;
                     if (packed < sb) break;
@@ -828,9 +832,14 @@ int main(int argc, char **argv) {
     settings_apply(&set, &D.despike, &g_calm);
     if (screen_open(PIC_W, PIC_H, still_wanted) < 0) goto out;
     show_black();
-    if (set.c2d && !file) {
+    if (set.c2d == 1 && !file) {
         g_c2d = screen_c2d_open(FIELD_W, 2 * FIELD_H, 256);
         flight_log("scaling: %s", g_c2d ? "the 2D engine (test)" : "the CPU, the 2D engine would not open");
+    }
+    if (set.c2d >= 2 && !file) {
+        g_plane_scale = set.c2d - 2;
+        g_chase = 0;
+        flight_log("scaling: the display plane, type %d (test)", g_plane_scale);
     }
     int h, v;
     if (g_status) beside_status(g_clock, sizeof g_clock, "radio-clock");

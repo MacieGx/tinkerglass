@@ -11,7 +11,7 @@ typedef struct {
     int combine;        /* antennas: 0 the best one, 1 the best two combined, 2 all four combined */
     int click_filter;   /* replace single-sample clicks (fm_cvbs_demod's despike) */
     int temporal;       /* mix still parts of the picture with the frame before (field_calm) */
-    int c2d;            /* test: the 2D engine scales the picture instead of the CPU */
+    int c2d;            /* test: 0 the CPU scales the picture, 1 the 2D engine, 2 + n the display plane with filter type n */
 } analog_settings_t;
 
 /* Defaults for what the file does not say, or when there is no file */

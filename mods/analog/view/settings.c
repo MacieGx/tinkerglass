@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "settings.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static int on(const char *v, int dflt) {
@@ -26,7 +27,7 @@ void settings_read(const char *path, analog_settings_t *s) {
             s->combine = !strncmp(v, "All", 3) ? 2 : !strncmp(v, "Two", 3) ? 1 : !strncmp(v, "Best", 4) ? 0 : s->combine;
         if (!strcmp(line, "click_filter")) s->click_filter = on(v, 1);
         if (!strcmp(line, "temporal_filter")) s->temporal = on(v, 1);
-        if (!strcmp(line, "hw_scale")) s->c2d = on(v, 0);
+        if (!strcmp(line, "hw_scale")) s->c2d = !strncmp(v, "2D", 2) ? 1 : !strncmp(v, "Display", 7) ? 2 + atoi(v + 7) : on(v, 0);
     }
     fclose(f);
 }
