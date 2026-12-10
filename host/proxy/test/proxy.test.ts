@@ -969,15 +969,20 @@ test("concurrent proxy starts recheck migration state after acquiring the lock",
     const store = new Store(${JSON.stringify(dir)});
     store.close();
   `;
-  const start = () => new Promise<void>((resolve, reject) => {
+  const children: { child: ReturnType<typeof spawn>; done: Promise<void> }[] = [];
+  const start = () => {
     const child = spawn(process.execPath, ["--input-type=module", "-e", script], {
       cwd: process.cwd(), stdio: ["ignore", "ignore", "pipe"],
     });
-    let stderr = "";
-    child.stderr.setEncoding("utf8").on("data", (chunk: string) => { stderr += chunk; });
-    child.once("error", reject);
-    child.once("close", (code) => code === 0 ? resolve() : reject(new Error(stderr)));
-  });
+    const done = new Promise<void>((resolve, reject) => {
+      let stderr = "";
+      child.stderr!.setEncoding("utf8").on("data", (chunk: string) => { stderr += chunk; });
+      child.once("error", reject);
+      child.once("close", (code) => code === 0 ? resolve() : reject(new Error(stderr)));
+    });
+    children.push({ child, done });
+    return done;
+  };
   try {
     const first = start();
     const second = start();
@@ -988,7 +993,12 @@ test("concurrent proxy starts recheck migration state after acquiring the lock",
       assert.equal((migrated.db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version, 5);
       assert.equal((migrated.db.prepare("SELECT COUNT(*) AS count FROM releases").get() as { count: number }).count, 1000);
     } finally { migrated.close(); }
-  } finally { rmSync(dir, { recursive: true, force: true }); }
+  } finally {
+    for (const { child } of children)
+      if (child.exitCode === null && child.signalCode === null) child.kill();
+    await Promise.allSettled(children.map(({ done }) => done));
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("removes timestamps from current proxy databases without losing cached data", () => {
