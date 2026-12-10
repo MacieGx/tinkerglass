@@ -104,16 +104,19 @@ static void answer_screencap(tg_ui *ui) {
 /* ---- UI state for host tools (tg ui): line-based, rewritten only when it changes ---- */
 
 #define ST_CAP 65536
+#define ST_OUT_CAP (2 * ST_CAP + 512)     /* header (token, app, numbers) + view + modal */
 #define ST_FIELD 240
 
-static void st_add(char *buf, size_t *n, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
-static void st_add(char *buf, size_t *n, const char *fmt, ...) {
-    if (!buf || *n >= ST_CAP - 1) return;
+/* whole records only: one that does not fit is dropped, never cut (the host parses lines) */
+static void st_add(char *buf, size_t *n, size_t cap, const char *fmt, ...) __attribute__((format(printf, 4, 5)));
+static void st_add(char *buf, size_t *n, size_t cap, const char *fmt, ...) {
+    if (!buf || *n >= cap - 1) return;
     va_list ap;
     va_start(ap, fmt);
-    int k = vsnprintf(buf + *n, ST_CAP - *n, fmt, ap);
+    int k = vsnprintf(buf + *n, cap - *n, fmt, ap);
     va_end(ap);
-    if (k > 0) *n = *n + (size_t)k < ST_CAP - 1 ? *n + (size_t)k : ST_CAP - 1;
+    if (k < 0 || *n + (size_t)k >= cap) buf[*n] = 0;
+    else *n += (size_t)k;
 }
 
 /* one field: tabs and line breaks become spaces, cut on a character boundary */
@@ -129,8 +132,8 @@ static int st_ready(tg_ui *ui) {
     if (ui->st_out) return 1;
     ui->st_view = malloc(ST_CAP);
     ui->st_modal = malloc(ST_CAP);
-    ui->st_last = malloc(ST_CAP);
-    ui->st_out = malloc(ST_CAP);
+    ui->st_last = malloc(ST_OUT_CAP);
+    ui->st_out = malloc(ST_OUT_CAP);
     if (!ui->st_view || !ui->st_modal || !ui->st_last || !ui->st_out) {
         free(ui->st_view); free(ui->st_modal); free(ui->st_last); free(ui->st_out);
         ui->st_view = ui->st_modal = ui->st_last = ui->st_out = NULL;
@@ -150,10 +153,10 @@ void ui_state_pane(tg_ui *ui, const tg_ui_screen *s) {
     size_t *n = &ui->st_view_n;
     *n = 0;
     ui->st_modal_n = 0;
-    st_add(o, n, "view\tpane\nfocus\t%s\npage\t%d\ntab\t%d\n", s->focus ? "content" : "rail", s->dim_rail ? 1 : 0, s->tab);
+    st_add(o, n, ST_CAP, "view\tpane\nfocus\t%s\npage\t%d\ntab\t%d\n", s->focus ? "content" : "rail", s->dim_rail ? 1 : 0, s->tab);
     for (int i = 0; i < s->ntabs; i++)
-        st_add(o, n, "rail\t%d\t%s\t%s\n", i, st_field(a, s->tabs[i].label), st_field(b, s->tabs[i].value));
-    st_add(o, n, "title\t%s\nnote\t%s\t%d\nstatus\t%s\nhint\t%s\nsel\t%d\n", st_field(a, s->head.title),
+        st_add(o, n, ST_CAP, "rail\t%d\t%s\t%s\n", i, st_field(a, s->tabs[i].label), st_field(b, s->tabs[i].value));
+    st_add(o, n, ST_CAP, "title\t%s\nnote\t%s\t%d\nstatus\t%s\nhint\t%s\nsel\t%d\n", st_field(a, s->head.title),
            st_field(b, s->head.note), s->head.note_failed, st_field(c, s->head.status), st_field(d, s->hint), s->sel);
     for (int i = 0; i < s->n; i++) {
         const tg_ui_item *it = &s->items[i];
@@ -162,7 +165,7 @@ void ui_state_pane(tg_ui *ui, const tg_ui_screen *s) {
         if (tg_ui_move(it, 1, 0, 0) == 0) *f++ = 's';
         if (it->danger) *f++ = 'd';
         *f = 0;
-        st_add(o, n, "item\t%d\t%s\t%s\t%s\t%s\t%s\t%s\n", i, ITEM_KIND[k], flags, st_field(a, it->label),
+        st_add(o, n, ST_CAP, "item\t%d\t%s\t%s\t%s\t%s\t%s\t%s\n", i, ITEM_KIND[k], flags, st_field(a, it->label),
                st_field(b, it->value), st_field(c, it->detail), st_field(d, it->tag));
     }
 }
@@ -171,31 +174,31 @@ void ui_state_message(tg_ui *ui, const char *title, const char *text) {
     if (!st_ready(ui)) return;
     char a[ST_FIELD + 1], b[ST_FIELD + 1];
     ui->st_view_n = ui->st_modal_n = 0;
-    st_add(ui->st_view, &ui->st_view_n, "view\tmessage\ntitle\t%s\ntext\t%s\n", st_field(a, title), st_field(b, text));
+    st_add(ui->st_view, &ui->st_view_n, ST_CAP, "view\tmessage\ntitle\t%s\ntext\t%s\n", st_field(a, title), st_field(b, text));
 }
 
 void ui_state_dropdown(tg_ui *ui, const char *title, const char *const *options, int n, int current, int sel) {
     if (!st_ready(ui)) return;
     char a[ST_FIELD + 1];
     ui->st_modal_n = 0;
-    st_add(ui->st_modal, &ui->st_modal_n, "modal\tdropdown\nmtitle\t%s\nmsel\t%d\nmcurrent\t%d\n", st_field(a, title), sel, current);
-    for (int i = 0; i < n; i++) st_add(ui->st_modal, &ui->st_modal_n, "option\t%d\t%s\n", i, st_field(a, options[i]));
+    st_add(ui->st_modal, &ui->st_modal_n, ST_CAP, "modal\tdropdown\nmtitle\t%s\nmsel\t%d\nmcurrent\t%d\n", st_field(a, title), sel, current);
+    for (int i = 0; i < n; i++) st_add(ui->st_modal, &ui->st_modal_n, ST_CAP, "option\t%d\t%s\n", i, st_field(a, options[i]));
 }
 
 void ui_state_dialog(tg_ui *ui, const char *title, const char *text, const char *ok, const char *alt, int danger, int focus) {
     if (!st_ready(ui)) return;
     char a[ST_FIELD + 1], b[ST_FIELD + 1];
     ui->st_modal_n = 0;
-    st_add(ui->st_modal, &ui->st_modal_n, "modal\tdialog\nmtitle\t%s\nmtext\t%s\nmsel\t%d\nmdanger\t%d\n",
+    st_add(ui->st_modal, &ui->st_modal_n, ST_CAP, "modal\tdialog\nmtitle\t%s\nmtext\t%s\nmsel\t%d\nmdanger\t%d\n",
            st_field(a, title), st_field(b, text), focus, danger);
-    st_add(ui->st_modal, &ui->st_modal_n, "option\t0\t%s\noption\t1\t%s\n", st_field(a, ok), st_field(b, alt ? alt : "Cancel"));
+    st_add(ui->st_modal, &ui->st_modal_n, ST_CAP, "option\t0\t%s\noption\t1\t%s\n", st_field(a, ok), st_field(b, alt ? alt : "Cancel"));
 }
 
 void ui_state_detail(tg_ui *ui, const char *title, const char *text, int first, int lines) {
     if (!st_ready(ui)) return;
     char a[ST_FIELD + 1], b[ST_FIELD + 1];
     ui->st_modal_n = 0;
-    st_add(ui->st_modal, &ui->st_modal_n, "modal\tdetail\nmtitle\t%s\nmtext\t%s\nmsel\t%d\nmlines\t%d\n",
+    st_add(ui->st_modal, &ui->st_modal_n, ST_CAP, "modal\tdetail\nmtitle\t%s\nmtext\t%s\nmsel\t%d\nmlines\t%d\n",
            st_field(a, title), st_field(b, text), first, lines);
 }
 
@@ -229,16 +232,15 @@ static void st_write(tg_ui *ui, int shown) {
     const char *token = st_request(ui);
     if (!*token || !st_ready(ui)) return;
     size_t n = 0;
-    st_add(ui->st_out, &n, "req\t%s\npid\t%d\napp\t%s\nopen\t%d\nkeys\t%u\ndropped\t%u\n", token, (int)getpid(), ui->app,
+    st_add(ui->st_out, &n, ST_OUT_CAP, "req\t%s\npid\t%d\napp\t%s\nopen\t%d\nkeys\t%u\ndropped\t%u\n", token, (int)getpid(), ui->app,
            shown, ui->st_keys, ui->st_dropped);
     if (shown) {
         memcpy(ui->st_out + n, ui->st_view, ui->st_view_n);
         n += ui->st_view_n;
-        if (n + ui->st_modal_n < ST_CAP) { memcpy(ui->st_out + n, ui->st_modal, ui->st_modal_n); n += ui->st_modal_n; }
+        memcpy(ui->st_out + n, ui->st_modal, ui->st_modal_n);
+        n += ui->st_modal_n;
     }
     if (n == ui->st_last_n && !memcmp(ui->st_out, ui->st_last, n)) return;
-    memcpy(ui->st_last, ui->st_out, n);
-    ui->st_last_n = n;
     char head[64], p[TGC_PATH_MAX], tmp[TGC_PATH_MAX + 16];
     int hn = snprintf(head, sizeof head, "tgui\t1\nseq\t%u\n", ++ui->st_seq);
     tgc_join(p, sizeof p, TG_PATH_RUN, TG_FILE_UI_STATE);
@@ -249,8 +251,10 @@ static void st_write(tg_ui *ui, int shown) {
     int ok = write(fd, head, (size_t)hn) == hn && write(fd, ui->st_out, n) == (ssize_t)n;
     fchmod(fd, 0644);
     close(fd);
-    if (!ok || rename(tmp, p) < 0) unlink(tmp);
-    else snprintf(ui->st_written, sizeof ui->st_written, "%s", token);
+    if (!ok || rename(tmp, p) < 0) { unlink(tmp); return; }   /* st_last unchanged: retried at the next call */
+    memcpy(ui->st_last, ui->st_out, n);
+    ui->st_last_n = n;
+    snprintf(ui->st_written, sizeof ui->st_written, "%s", token);
 }
 
 void ui_state_flush(tg_ui *ui) { st_write(ui, 1); }
