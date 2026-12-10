@@ -350,7 +350,8 @@ static void *scaler(void *arg) {
                     const int a = slice * S2, last = slice == C2D_SLICES - 1;
                     const int need = last ? R2 : (a ? a - C2D_TOP : 0) + S2 + C2D_CROP;
                     if (packed < need) break;
-                    const int r2 = last ? screen_c2d_slice(b, R2, a - C2D_OVER, R2, a, S2) : screen_c2d_direct(b, R2, a, S2 + C2D_CROP);
+                    /* the last one reads only S2 rows from C2D_TOP above it: its lowest rows see the field's end a little early */
+                    const int r2 = screen_c2d_direct(b, R2, a, last ? S2 : S2 + C2D_CROP);
                     if (r2 < 0) { g_c2d = NULL; break; }   /* the CPU from the next field on */
                     slice++;
                     const int r = slice * S2 * PIC_H / R2;
