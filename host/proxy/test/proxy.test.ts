@@ -975,7 +975,7 @@ test("migrates legacy cache metadata and rolls back invalid manifests", async ()
         const columns = migrated.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
         assert.ok(!columns.some(({ name }) => name === "first_seen" || name === "last_seen"), table);
       }
-      assert.equal((migrated.prepare("PRAGMA user_version").get() as { user_version: number }).user_version, 5);
+      assert.equal((migrated.prepare("PRAGMA user_version").get() as { user_version: number }).user_version, 6);
       assert.equal((migrated.prepare("SELECT COUNT(*) AS count FROM release_pins").get() as { count: number }).count, 1);
       assert.equal((migrated.prepare("SELECT yanked FROM releases").get() as { yanked: string | null }).yanked, null);
     } finally { migrated.close(); }
@@ -1029,7 +1029,7 @@ test("concurrent proxy starts recheck migration state after acquiring the lock",
     await Promise.all([first, second]);
     const migrated = new Store(dir);
     try {
-      assert.equal((migrated.db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version, 5);
+      assert.equal((migrated.db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version, 6);
       assert.equal((migrated.db.prepare("SELECT COUNT(*) AS count FROM releases").get() as { count: number }).count, 1000);
     } finally { migrated.close(); }
   } finally {
@@ -1067,7 +1067,7 @@ test("removes timestamps from current proxy databases without losing cached data
         const columns = store.db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
         assert.ok(!columns.some(({ name }) => name === "first_seen" || name === "last_seen"), table);
       }
-      assert.equal((store.db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version, 5);
+      assert.equal((store.db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version, 6);
       assert.equal(store.release("github.com/a/b", "v1.0.0")[0].yanked, null);
     } finally { store.close(); }
   } finally { rmSync(dir, { recursive: true, force: true }); }
@@ -1946,11 +1946,12 @@ test("a stale attestation lookup cannot restore a cleared digest", async () => {
       return response;
     },
   });
+  const other = h.open();
   try {
     const stale = h.call(`${REPO}/-/releases/v1.0.0`, { method: "POST" });
     await within(started, "the first attestation lookup started");
-    assert.equal((await h.call(attestations(digest), { method: "DELETE",
-      headers: { authorization: `Bearer ${DELETE_TOKEN}` } })).status, 204);
+    assert.equal((await other.handle(new Request(`${BASE}${attestations(digest)}`, { method: "DELETE",
+      headers: { authorization: `Bearer ${DELETE_TOKEN}` } }))).status, 204);
     gh.state.attestations = [newBundle];
 
     assert.equal((await h.call(`${REPO}/-/releases/v1.0.0`, { method: "POST" })).status, 200);
@@ -1960,7 +1961,44 @@ test("a stale attestation lookup cannot restore a cleared digest", async () => {
     assert.equal((await stale).status, 200);
     const afterStale = await h.call(attestations(digest));
     assert.deepEqual((await afterStale.json() as { bundles: unknown[] }).bundles, [newBundle]);
-  } finally { release(); await h.done(); }
+  } finally { release(); await other.close(); await h.done(); }
+});
+
+test("failed cache cleanup still invalidates pending attestation lookups", async () => {
+  for (const suffix of ["/-/releases/v1.0.0", "/-/releases/v1.0.0/mods/alpha", ""]) {
+    const zip = await archive("1.0.0");
+    const digest = await sha256Hex(zip);
+    const releases = { "owner/any-name": [{ tag: "v1.0.0", id: 1, assetId: 11, zip }] };
+    const gh = github(releases);
+    gh.state.attestations = [bundle(digest)];
+    let entered!: () => void, release!: () => void;
+    const started = new Promise<void>((resolve) => { entered = resolve; });
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const h = await harness(releases, { config: { adminPublicKey: ADMIN_PUBLIC_KEY }, fetch: async (input, init) => {
+      if (String(input).includes("/attestations/")) { entered(); await gate; }
+      return gh.fetcher(input, init);
+    } });
+    const blob = join(h.dir, "sha256", digest);
+    try {
+      const pending = h.call(`${REPO}/-/releases/v1.0.0`, { method: "POST" });
+      await within(started, "attestation lookup");
+      rmSync(blob);
+      mkdirSync(blob);
+      const del = () => h.call(`${REPO}${suffix}`, {
+        method: "DELETE", headers: { authorization: `Bearer ${DELETE_TOKEN}` },
+      });
+      assert.equal((await del()).status, 500);
+      rmSync(blob, { recursive: true });
+      assert.equal((await del()).status, 204);
+      release();
+      await pending;
+      const store = new Store(h.dir);
+      try {
+        assert.deepEqual(store.bundleIds(digest), []);
+        assert.equal(store.check(digest), undefined);
+      } finally { store.close(); }
+    } finally { release(); await h.done(); }
+  }
 });
 
 test("attestation lookups for the same bytes in two repositories both run", async () => {

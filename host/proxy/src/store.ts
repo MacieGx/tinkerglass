@@ -51,9 +51,10 @@ export class Store {
           PRIMARY KEY (mod, tag, mod_id, sha256));
         CREATE TABLE IF NOT EXISTS bundles (digest TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY (digest, id));
         CREATE TABLE IF NOT EXISTS checks (digest TEXT PRIMARY KEY, checked_at TEXT NOT NULL, error TEXT);
+        CREATE TABLE IF NOT EXISTS lookup_generations (digest TEXT PRIMARY KEY, generation INTEGER NOT NULL);
       `);
       let currentVersion = (this.db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
-      if (currentVersion > 5) throw new Error(`unsupported proxy database version ${currentVersion}`);
+      if (currentVersion > 6) throw new Error(`unsupported proxy database version ${currentVersion}`);
       if (currentVersion < 2) {
         const columns = this.db.prepare("PRAGMA table_info(releases)").all() as unknown as { name: string }[];
         if (!columns.some((column) => column.name === "mod_id")) {
@@ -103,7 +104,9 @@ export class Store {
       }
       if (currentVersion < 5) {
         this.db.exec("PRAGMA user_version = 5");
+        currentVersion = 5;
       }
+      if (currentVersion < 6) this.db.exec("PRAGMA user_version = 6");
       this.db.exec("COMMIT");
     } catch (error) {
       this.db.exec("ROLLBACK");
@@ -215,17 +218,17 @@ export class Store {
   }
   deleteAttestations(digest: string) {
     this.db.exec("BEGIN IMMEDIATE");
-    let ids: string[];
     try {
-      ids = this.bundleIds(digest);
+      const ids = this.bundleIds(digest);
       this.db.prepare("DELETE FROM bundles WHERE digest = ?").run(digest);
       this.db.prepare("DELETE FROM checks WHERE digest = ?").run(digest);
+      this.invalidateLookup(digest);
+      this.removeUnreferencedBundles(ids);
       this.db.exec("COMMIT");
     } catch (error) {
       this.db.exec("ROLLBACK");
       throw error;
     }
-    this.removeUnreferencedBundles(ids);
   }
 
   private deleteCached(where: string, values: (string | number)[], repoKey?: string): boolean {
@@ -241,6 +244,7 @@ export class Store {
         return false;
       }
       this.db.prepare(`DELETE FROM releases WHERE ${where}`).run(...values);
+      for (const digest of new Set(rows.map((row) => row.sha256))) this.invalidateLookup(digest);
       for (const { mod, tag } of new Map(rows.map((row) => [`${row.mod}\0${row.tag}`, row])).values())
         this.db.prepare(`DELETE FROM release_pins WHERE mod = ? AND tag = ?
           AND NOT EXISTS (SELECT 1 FROM releases WHERE mod = ? AND tag = ?)`)
@@ -305,12 +309,46 @@ export class Store {
     return (this.db.prepare("SELECT id FROM bundles WHERE digest = ? ORDER BY id").all(digest) as unknown as { id: string }[]).map((r) => r.id);
   }
   addBundles(digest: string, items: { id: string; text: string }[]) {
-    for (const { id, text } of items) this.writeAtomic(join(this.dir, "bundles", id), text);
-    this.db.exec("BEGIN");
+    this.db.exec("BEGIN IMMEDIATE");
     try {
-      for (const { id } of items) this.db.prepare("INSERT OR IGNORE INTO bundles (digest, id) VALUES (?, ?)").run(digest, id);
+      this.addBundlesLocked(digest, items);
       this.db.exec("COMMIT");
     } catch (error) { this.db.exec("ROLLBACK"); throw error; }
+  }
+  private addBundlesLocked(digest: string, items: { id: string; text: string }[]) {
+    for (const { id, text } of items) {
+      this.writeAtomic(join(this.dir, "bundles", id), text);
+      this.db.prepare("INSERT OR IGNORE INTO bundles (digest, id) VALUES (?, ?)").run(digest, id);
+    }
+  }
+  private lookupGeneration(digest: string): number {
+    const row = this.db.prepare("SELECT generation FROM lookup_generations WHERE digest = ?").get(digest) as
+      { generation: number } | undefined;
+    return row?.generation ?? 0;
+  }
+  releaseLookupGeneration(key: string, tag: string, digest: string): number | undefined {
+    const row = this.db.prepare(`SELECT COALESCE(
+      (SELECT generation FROM lookup_generations WHERE digest = ?), 0) AS generation
+      WHERE EXISTS (SELECT 1 FROM releases WHERE mod = ? AND tag = ? AND sha256 = ?)`)
+      .get(digest, key, tag, digest) as { generation: number } | undefined;
+    return row?.generation;
+  }
+  private invalidateLookup(digest: string) {
+    this.db.prepare(`INSERT INTO lookup_generations (digest, generation) VALUES (?, 1)
+      ON CONFLICT(digest) DO UPDATE SET generation = generation + 1`).run(digest);
+  }
+  finishLookup(digest: string, generation: number, items: { id: string; text: string }[], at: string, error: string | null) {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      if (this.lookupGeneration(digest) !== generation) {
+        this.db.exec("COMMIT");
+        return false;
+      }
+      this.addBundlesLocked(digest, items);
+      this.setCheck(digest, at, error);
+      this.db.exec("COMMIT");
+      return true;
+    } catch (cause) { this.db.exec("ROLLBACK"); throw cause; }
   }
   readBundle(id: string): unknown {
     return JSON.parse(readFileSync(join(this.dir, "bundles", id), "utf8"));
