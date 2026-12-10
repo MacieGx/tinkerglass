@@ -592,15 +592,24 @@ flag and buzzer mutex still apply. Options considered: changing pitches inside
 only the pattern name, so a warning and a click can't be told apart), writing the PWM files
 ourselves (gapless, but device access of our own under the UI's policy). A set replaces the
 navigation clicks (move, select, back) and the connected chime; warnings, recording and every
-other sound stay stock in every choice, "Off" included, because a silent low-battery warning is
-worse than an unwanted beep. Known limit: `playBack` switches the output off around every note
+other sound keep their stock pattern in every choice. Known limit: `playBack` switches the output off around every note
 (~6 ms), so glides and decays are made of steps of 8 ms or more.
 
 Volume: a piezo's loudness follows the PWM duty cycle (the fundamental's amplitude is
 sin(π·duty), loudest at 50 %; the stock click uses 8 %, a quarter of the possible amplitude).
 The `volume` setting (10–200 %) scales the duty of every note the mod plays by that amplitude.
 Away from 100 %, "Original" plays DJI's own click patterns (`B_DI`, `B_DIDI`) through the mod,
-scaled; at 100 % it is the untouched stock path. Warnings keep the stock volume.
+scaled; at 100 % it is the untouched stock path.
+
+All sounds (`all`, on by default): every note of DJI's player ends in `gs_buzzer_playback(buzzer,
+freq, duty, ms)`, which `SoundWithBuzzerPolicy::playBack` reaches through libapp_util's PLT, so the
+preload wraps it. With the setting on, the wrapper scales the duty of DJI's notes by the volume, or
+for "Off" sleeps for the note's length instead of sounding (DJI's timing, repeats and stop stay as
+they are). Notes from the mod's own thread are scaled already and pass untouched. Turned off,
+everything but the clicks keeps the stock volume and sounds even with "Off", so a low battery is
+never silent. Nothing in `dji_glasses` calls libapp_util's direct-PWM helpers
+(`gs_buzzer_warning`, `gs_buzzer_BatWarning`, `gs_buzzer_pairing*`); every sound comes through
+`buzzer_play`.
 
 ### Remote access (people and agents)
 
