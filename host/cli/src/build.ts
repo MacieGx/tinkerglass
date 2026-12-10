@@ -177,7 +177,7 @@ export async function build(
     jobs.push((async () => {
       const objects = await allSettledOrThrow(srcs.map((s) => cache.object(s, flags)));
       await cache.run(async () => {
-        await exec(tc.cc, [tc.target, ...COMMON, ...(unit.cflags ?? []), ...extra, ...LD, "-Qunused-arguments", "-o", dst, ...objects, ...(unit.libs ?? []).map((l) => `-l${l}`)]);
+        await exec(tc.cc, [tc.target, ...COMMON, ...(unit.cflags ?? []), ...extra, ...LD, "-Qunused-arguments", "-o", dst, "-x", "none", ...objects, ...(unit.libs ?? []).map((l) => `-l${l}`)]);
         await exec(tc.strip, [kind === "lib" ? "--strip-unneeded" : "--strip-all", dst]);
       });
       const dyn = execFileSync(tc.readelf, ["-d", dst]).toString();
