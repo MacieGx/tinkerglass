@@ -193,20 +193,67 @@ static int g_c2d_want;                  /* the setting, switched between fields 
 #define C2D_OVER   16                   /* doubled rows of overlap on each side of a slice */
 
 static int g_plane_scale = -1;          /* the plane scales (setting hw_scale "Display"): its type */
+/* The OSD chip's rule (picture.h, scaler_t) for the doubled field: blocks with text in a lower field are taken from the rows
+ * an upper field would give them, so the text of both fields lies on the same rows. */
+#define OT_BLOCK 16
+static struct { uint64_t text[FIELD_H]; uint16_t white[2][FIELD_H]; int h, lower, osd, lines; } g_ot;
+
+static void ot_begin(const field_t *f) {
+    if (g_ot.h == f->h && g_ot.lower != f->lower) {         /* as picture_begin() */
+        const uint16_t *up = g_ot.white[g_ot.lower ? 1 : 0], *low = g_ot.white[g_ot.lower ? 0 : 1];
+        unsigned same = 0, higher = 0;
+        for (int l = 1; l < f->h; l++) {
+            same += (unsigned)abs((int)low[l] - (int)up[l]);
+            higher += (unsigned)abs((int)low[l - 1] - (int)up[l]);
+        }
+        if (higher * 5 < same * 4 && g_ot.osd < 16) g_ot.osd++;
+        else if (same * 5 < higher * 4 && g_ot.osd > -16) g_ot.osd--;
+    }
+    memcpy(g_ot.white[1], g_ot.white[0], sizeof g_ot.white[0]);
+    g_ot.h = f->h; g_ot.lower = f->lower; g_ot.lines = 0;
+}
+
+static void ot_lines(const field_t *f, int to) {
+    for (int l = g_ot.lines; l < to; l++) {
+        uint64_t m = 0;
+        unsigned n = 0;
+        for (int k = 0; k < FIELD_W / OT_BLOCK; k++) {
+            const uint8_t *p = f->y[l] + k * OT_BLOCK;
+            uint8_t hi = 0, lo = 255, c = 0;
+            for (int x = 0; x < OT_BLOCK; x++) { hi = p[x] > hi ? p[x] : hi; lo = p[x] < lo ? p[x] : lo; c = (uint8_t)(c + (p[x] >= 225)); }
+            if (hi >= 225 && lo <= 80) { m |= 1ull << k; n += c; }
+        }
+        g_ot.text[l] = m; g_ot.white[0][l] = (uint16_t)n;
+    }
+    if (to > g_ot.lines) g_ot.lines = to;
+}
+
+static inline void row_from(uint8_t *d, const uint8_t *ya, const uint8_t *yb, int x0, int x1) {
+    if (ya == yb) { memcpy(d + x0, ya + x0, (size_t)(x1 - x0)); return; }
+#ifdef __ARM_NEON
+    for (int x = x0; x < x1; x += 16) vst1q_u8(d + x, vrhaddq_u8(vld1q_u8(ya + x), vld1q_u8(yb + x)));
+#else
+    for (int x = x0; x < x1; x++) d[x] = (uint8_t)((ya[x] + yb[x] + 1) >> 1);
+#endif
+}
+
 static void c2d_pack(const field_t *f, int *packed, int have, int all, uint8_t *Y, uint8_t *UV, int st) {
-    const int rows = 2 * f->h;
+    const int rows = 2 * f->h, rule = f->lower && g_ot.osd > 0;
+    ot_lines(f, all ? f->h : have);
     for (int r = *packed; r < rows; r++) {
         const int q = r - f->lower;
         const int a = q < 0 ? 0 : q / 2, b = (q & 1) && a + 1 < f->h ? a + 1 : a;
-        if (!all && b >= have) break;
+        const int a2 = r / 2 < f->h ? r / 2 : f->h - 1, b2 = (r & 1) && a2 + 1 < f->h ? a2 + 1 : a2;
+        if (!all && (b >= have || (rule && b2 >= have))) break;
         uint8_t *d = Y + (size_t)st * (size_t)r;
-        if (a == b) memcpy(d, f->y[a], FIELD_W);
-        else {
-#ifdef __ARM_NEON
-            for (int x = 0; x < FIELD_W; x += 16) vst1q_u8(d + x, vrhaddq_u8(vld1q_u8(f->y[a] + x), vld1q_u8(f->y[b] + x)));
-#else
-            for (int x = 0; x < FIELD_W; x++) d[x] = (uint8_t)((f->y[a][x] + f->y[b][x] + 1) >> 1);
-#endif
+        row_from(d, f->y[a], f->y[b], 0, FIELD_W);
+        if (rule) {
+            uint64_t m = g_ot.text[a] | g_ot.text[b] | g_ot.text[a2] | g_ot.text[b2];
+            while (m) {
+                const int k = __builtin_ctzll(m);
+                m &= m - 1;
+                row_from(d, f->y[a2], f->y[b2], k * OT_BLOCK, (k + 1) * OT_BLOCK);
+            }
         }
         if (r & 1) {                     /* both rows of a chroma row are there */
             const int l = r / 2 < f->h ? r / 2 : f->h - 1;
@@ -267,6 +314,7 @@ static void *scaler(void *arg) {
             } else if (!want) g_c2d = NULL;
         }
         picture_begin(&s, f);
+        ot_begin(f);
         screen_buf_t *b = NULL;
         int lines = 0, rows = 0, state;
         uint64_t busy = 0;
