@@ -169,7 +169,7 @@ export class ObjCache {
         const h = this.hashFile(p);
         if (h === null) throw new Error(`${d}: listed by the compiler for ${src} but unreadable`);
         deps[p] = h;
-        if (Math.floor(statSync(p).mtimeMs) >= start) racing = true;   // same millisecond: maybe after
+        if (Math.floor(statSync(p).mtimeMs) > start) racing = true;
       }
       // an input edited while it compiled may not match its hash: this build uses the object, and
       // it never replaces the shared one, which another build may have recorded deps for meanwhile
