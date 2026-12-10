@@ -838,10 +838,12 @@ test("attestation uploads recheck variant and yank eligibility after reading the
     "owner/any-name": [{ tag: "v1.0.0", id: 1, assetId: 11, zip }],
     "other/repo": [{ tag: "v1.0.0", id: 2, assetId: 12, zip }],
   }, { config: { adminPublicKey: ADMIN_PUBLIC_KEY } });
+  const releases: (() => void)[] = [];
   const blockedUpload = (payload: unknown) => {
     let entered!: () => void, release!: () => void;
     const started = new Promise<void>((resolve) => { entered = resolve; });
     const gate = new Promise<void>((resolve) => { release = resolve; });
+    releases.push(release);
     const body = new ReadableStream<Uint8Array>({
       async pull(controller) {
         entered();
@@ -877,7 +879,7 @@ test("attestation uploads recheck variant and yank eligibility after reading the
     const response = await h.call(attestations(digest));
     assert.deepEqual((await response.json() as { bundles: unknown[] }).bundles,
       [bundle(digest, "other owner remains eligible")]);
-  } finally { await h.done(); }
+  } finally { for (const release of releases) release(); await h.done(); }
 });
 
 test("migrates legacy cache metadata and rolls back invalid manifests", async () => {
