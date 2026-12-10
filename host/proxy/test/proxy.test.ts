@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { generateKeyPairSync, sign } from "node:crypto";
+import fs from "node:fs";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { open } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { syncBuiltinESMExports } from "node:module";
 import { test } from "node:test";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import proxyLimits from "../../../contract/mod-proxy.json" with { type: "json" };
@@ -1324,6 +1326,34 @@ test("a tagged GET and an announcement share one lookup", async () => {
     assert.equal(gh.calls.filter(({ url }) => url.endsWith("/releases/tags/v1.0.0")).length, 1);
     assert.equal(gh.calls.filter(({ url }) => url.includes("/attestations/")).length, 1);
   } finally { release(); await h.done(); }
+});
+
+test("failed stage writes remove only files created by the stage", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "tg-proxy-stage-"));
+  const store = new Store(dir);
+  const digest = "a".repeat(64);
+  try {
+    const write = t.mock.method(fs, "writeFileSync", () => { throw new Error("write failed"); });
+    syncBuiltinESMExports();
+    assert.throws(() => store.stageBlob(digest, new Uint8Array([1])), /write failed/);
+    write.mock.restore();
+    syncBuiltinESMExports();
+    assert.deepEqual(fs.readdirSync(join(dir, "sha256")), []);
+
+    const open = t.mock.method(fs, "openSync", () => { throw new Error("open failed"); });
+    const remove = t.mock.method(fs, "rmSync");
+    syncBuiltinESMExports();
+    assert.throws(() => store.stageBlob(digest, new Uint8Array([1])), /open failed/);
+    assert.equal(remove.mock.callCount(), 0);
+    open.mock.restore();
+    remove.mock.restore();
+    syncBuiltinESMExports();
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("failed release insertion does not leave an empty catalog entry", () => {

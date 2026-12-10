@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { open, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -315,7 +315,13 @@ export class Store {
   stageBlob(digest: string, bytes: Uint8Array): string {
     if (!HEX.test(digest)) throw new Error("invalid digest");
     const path = join(this.dir, "sha256", `${digest}.${process.pid}.${randomBytes(6).toString("hex")}.stage`);
-    writeFileSync(path, bytes, { flag: "wx" });
+    const fd = openSync(path, "wx");
+    try { writeFileSync(fd, bytes); }
+    catch (error) {
+      try { closeSync(fd); } finally { rmSync(path, { force: true }); }
+      throw error;
+    }
+    closeSync(fd);
     return path;
   }
   commitStagedBlob(digest: string, stagedPath: string) {
