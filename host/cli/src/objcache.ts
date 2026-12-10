@@ -46,7 +46,8 @@ export function exec(cmd: string, args: string[]): Promise<void> {
   });
 }
 
-/** The prerequisites of a make-style depfile (`obj: a.c b.h \` with `\ ` for spaces). */
+/** The prerequisites of a make-style depfile (`obj: a.c b.h \`); clang writes a space as `\ `, `#` as
+ *  `\#` and `$` as `$$`. */
 export function parseDepfile(text: string): string[] {
   const body = text.replace(/\\\r?\n/g, " ");
   const colon = body.search(/:(\s|$)/);
@@ -55,7 +56,8 @@ export function parseDepfile(text: string): string[] {
   const rest = colon < 0 ? "" : body.slice(colon + 1);
   for (let i = 0; i < rest.length; i++) {
     const c = rest[i];
-    if (c === "\\" && rest[i + 1] === " ") { cur += " "; i++; continue; }
+    if (c === "\\" && (rest[i + 1] === " " || rest[i + 1] === "#")) { cur += rest[++i]; continue; }
+    if (c === "$" && rest[i + 1] === "$") { cur += "$"; i++; continue; }
     if (/\s/.test(c)) { if (cur) deps.push(cur); cur = ""; continue; }
     cur += c;
   }

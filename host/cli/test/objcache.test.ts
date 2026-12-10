@@ -17,9 +17,10 @@ function hostCc(): string | null {
 }
 const cc = process.platform === "win32" ? null : hostCc();
 
-test("depfile parsing joins continuations and keeps escaped spaces", () => {
+test("depfile parsing joins continuations and decodes escaped spaces, # and $", () => {
   assert.deepEqual(parseDepfile("out/a.o: a.c \\\n  inc/a\\ b.h /x/y.h\n"), ["a.c", "inc/a b.h", "/x/y.h"]);
   assert.deepEqual(parseDepfile("C:/o.o: C:/s.c\n"), ["C:/s.c"]);
+  assert.deepEqual(parseDepfile("o.o: /a\\#b/c$$d.c /e.h\n"), ["/a#b/c$d.c", "/e.h"]);
 });
 
 test("allSettledOrThrow waits for every promise before rejecting with the first failure", async () => {
