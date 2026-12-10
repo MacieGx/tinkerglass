@@ -189,8 +189,9 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
       let rows: ReleaseRow[];
       let fresh = false;
       if (existing.length) {
-        pinned(store.releasePins(ref.key, fr.tag), fr);
-        for (const row of existing) {
+        const pins = store.releasePins(ref.key, fr.tag);
+        pinned(pins, fr);
+        for (const row of pins) {
           const asset = fr.assets.find((a) => a.assetId === row.asset_id)!;
           if (asset.sha256 !== undefined) continue;
           let bytes: Uint8Array | undefined;

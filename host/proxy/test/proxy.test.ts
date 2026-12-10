@@ -684,16 +684,22 @@ test("deleting a cached variant preserves the complete upstream release pin", as
   const first = await archive("1.0.0");
   const second = await archive("1.0.0", "alpha", { other: "2.0.0" });
   const [firstDigest, secondDigest] = await Promise.all([first, second].map(sha256Hex));
-  const h = await harness({ "owner/any-name": [{ tag: "v1.0.0", id: 1, assetId: 11, zip: first, variants: [
-    { name: "tinkerglass-mod-one.zip", assetId: 11, zip: first },
+  const variants = [
+    { name: "tinkerglass-mod-one.zip", assetId: 11, zip: first, digest: false },
     { name: "tinkerglass-mod-two.zip", assetId: 12, zip: second },
-  ] }] }, { config: { adminPublicKey: ADMIN_PUBLIC_KEY } });
+  ];
+  const h = await harness({ "owner/any-name": [{ tag: "v1.0.0", id: 1, assetId: 11, zip: first, variants }] },
+    { config: { adminPublicKey: ADMIN_PUBLIC_KEY } });
   try {
     assert.equal((await h.call(`${REPO}/-/releases/v1.0.0`, { method: "POST" })).status, 200);
     const variant = `${REPO}/-/releases/v1.0.0/mods/alpha/variants/${firstDigest}`;
     assert.equal((await h.call(variant, { method: "DELETE",
       headers: { authorization: `Bearer ${DELETE_TOKEN}` } })).status, 204);
     assert.equal((await h.call(`${REPO}/-/releases/v1.0.0`, { method: "POST" })).status, 200);
+    variants[0].zip = first.slice();
+    variants[0].zip[0] ^= 1;
+    assert.equal((await h.call(`${REPO}/-/releases/v1.0.0`, { method: "POST" })).status, 502);
+    variants[0].zip = first;
 
     rmSync(join(h.dir, "sha256", secondDigest));
     const repaired = await h.call(`${REPO}/-/releases/v1.0.0/mods/alpha/variants/${secondDigest}/archive`);
