@@ -35,6 +35,7 @@ int  screen_start(void);
  * copies the picture's part of source rows [a, a + n) into b. All row numbers multiples of 16. */
 typedef struct { uint8_t *y, *uv; int stride, w, h; } screen_c2d_t;
 screen_c2d_t *screen_c2d_open(int src_w, int src_h, int scratch_h);
+void screen_c2d_clean(void);              /* before the engine writes buffers the CPU wrote */
 int  screen_c2d_slice(screen_buf_t *b, int rows, int sa, int sb, int a, int n);
 void screen_c2d_stats(uint32_t *jobs, uint32_t *fails);
 /* The plane shows src_w x src_h of each buffer scaled to out_w x out_h, centred (a test) */

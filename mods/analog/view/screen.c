@@ -399,6 +399,17 @@ static int c2d_filter(double across, double down) {
     return H.c2d_coef ? H.c2d_coef(C.inst, &tab) : -1;
 }
 
+static void c2d_clean(void) {
+    /* the picture buffers may hold lines the CPU wrote: out of the cache now, or a later eviction would overwrite what the
+     * engine writes */
+    for (int i = 0; i < BUFS; i++) {
+        const size_t n = (size_t)S.buf[i].b.stride * 1080u * 3u / 2u;
+        for (size_t o = 0; o < n; o += 64) __asm__ volatile("dc civac, %0" :: "r"(S.buf[i].b.y + o));
+    }
+    __asm__ volatile("dsb sy");
+}
+void screen_c2d_clean(void) { c2d_clean(); }
+
 screen_c2d_t *screen_c2d_open(int src_w, int src_h, int scratch_h) {
     uint32_t zero[4] = { 0 };
     uint8_t cfg[3] = { 0, 1, 0 };       /* blocking, as DJI's display sink */
@@ -411,13 +422,7 @@ screen_c2d_t *screen_c2d_open(int src_w, int src_h, int scratch_h) {
     (void)sva; (void)sst;
     C.scr_h = scratch_h;
     C.src = (screen_c2d_t){ va, va + (size_t)st * (size_t)src_h, st, src_w, src_h };
-    /* the picture buffers may hold lines the CPU wrote: out of the cache now, or a later eviction would overwrite what the
-     * engine writes */
-    for (int i = 0; i < BUFS; i++) {
-        const size_t n = (size_t)S.buf[i].b.stride * 1080u * 3u / 2u;
-        for (size_t o = 0; o < n; o += 64) __asm__ volatile("dc civac, %0" :: "r"(S.buf[i].b.y + o));
-    }
-    __asm__ volatile("dsb sy");
+    c2d_clean();
     return &C.src;
 }
 

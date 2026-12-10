@@ -187,7 +187,8 @@ static void show_black(void) {
 /* ---- the 2D engine's way (setting hw_scale, a test) ----
  * The field doubled to 2h rows, NV12: rows of a line and rows half way to the next, the lower field one row further down
  * (it lies half a field line lower), chroma once per line. Then the engine scales slices of it to the picture. */
-static screen_c2d_t *g_c2d;
+static screen_c2d_t *g_c2d, *g_c2d_open;
+static int g_c2d_want;                  /* the setting, switched between fields without a restart */
 #define C2D_SLICES 6
 #define C2D_OVER   16                   /* doubled rows of overlap on each side of a slice */
 
@@ -234,6 +235,14 @@ static void *scaler(void *arg) {
         if (quit) return NULL;
 
         field_t *f = &P.f[i];
+        {
+            const int want = __atomic_load_n(&g_c2d_want, __ATOMIC_RELAXED);
+            if (want && !g_c2d) {
+                if (!g_c2d_open && !(g_c2d_open = screen_c2d_open(FIELD_W, 2 * FIELD_H, 256))) __atomic_store_n(&g_c2d_want, 0, __ATOMIC_RELAXED);
+                else screen_c2d_clean();
+                g_c2d = g_c2d_open;
+            } else if (!want) g_c2d = NULL;
+        }
         picture_begin(&s, f);
         screen_buf_t *b = NULL;
         int lines = 0, rows = 0, state;
@@ -842,8 +851,8 @@ int main(int argc, char **argv) {
     if (screen_open(PIC_W, PIC_H, still_wanted) < 0) goto out;
     show_black();
     if (set.c2d == 1 && !file) {
-        g_c2d = screen_c2d_open(FIELD_W, 2 * FIELD_H, 256);
-        flight_log("scaling: %s", g_c2d ? "the 2D engine (test)" : "the CPU, the 2D engine would not open");
+        g_c2d_want = 1;
+        flight_log("scaling: the 2D engine (test)");
     }
     if (set.c2d >= 2 && !file) {
         g_plane_scale = set.c2d - 2;
@@ -902,7 +911,8 @@ int main(int argc, char **argv) {
             later_call(LATER_READ, settings_fetch);
             if (!file && !fixed_flags && set.wide != wide) { flight_log("bandwidth set to %s MHz: the picture starts again", set.wide ? "20" : "10"); rc = VIEW_RESTART; break; }
             if (!file && !fixed_flags && set.combine != combine) { flight_log("antennas: %s, the picture starts again", set.combine == 2 ? "all four combined" : set.combine ? "two combined" : "the best one"); rc = VIEW_RESTART; break; }
-            if (!file && set.c2d != c2d) { flight_log("scaling set to %s: the picture starts again", set.c2d ? "the 2D engine" : "the CPU"); rc = VIEW_RESTART; break; }
+            if (!file && set.c2d != c2d && (set.c2d >= 2 || c2d >= 2)) { flight_log("scaling set to %s: the picture starts again", set.c2d ? "the display" : "the CPU"); rc = VIEW_RESTART; break; }
+            if (!file && set.c2d != c2d) { flight_log("scaling: %s", set.c2d ? "the 2D engine (test)" : "the CPU"); __atomic_store_n(&g_c2d_want, set.c2d == 1, __ATOMIC_RELAXED); }
         }
         if (g_status) flight_report(mhz, t, start);
     }
