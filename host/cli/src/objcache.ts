@@ -30,6 +30,13 @@ export function limiter(n: number): <T>(fn: () => Promise<T>) => Promise<T> {
   };
 }
 
+/** Promise.all that waits for every promise before rejecting with the first failure, so no compile
+ *  outlives a failed build (its process and temp files would otherwise be left behind). */
+export async function allSettledOrThrow<T>(ps: Promise<T>[]): Promise<T[]> {
+  const settled = await Promise.allSettled(ps);
+  return settled.map((r) => { if (r.status === "rejected") throw r.reason; return r.value; });
+}
+
 export function exec(cmd: string, args: string[]): Promise<void> {
   return new Promise((ok, fail) => {
     execFile(cmd, args, { maxBuffer: 64 * 1024 * 1024 }, (e, stdout, stderr) => {

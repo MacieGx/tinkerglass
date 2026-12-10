@@ -10,7 +10,7 @@ import { dirName, isCore, isExperimental, modRoot, preloadPath, validateManifest
 import device from "../../../contract/device.json" with { type: "json" };
 import { gen } from "./gen.ts";
 import { checkModProtos, protoStatus } from "./genproto.ts";
-import { exec, ObjCache, toolchainId } from "./objcache.ts";
+import { allSettledOrThrow, exec, ObjCache, toolchainId } from "./objcache.ts";
 
 const API = 28;
 const ALLOWED_NEEDED = new Set(["libc.so", "libdl.so", "libm.so", "liblog.so"]);
@@ -175,7 +175,7 @@ export async function build(
     const extra = kind === "lib" ? ["-shared", "-fPIC", "-fvisibility=hidden", `-Wl,-soname,${basename(relOut)}`] : ["-fPIE", "-pie"];
     files.set(relOut, { local: dst, mode: kind === "exe" ? "0755" : "0644", label: kind === "exe" ? "exec" : "lib" });
     jobs.push((async () => {
-      const objects = await Promise.all(srcs.map((s) => cache.object(s, flags)));
+      const objects = await allSettledOrThrow(srcs.map((s) => cache.object(s, flags)));
       await cache.run(async () => {
         await exec(tc.cc, [tc.target, ...COMMON, ...(unit.cflags ?? []), ...extra, ...LD, "-Qunused-arguments", "-o", dst, ...objects, ...(unit.libs ?? []).map((l) => `-l${l}`)]);
         await exec(tc.strip, [kind === "lib" ? "--strip-unneeded" : "--strip-all", dst]);

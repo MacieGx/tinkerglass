@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { exec, limiter, ObjCache, parseDepfile, toolchainId } from "../src/objcache.ts";
+import { allSettledOrThrow, exec, limiter, ObjCache, parseDepfile, toolchainId } from "../src/objcache.ts";
 import { tmpDir } from "../../leftovers.ts";
 
 function hostCc(): string | null {
@@ -20,6 +20,14 @@ const cc = process.platform === "win32" ? null : hostCc();
 test("depfile parsing joins continuations and keeps escaped spaces", () => {
   assert.deepEqual(parseDepfile("out/a.o: a.c \\\n  inc/a\\ b.h /x/y.h\n"), ["a.c", "inc/a b.h", "/x/y.h"]);
   assert.deepEqual(parseDepfile("C:/o.o: C:/s.c\n"), ["C:/s.c"]);
+});
+
+test("allSettledOrThrow waits for every promise before rejecting with the first failure", async () => {
+  let done = false;
+  const slow = new Promise<number>((r) => setTimeout(() => { done = true; r(2); }, 20));
+  await assert.rejects(allSettledOrThrow([Promise.reject(new Error("first")), slow, Promise.reject(new Error("second"))]), /first/);
+  assert.ok(done, "the slow one finished first");
+  assert.deepEqual(await allSettledOrThrow([Promise.resolve(1), Promise.resolve(2)]), [1, 2]);
 });
 
 test("the limiter never runs more than n at once", async () => {
