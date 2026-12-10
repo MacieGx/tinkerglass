@@ -3,7 +3,6 @@
   "public_url": "https://api.tinkerglass.org",
   "limits": {
     "release_archives": 32,
-    "attestation_bundles": 100,
     "attestation_bundle_bytes": 1048576
   }
 }

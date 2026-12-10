@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
 import contract from "../../../contract/mod-proxy.json" with { type: "json" };
 
-export const MAX_BUNDLES = contract.limits.attestation_bundles;
 export const MAX_BUNDLE_BYTES = contract.limits.attestation_bundle_bytes;
 
 const object = (value: unknown): value is Record<string, unknown> =>

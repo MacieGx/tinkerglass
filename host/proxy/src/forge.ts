@@ -1,6 +1,6 @@
 import proxyContract from "../../../contract/mod-proxy.json" with { type: "json" };
 import { ModRepositoryError, requireGitHubModTopic } from "../../core/src/mod/source.ts";
-import { MAX_BUNDLE_BYTES, MAX_BUNDLES } from "./attest.ts";
+import { MAX_BUNDLE_BYTES } from "./attest.ts";
 import { checkUrl, httpGet, ProxyError, type Fetched } from "./http.ts";
 import { decodeSnappyBlock, SnappySizeError } from "./snappy.ts";
 
@@ -139,10 +139,10 @@ export function makeForge(ctx: ForgeContext): Forge {
       let bytes = 0;
       const add = (bundle: unknown) => {
         bytes += Buffer.byteLength(JSON.stringify(bundle));
-        if (bundles.push(bundle) > MAX_BUNDLES || bytes > MAX_BUNDLE_BYTES) throw new ProxyError(413, "too many attestations");
+        if (bytes > MAX_BUNDLE_BYTES) throw new ProxyError(413, "attestations exceed size limit");
+        bundles.push(bundle);
       };
       for (let page = 0; next; page++) {
-        if (page >= 10) throw new ProxyError(502, "too many attestation pages");
         if (seen.has(next)) throw new ProxyError(502, "attestation pagination loop");
         seen.add(next);
         const res = await get(next, "application/json");

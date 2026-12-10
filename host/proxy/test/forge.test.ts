@@ -53,3 +53,14 @@ test("GitHub URL-only attestations enforce decompressed size limit", async () =>
     : new Response(Uint8Array.from([0x81, 0x80, 0x40]), { headers: { "content-type": "application/x-snappy" } }));
   await assert.rejects(forge.attestations("owner/repo", digest), { status: 413 });
 });
+
+test("GitHub attestations can span more than ten pages", async () => {
+  let pages = 0;
+  const forge = make(async () => {
+    pages++;
+    return Response.json({ attestations: [{ bundle: { page: pages } }] }, {
+      headers: pages < 11 ? { link: `<https://api.github.com/next?page=${pages + 1}>; rel="next"` } : {},
+    });
+  });
+  assert.equal((await forge.attestations("owner/repo", digest)).length, 11);
+});

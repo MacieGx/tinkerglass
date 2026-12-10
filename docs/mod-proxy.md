@@ -303,15 +303,15 @@ it fetches for the topic check, so a new mod has stars right away. The proxy doe
 - Every bundle, fetched or uploaded, must have a basic Sigstore bundle shape and a subject digest equal to the artifact
   digest. There is no signature, certificate or identity check: acceptance means "attests this digest".
 - Automatic GitHub lookups only add bundles; empty results, errors and 404 never remove existing bundles. Admin
-  `DELETE` explicitly clears all bundles and lookup status for a digest. At most 100 bundles per digest.
+  `DELETE` explicitly clears all bundles and lookup status for a digest.
 - The attestation route requires the exact cached repository, tag, mod ID and digest;
   reads and uploads do not contact the forge. Reads include yanked variants.
 - `GET .../attestations?after=` returns one bundle and a `next` cursor; repeat with that cursor until `next` is null.
   Without `after`, the endpoint returns the whole set.
 - **GitHub fetch** runs on first cache of a digest and on announce. The first uncached archive request can trigger this
   lookup and waits for it; cache-hit archive requests and listings do not. It reads inline bundles and expiring
-  `bundle_url`s (downloaded immediately, without a token), with at most 10
-  pages, 100 bundles and 1 MiB per lookup. URL-only bundles must be HTTPS `.json.sn` files on
+  `bundle_url`s (downloaded immediately, without a token), with at most 1 MiB of bundles per lookup.
+  URL-only bundles must be HTTPS `.json.sn` files on
   `tmaproduction.blob.core.windows.net`; they use raw Snappy block encoding. Compressed and expanded data are each limited
   to 1 MiB. Exceeding a limit, or a pagination loop, fails the whole lookup with nothing stored.
   `github.checkedAt` (and `error`) is recorded, and a failure never blocks serving the archive.

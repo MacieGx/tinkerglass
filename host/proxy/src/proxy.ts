@@ -4,7 +4,7 @@ import { prerelease, valid } from "semver";
 import { readModRelease } from "../../core/src/mod/release.ts";
 import type { ModSource } from "../../core/src/mod/source.ts";
 import { parseAttestationBundle } from "../../core/src/mod-attestation.ts";
-import { bundleId, canonicalJson, MAX_BUNDLE_BYTES, MAX_BUNDLES } from "./attest.ts";
+import { bundleId, canonicalJson, MAX_BUNDLE_BYTES } from "./attest.ts";
 import { defaultDir, parseConfig, readConfigFile, type ProxyConfig } from "./config.ts";
 import { GITHUB_HOST, makeForge, type Forge, type ForgeAsset, type ForgeRelease } from "./forge.ts";
 import { ProxyError } from "./http.ts";
@@ -156,7 +156,6 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
         for (const b of found) items.set(bundleId(b), canonicalJson(b));
         const known = new Set(store.bundleIds(digest));
         const fresh = [...items].filter(([id]) => !known.has(id)).map(([id, text]) => ({ id, text }));
-        if (known.size + fresh.length > MAX_BUNDLES) throw new ProxyError(413, "too many attestations");
         if (fresh.length) store.addBundles(digest, fresh);
         store.setCheck(digest, iso(), null);
       } catch (error) {
@@ -501,7 +500,6 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
     catch (error) { throw new ProxyError(422, error instanceof Error ? error.message : "invalid bundle"); }
     const known = new Set(store.bundleIds(digest));
     const fresh = [...items].filter(([id]) => !known.has(id)).map(([id, text]) => ({ id, text }));
-    if (known.size + fresh.length > MAX_BUNDLES) throw new ProxyError(413, "too many attestations");
     if (!store.variant(ref.key, tag, modId, digest)) throw new ProxyError(404, "mod variant not found");
     if (store.releasesByDigest(digest, GITHUB_HOST).every((owner) => owner.yanked !== null))
       throw new ProxyError(410, "release yanked");

@@ -1754,6 +1754,25 @@ test("attestations: fetch, dedupe, upload rules, persistence", async () => {
   } finally { rmSync(h.dir, { recursive: true, force: true }); }
 });
 
+test("attestations support more than 100 bundles per digest", async () => {
+  const zip = await archive("1.0.0");
+  const digest = await sha256Hex(zip);
+  const h = await harness({ "owner/any-name": [{ tag: "v1.0.0", id: 1, assetId: 11, zip }] },
+    { config: { adminPublicKey: ADMIN_PUBLIC_KEY } });
+  try {
+    h.gh.state.attestations = Array.from({ length: 101 }, (_, i) => bundle(digest, `upstream-${i}`));
+    assert.equal((await h.call(`${REPO}/-/releases/v1.0.0`, { method: "POST" })).status, 200);
+    const fetched = await (await h.call(attestations(digest))).json() as { bundles: unknown[] };
+    assert.equal(fetched.bundles.length, 101);
+    const uploaded = await h.call(attestations(digest), {
+      method: "POST", headers: { authorization: `Bearer ${ADMIN_TOKEN}` },
+      body: JSON.stringify(bundle(digest, "uploaded")),
+    });
+    assert.equal(uploaded.status, 200);
+    assert.equal(((await uploaded.json()) as { bundles: unknown[] }).bundles.length, 102);
+  } finally { await h.done(); }
+});
+
 test("fresh announcements query attestations once", async () => {
   const zip = await archive("1.0.0");
   const h = await harness({ "owner/any-name": [{ tag: "v1.0.0", id: 1, assetId: 11, zip }] });
