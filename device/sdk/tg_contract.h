@@ -38,6 +38,7 @@
 #define TG_PATH_RADIO_POWER_2 "/sys/class/gpio/gpio99/value"
 #define TG_PATH_RADIO_CONSOLE "/dev/ttyS1"
 #define TG_PATH_RADIO_FIRMWARE "/vendor/modem_firmware/sparrow2"
+#define TG_PATH_RADIO_FIRMWARE_SET "/vendor/modem_firmware/sparrow2/za530_pro"
 #define TG_PATH_RADIO_CALIBRATION "/cali/sdr/nvram"
 #define TG_PATH_USB_SYSFS "/sys/bus/usb/devices"
 #define TG_PATH_USB_NODES "/dev/bus/usb"

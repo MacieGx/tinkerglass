@@ -34,6 +34,7 @@
     "radio_power_2": "/sys/class/gpio/gpio99/value",
     "radio_console": "/dev/ttyS1",
     "radio_firmware": "/vendor/modem_firmware/sparrow2",
+    "radio_firmware_set": "/vendor/modem_firmware/sparrow2/za530_pro",
     "radio_calibration": "/cali/sdr/nvram",
     "usb_sysfs": "/sys/bus/usb/devices",
     "usb_nodes": "/dev/bus/usb"
