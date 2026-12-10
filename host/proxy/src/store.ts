@@ -147,8 +147,9 @@ export class Store {
       .run(m.key, m.host, m.url);
   }
   addModRelease(m: { key: string; host: string; url: string },
-    rows: Omit<ReleaseRow, "downloads" | "yanked">[]) {
+    rows: Omit<ReleaseRow, "downloads" | "yanked">[], staged: { digest: string; path: string }[] = []) {
     this.db.exec("BEGIN IMMEDIATE");
+    const published: string[] = [];
     try {
       this.touchMod(m);
       if (this.release(m.key, rows[0].tag).length) {
@@ -164,9 +165,24 @@ export class Store {
         insert.run(r.mod, r.tag, r.mod_id, r.release_id, r.asset_id, r.sha256, r.size, r.manifest);
         pin.run(r.mod, r.tag, r.release_id, r.asset_id, r.sha256, r.size);
       }
+      for (const blob of staged) {
+        this.commitStagedBlob(blob.digest, blob.path);
+        published.push(blob.digest);
+      }
       this.db.exec("COMMIT");
       return true;
-    } catch (error) { this.db.exec("ROLLBACK"); throw error; }
+    } catch (error) {
+      try {
+        for (const digest of published) {
+          if (!this.db.prepare("SELECT 1 FROM releases WHERE sha256 = ? AND NOT (mod = ? AND tag = ?) LIMIT 1")
+            .get(digest, m.key, rows[0].tag)) {
+            rmSync(join(this.dir, "sha256", digest), { force: true });
+            this.verifiedBlobs.delete(digest);
+          }
+        }
+      } finally { this.db.exec("ROLLBACK"); }
+      throw error;
+    }
   }
   setStars(key: string, stars: number) { this.db.prepare("UPDATE mods SET stars = ? WHERE key = ?").run(stars, key); }
   countDownload(row: ReleaseRow) {
@@ -324,28 +340,12 @@ export class Store {
     closeSync(fd);
     return path;
   }
-  commitStagedBlob(digest: string, stagedPath: string) {
+  private commitStagedBlob(digest: string, stagedPath: string) {
     if (!HEX.test(digest)) throw new Error("invalid digest");
     this.verifiedBlobs.delete(digest);
     renameSync(stagedPath, join(this.dir, "sha256", digest));
   }
   discardStagedBlob(stagedPath: string) { rmSync(stagedPath, { force: true }); }
-  removeBlobIfUnreferenced(digest: string) {
-    if (!HEX.test(digest)) throw new Error("invalid digest");
-    this.db.exec("BEGIN IMMEDIATE");
-    try {
-      if (this.db.prepare("SELECT 1 FROM releases WHERE sha256 = ? LIMIT 1").get(digest)) {
-        this.db.exec("ROLLBACK");
-        return;
-      }
-      this.verifiedBlobs.delete(digest);
-      rmSync(join(this.dir, "sha256", digest), { force: true });
-      this.db.exec("COMMIT");
-    } catch (error) {
-      this.db.exec("ROLLBACK");
-      throw error;
-    }
-  }
   writeBlob(digest: string, bytes: Uint8Array) {
     if (!HEX.test(digest)) throw new Error("invalid digest");
     this.verifiedBlobs.delete(digest);

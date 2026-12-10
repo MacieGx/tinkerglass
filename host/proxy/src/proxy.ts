@@ -232,8 +232,7 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
               sha256: digest, size: bytes.length, manifest: JSON.stringify(manifest), downloads: 0, yanked: null,
             });
           }
-          for (const blob of staged) store.commitStagedBlob(blob.digest, blob.path);
-          fresh = store.addModRelease({ key: ref.key, host: ref.host, url: ref.url }, rows);
+          fresh = store.addModRelease({ key: ref.key, host: ref.host, url: ref.url }, rows, staged);
           if (fresh) log(`cached ${ref.key}@${fr.tag} (${rows.length} archives)`);
           else {
             const concurrent = store.release(ref.key, fr.tag);
@@ -243,9 +242,6 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
               throw new ProxyError(502, "release changed upstream");
             rows = concurrent;
           }
-        } catch (error) {
-          for (const blob of staged) store.removeBlobIfUnreferenced(blob.digest);
-          throw error;
         } finally {
           for (const blob of staged) store.discardStagedBlob(blob.path);
         }

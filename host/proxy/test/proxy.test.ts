@@ -1369,6 +1369,34 @@ test("failed release insertion does not leave an empty catalog entry", () => {
   } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
+test("failed archive publication rolls back rows and only removes unreferenced blobs", () => {
+  const dir = mkdtempSync(join(tmpdir(), "tg-proxy-publication-"));
+  const store = new Store(dir);
+  const mod = { key: "github.com/a/b", host: "github.com", url: "https://github.com/a/b" };
+  const first = new Uint8Array([1]);
+  const firstDigest = "a".repeat(64);
+  const secondDigest = "b".repeat(64);
+  const row = (digest: string, assetId: number) => ({
+    mod: mod.key, tag: "v1.0.0", mod_id: "alpha", release_id: 1, asset_id: assetId,
+    sha256: digest, size: 1, manifest: "{}",
+  });
+  try {
+    const staged = store.stageBlob(firstDigest, first);
+    assert.throws(() => store.addModRelease(mod, [row(firstDigest, 1), row(secondDigest, 2)], [
+      { digest: firstDigest, path: staged }, { digest: secondDigest, path: join(dir, "missing") },
+    ]));
+    assert.equal(store.release(mod.key, "v1.0.0").length, 0);
+    assert.equal(existsSync(join(dir, "sha256", firstDigest)), false);
+    assert.equal(existsSync(join(dir, "sha256", secondDigest)), false);
+    store.writeBlob(firstDigest, first);
+    const stagedAgain = store.stageBlob(firstDigest, first);
+    store.db.exec("CREATE TRIGGER reject_release BEFORE INSERT ON releases BEGIN SELECT RAISE(FAIL, 'test failure'); END");
+    assert.throws(() => store.addModRelease(mod, [row(firstDigest, 1)], [{ digest: firstDigest, path: stagedAgain }]));
+    assert.deepEqual(new Uint8Array(readFileSync(join(dir, "sha256", firstDigest))), first);
+    store.discardStagedBlob(stagedAgain);
+  } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
 test("cached versions remain independently downloadable after restart and upstream failure", async () => {
   const first = await archive("1.0.0");
   const second = await archive("2.0.0");
