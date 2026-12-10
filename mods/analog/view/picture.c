@@ -25,16 +25,17 @@ static inline uint8_t tap4(int a, int b, int c, int d, const uint8_t *w) {
     return (uint8_t)(v < 0 ? 0 : v > 255 ? 255 : v);
 }
 
-/* Across: 8 output pixels at a time come from 16 neighbouring input pixels. */
-typedef struct { int16_t base; uint8_t idx[4][8], w[4][8]; } group_t;
-static group_t g_luma[PIC_W / 8], g_chroma[PIC_W / 2 / 8];
+/* Across: 16 output pixels at a time come from 16 neighbouring input pixels (11 at 4/9). */
+#define GROUP 16
+typedef struct { int16_t base; uint8_t idx[4][GROUP], w[4][GROUP]; } group_t;
+static group_t g_luma[PIC_W / GROUP], g_chroma[PIC_W / 2 / GROUP];
 
 #define PAD 16          /* edge pixels repeated on both sides of a line */
 
 static void build_groups(group_t *g, int out, int in) {
-    for (int i = 0; i < out / 8; i++)
-        for (int k = 0; k < 8; k++) {
-            double x = (i * 8 + k + 0.5) * in / out - 0.5;
+    for (int i = 0; i < out / GROUP; i++)
+        for (int k = 0; k < GROUP; k++) {
+            double x = (i * GROUP + k + 0.5) * in / out - 0.5;
             int x0 = (int)floor(x);
             if (!k) g[i].base = (int16_t)(x0 - 1);
             taps_t t = cubic(x - x0);
@@ -55,17 +56,20 @@ static void across(const uint8_t *src, int in, uint8_t *dst, const group_t *g, i
     memset(line, src[0], PAD);
     memcpy(line + PAD, src, (size_t)in);
     memset(line + PAD + in, src[in - 1], PAD);
-    for (int i = 0; i < groups; i++, g++, dst += 8) {
+    for (int i = 0; i < groups; i++, g++, dst += GROUP) {
         const uint8_t *s = line + PAD + g->base;
 #ifdef __ARM_NEON
         const uint8x16_t v = vld1q_u8(s);
-        uint16x8_t pos = vmull_u8(vqtbl1_u8(v, vld1_u8(g->idx[1])), vld1_u8(g->w[1]));
-        pos = vmlal_u8(pos, vqtbl1_u8(v, vld1_u8(g->idx[2])), vld1_u8(g->w[2]));
-        uint16x8_t neg = vmull_u8(vqtbl1_u8(v, vld1_u8(g->idx[0])), vld1_u8(g->w[0]));
-        neg = vmlal_u8(neg, vqtbl1_u8(v, vld1_u8(g->idx[3])), vld1_u8(g->w[3]));
-        vst1_u8(dst, vqrshrn_n_u16(vqsubq_u16(pos, neg), 7));
+        const uint8x16x4_t ix = vld1q_u8_x4(g->idx[0]), w = vld1q_u8_x4(g->w[0]);
+        const uint8x16_t a = vqtbl1q_u8(v, ix.val[0]), b = vqtbl1q_u8(v, ix.val[1]);
+        const uint8x16_t c = vqtbl1q_u8(v, ix.val[2]), d = vqtbl1q_u8(v, ix.val[3]);
+        uint16x8_t lo = vmlal_u8(vmull_u8(vget_low_u8(b), vget_low_u8(w.val[1])), vget_low_u8(c), vget_low_u8(w.val[2]));
+        uint16x8_t hi = vmlal_high_u8(vmull_high_u8(b, w.val[1]), c, w.val[2]);
+        lo = vqsubq_u16(lo, vmlal_u8(vmull_u8(vget_low_u8(a), vget_low_u8(w.val[0])), vget_low_u8(d), vget_low_u8(w.val[3])));
+        hi = vqsubq_u16(hi, vmlal_high_u8(vmull_high_u8(a, w.val[0]), d, w.val[3]));
+        vst1q_u8(dst, vqrshrn_high_n_u16(vqrshrn_n_u16(lo, 7), hi, 7));
 #else
-        for (int k = 0; k < 8; k++) {
+        for (int k = 0; k < GROUP; k++) {
             const uint8_t w[4] = { g->w[0][k], g->w[1][k], g->w[2][k], g->w[3][k] };
             dst[k] = tap4(s[g->idx[0][k]], s[g->idx[1][k]], s[g->idx[2][k]], s[g->idx[3][k]], w);
         }
@@ -81,13 +85,19 @@ static void find_text(scaler_t *s, int l) {
     const uint8_t *p = s->across[0][l];
     unsigned n = 0;
     for (int b = 0; b < PIC_W / OSD_BLOCK; b++, p += OSD_BLOCK) {
-        uint8_t hi = 0, lo = 255, c = 0;
+#ifdef __ARM_NEON
+        const uint8x16_t v = vld1q_u8(p);
+        const unsigned c = vaddvq_u8(vshrq_n_u8(vcgeq_u8(v, vdupq_n_u8(OSD_WHITE)), 7));
+        const int dark = vmaxvq_u8(vcleq_u8(v, vdupq_n_u8(OSD_BLACK))) != 0;
+#else
+        unsigned c = 0;
+        int dark = 0;
         for (int x = 0; x < OSD_BLOCK; x++) {
-            hi = p[x] > hi ? p[x] : hi;
-            lo = p[x] < lo ? p[x] : lo;
-            c = (uint8_t)(c + (p[x] >= OSD_WHITE));
+            c += p[x] >= OSD_WHITE;
+            dark |= p[x] <= OSD_BLACK;
         }
-        s->text[l][b] = hi >= OSD_WHITE && lo <= OSD_BLACK;
+#endif
+        s->text[l][b] = c && dark;
         n += s->text[l][b] ? c : 0;
     }
     s->white[0][l] = (uint16_t)n;
@@ -112,10 +122,10 @@ void picture_begin(scaler_t *s, const field_t *f) {
 
 void picture_across(scaler_t *s, const field_t *f, int line0, int line1) {
     for (int l = line0; l < line1; l++) {
-        across(f->y[l], FIELD_W, s->across[0][l], g_luma, PIC_W / 8);
+        across(f->y[l], FIELD_W, s->across[0][l], g_luma, PIC_W / GROUP);
         find_text(s, l);
         for (int p = 0; p < 2; p++)
-            across(f->c[p][l], FIELD_W / 2, s->across[1 + p][l], g_chroma, PIC_W / 2 / 8);
+            across(f->c[p][l], FIELD_W / 2, s->across[1 + p][l], g_chroma, PIC_W / 2 / GROUP);
     }
 }
 
@@ -158,31 +168,41 @@ static inline uint8x16_t down16(const uint8_t *const r[4], int x, const vtaps_t 
 }
 #endif
 
-/* The row's blocks with text once more, with a whole line between the fields instead of half a
- * one: a quarter up in one and down in the other, so that the text stays where it is on average. */
-static void text_row(const scaler_t *s, const field_t *f, int row, int line, uint8_t *o) {
+/* The blocks with text near a field line, and the row's blocks among them once more, with a whole line between the
+ * fields instead of half a one: a quarter up in one and down in the other, so that the text stays where it is on
+ * average. */
+typedef struct { int line, n; uint16_t x[PIC_W / OSD_BLOCK]; } text_blocks_t;
+
+static void text_blocks(const scaler_t *s, const field_t *f, int line, text_blocks_t *t) {
     enum { N = PIC_W / OSD_BLOCK };
     uint8_t near[N + 2] = { 0 };            /* with a margin, for the black edge */
     for (int l = line - 1 < 0 ? 0 : line - 1; l <= line + 2 && l < f->h; l++)
         for (int b = 0; b < N; b++) near[b + 1] |= s->text[l][b];
+    t->line = line;
+    t->n = 0;
+    for (int b = 0; b < N; b++)
+        if (near[b] | near[b + 1] | near[b + 2]) t->x[t->n++] = (uint16_t)(b * OSD_BLOCK);
+}
+
+static void text_row(const scaler_t *s, const field_t *f, int row, const text_blocks_t *t, uint8_t *o) {
     const uint8_t *q[4];
-    const taps_t t = row_taps(f, row, PIC_H, TEXT_MOVE(f), s->across[0][0], q, NULL);
+    const taps_t k = row_taps(f, row, PIC_H, TEXT_MOVE(f), s->across[0][0], q, NULL);
 #ifdef __ARM_NEON
-    const vtaps_t v = vtaps(t);
+    const vtaps_t v = vtaps(k);
 #endif
-    for (int b = 0; b < N; b++) {
-        if (!(near[b] | near[b + 1] | near[b + 2])) continue;
-        const int x = b * OSD_BLOCK;
+    for (int i = 0; i < t->n; i++) {
+        const int x = t->x[i];
 #ifdef __ARM_NEON
         vst1q_u8(o + x, down16(q, x, &v));
 #else
-        for (int i = x; i < x + OSD_BLOCK; i++) o[i] = tap4(q[0][i], q[1][i], q[2][i], q[3][i], t.w);
+        for (int j = x; j < x + OSD_BLOCK; j++) o[j] = tap4(q[0][j], q[1][j], q[2][j], q[3][j], k.w);
 #endif
     }
 }
 
 void picture_down(const scaler_t *s, const field_t *f, uint8_t *y, uint8_t *uv, int stride, int row0, int row1) {
     const uint8_t *r[4], *q[4];
+    text_blocks_t text = { .line = -FIELD_H };
     for (int row = row0; row < row1; row++) {
         int line;
         const taps_t t = row_taps(f, row, PIC_H, 0, s->across[0][0], r, &line);
@@ -193,7 +213,9 @@ void picture_down(const scaler_t *s, const field_t *f, uint8_t *y, uint8_t *uv, 
         for (; x < PIC_W; x += 16) vst1q_u8(o + x, down16(r, x, &v));
 #endif
         for (; x < PIC_W; x++) o[x] = tap4(r[0][x], r[1][x], r[2][x], r[3][x], t.w);
-        if (s->osd > 0) text_row(s, f, row, line, o);
+        if (s->osd <= 0) continue;
+        if (text.line != line) text_blocks(s, f, line, &text);
+        if (text.n) text_row(s, f, row, &text, o);
     }
     for (int row = row0 / 2; row < row1 / 2; row++) {
         const taps_t t = row_taps(f, row, PIC_H / 2, 0, s->across[1][0], r, NULL);
@@ -271,18 +293,18 @@ static void calm(uint8_t *p, uint8_t *old, int n) {
     int16_t d[FIELD_W + 16];
     int16_t *e = d + 8;
     for (int x = 0; x < n; x++) e[x] = (int16_t)(old[x] - p[x]);
-    for (int x = 1; x <= 8; x++) { e[-x] = e[0]; e[n - 1 + x] = e[n - 1]; }
+    e[-2] = e[-1] = e[0];
+    e[n] = e[n + 1] = e[n - 1];
     int x = 0;
 #ifdef __ARM_NEON
-    const int16x8_t reach = vdupq_n_s16(CALM_REACH * 8), top = vdupq_n_s16(CALM_MAX);
+    /* the weight is a multiple of 4 up to 160, so (e * w + 128) >> 8 is (e * w/4 + 32) >> 6, which stays in 16 bits */
+    const int16x8_t reach = vdupq_n_s16(CALM_REACH * 8), top = vdupq_n_s16(CALM_MAX / 4);
     for (; x < n; x += 8) {
         const int16x8_t c = vld1q_s16(e + x);
         int16x8_t m = vaddq_s16(vshlq_n_s16(c, 1), vshlq_n_s16(vaddq_s16(vld1q_s16(e + x - 1), vld1q_s16(e + x + 1)), 1));
         m = vabsq_s16(vaddq_s16(m, vaddq_s16(vld1q_s16(e + x - 2), vld1q_s16(e + x + 2))));
-        const int16x8_t w = vminq_s16(vshlq_n_s16(vqsubq_s16(reach, vminq_s16(m, reach)), 2), top);
-        const int32x4_t lo = vrshrq_n_s32(vmull_s16(vget_low_s16(c), vget_low_s16(w)), 8), hi = vrshrq_n_s32(vmull_high_s16(c, w), 8);
-        const int16x8_t o = vaddq_s16(vreinterpretq_s16_u16(vmovl_u8(vld1_u8(p + x))), vcombine_s16(vmovn_s32(lo), vmovn_s32(hi)));
-        const uint8x8_t r = vqmovun_s16(o);
+        const int16x8_t w = vminq_s16(vsubq_s16(reach, vminq_s16(m, reach)), top);
+        const uint8x8_t r = vqmovun_s16(vaddq_s16(vreinterpretq_s16_u16(vmovl_u8(vld1_u8(p + x))), vrshrq_n_s16(vmulq_s16(c, w), 6)));
         vst1_u8(p + x, r);
         vst1_u8(old + x, r);
     }
