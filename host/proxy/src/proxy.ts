@@ -167,6 +167,13 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
     });
   }
 
+  async function lookupRelease(ref: Ref, tag: string, rows: ReleaseRow[]) {
+    for (const digest of new Set(rows.map((row) => row.sha256))) {
+      if (store.release(ref.key, tag).some((row) => row.sha256 === digest))
+        await lookup(ref, digest);
+    }
+  }
+
   async function resolve(ref: Ref, tag: string, force: boolean, beforeUpstream: () => void): Promise<ReleaseRow[]> {
     const cached = store.release(ref.key, tag);
     if (cached.length && !force) return cached;
@@ -249,8 +256,7 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
       return { rows, fresh };
     });
     // an announcement looks attestations up itself
-    if (fresh && !force)
-      for (const digest of new Set(rows.map((row) => row.sha256))) await lookup(ref, digest);
+    if (fresh && !force) await lookupRelease(ref, tag, rows);
     return rows;
   }
 
@@ -377,7 +383,7 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
         const ref = makeRef(host, rest.slice(0, dash));
         beforeUpstream();
         const rows = await resolve(ref, tag, true, beforeUpstream);
-        for (const digest of new Set(rows.map((row) => row.sha256))) await lookup(ref, digest);
+        await lookupRelease(ref, tag, rows);
         return jsonResponse(200, view(ref.key));
       }
       if (tail.length === 4 && tail[0] === "releases" && tail[2] === "mods") {

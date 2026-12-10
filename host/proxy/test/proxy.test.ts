@@ -1802,6 +1802,37 @@ test("fresh announcements query attestations once", async () => {
   } finally { await h.done(); }
 });
 
+test("deleted releases do not start later attestation lookups", async () => {
+  const first = await archive("1.0.0");
+  const second = await archive("1.0.0", "bravo");
+  const releases = { "owner/any-name": [{ tag: "v1.0.0", id: 1, assetId: 11, zip: first, variants: [
+    { name: "tinkerglass-mod-one.zip", assetId: 11, zip: first },
+    { name: "tinkerglass-mod-two.zip", assetId: 12, zip: second },
+  ] }] };
+  const gh = github(releases);
+  let release!: () => void, entered!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const started = new Promise<void>((resolve) => { entered = resolve; });
+  let lookups = 0;
+  const h = await harness(releases, { config: { adminPublicKey: ADMIN_PUBLIC_KEY }, fetch: async (input, init) => {
+    if (String(input).includes("/attestations/")) {
+      lookups++;
+      if (lookups === 1) { entered(); await gate; }
+    }
+    return gh.fetcher(input, init);
+  } });
+  try {
+    const pending = h.call(`${REPO}/-/releases/v1.0.0`, { method: "POST" });
+    await within(started, "first attestation lookup");
+    assert.equal((await h.call(`${REPO}/-/releases/v1.0.0`, {
+      method: "DELETE", headers: { authorization: `Bearer ${DELETE_TOKEN}` },
+    })).status, 204);
+    release();
+    await pending;
+    assert.equal(lookups, 1);
+  } finally { release(); await h.done(); }
+});
+
 test("a stale attestation lookup cannot restore a cleared digest", async () => {
   const zip = await archive("1.0.0");
   const digest = await sha256Hex(zip);
