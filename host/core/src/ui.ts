@@ -435,11 +435,13 @@ export class UiDriver {
       if (r.stop === "lost")
         this.fail(`connection lost during ${rest.join(" ")}; ${r.done} of ${rest.length} handled per the read-back, not pressing again`);
       rest = rest.slice(r.done);
+      // also when all keys were counted: one of them was not ours, so one of ours may not have landed
+      if (r.stop === "moved")
+        this.fail(`${rest.length ? `not pressing ${rest.join(" ")}` : "stopping"}: the app took a key that tg ui did not press (someone on the buttons?)`);
       if (!rest.length) return this.state;
       if (r.stop === "closed") {
         if (!this.isOpen(r.state)) this.fail(`the app closed before ${rest.join(" ")}`);
       } else if (r.stop === "timeout") this.fail(`the app did not handle ${rest[0]} within the timeout`);
-      else if (r.stop === "moved") this.fail(`not pressing ${rest.join(" ")}: the app took a key that tg ui did not press (someone on the buttons?)`);
       if (r.stop === "dropped") await sleep(150);
       if (!r.state) this.fail(`no state after ${rest.join(" ")}`);
       s = r.state!;

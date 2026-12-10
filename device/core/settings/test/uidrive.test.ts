@@ -5,7 +5,7 @@ import { appendFileSync, chmodSync, existsSync, mkdtempSync, readFileSync, rmSyn
 import { join } from "node:path";
 import { linuxC } from "../../../../host/testing.ts";
 import { device } from "../../../../host/core/src/contract.ts";
-import { checkUi, deviceTransport, parseUiState, predicateArgs, pressScript, runUiCommand, runUiScript, tokenize, UiDriver, UiError } from "../../../../host/core/src/ui.ts";
+import { checkUi, deviceTransport, parseUiState, predicateArgs, pressScript, runUiCommand, runUiScript, tokenize, UiDriver, UiError, type UiTransport } from "../../../../host/core/src/ui.ts";
 import { tmpDir } from "../../../../host/leftovers.ts";
 import { buildConsole, Rig, withRig as withRigIn } from "./rig.ts";
 
@@ -231,6 +231,15 @@ test("a press lost before it ran, with a key of someone else counted: fail, neve
     await assert.rejects(d.press(["DOWN", "DOWN"]), /connection lost during DOWN DOWN; 1 of 2 handled per the read-back, not pressing again/);
     assert.equal(rig.keys().length, sent, "no key went out");
   });
+});
+
+test("all keys counted but one of them not ours (moved): stop, not success", async () => {
+  const s = parseUiState("tgui\t1\nreq\tt\nseq\t1\npid\t5\napp\tsettings\nopen\t1\nkeys\t3\ndropped\t0\nview\tpane\n")!;
+  const t: UiTransport = {
+    read: async () => s, launch: async () => {}, end: async () => {},
+    press: async () => ({ done: 1, stop: "moved", state: { ...s, keys: 5 } }),   // a lost answer whose read-back counts 2 of 1
+  };
+  await assert.rejects(new UiDriver(t).press(["DOWN"]), /stopping: the app took a key that tg ui did not press/);
 });
 
 test("a key count past the expected one after our key is a key we did not press: stop", () => {
