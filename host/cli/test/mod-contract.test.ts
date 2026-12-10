@@ -34,9 +34,13 @@ test("a key that maps to the include guard is refused", () => {
   assert.throws(() => genModHeader("my_mod", { my_mod: { contract_h: 0 } }), /TG_MY_MOD_CONTRACT_H is defined twice/);
 });
 
-test("a string with a control character is refused: it would not be a C string literal", () => {
+test("a string that is not printable ASCII is refused: it would not be a C string literal", () => {
   assert.throws(() => genModHeader("my_mod", { my_mod: { reset: "\u001b[0m" } }), /contract.json/);
   assert.throws(() => genModHeader("my_mod", { my_mod: { names: ["a", "b\u0000"] } }), /contract.json/);
+  assert.throws(() => genModHeader("my_mod", { my_mod: { del: "a\u007f" } }), /contract.json/);
+  assert.throws(() => genModHeader("my_mod", { my_mod: { half: "\ud800" } }), /contract.json/);
+  assert.throws(() => genModHeader("my_mod", { my_mod: { name: "café" } }), /contract.json/);
+  assert.match(genModHeader("my_mod", { my_mod: { quoted: "a \"b\" \\c ~" } }), /^#define TG_MY_MOD_QUOTED "a \\"b\\" \\\\c ~"$/m);
 });
 
 test("the schema refuses nested objects and odd names", () => {

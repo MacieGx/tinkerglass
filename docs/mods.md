@@ -226,7 +226,7 @@ only it touches) go in `contract.json` next to `mod.json`, as blocks of named va
 path of the mod's preload and programs; `#include "tg_<id>_contract.h"`. A name the platform header
 already defines is an error, so a mod cannot shadow a platform value. Commit the generated header
 (CI checks it is current); TypeScript imports the JSON. Keys starting with `$` are comments, and a
-string holds no control characters. Another mod's values are not yours to include: a mod that talks
+string is printable ASCII. Another mod's values are not yours to include: a mod that talks
 to another copies the few values of that interface into its own contract and pins the other mod's
 version in `requires`.
 
