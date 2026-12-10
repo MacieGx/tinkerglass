@@ -682,6 +682,37 @@ test("archive rechecks a yank after blob repair", async () => {
   } finally { release(); await h.done(); }
 });
 
+test("blob repair does not restore an archive deleted during download", async () => {
+  const first = await archive("1.0.0");
+  const second = await archive("1.0.0", "bravo");
+  const digest = await sha256Hex(first);
+  const releases = { "owner/any-name": [{ tag: "v1.0.0", id: 1, assetId: 11, zip: first, variants: [
+    { name: "tinkerglass-mod-one.zip", assetId: 11, zip: first },
+    { name: "tinkerglass-mod-two.zip", assetId: 12, zip: second },
+  ] }] };
+  const gh = github(releases);
+  let release!: () => void, entered!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const started = new Promise<void>((resolve) => { entered = resolve; });
+  let block = false;
+  const h = await harness(releases, { config: { adminPublicKey: ADMIN_PUBLIC_KEY }, fetch: async (input, init) => {
+    if (block && String(input).endsWith("/releases/assets/11")) { entered(); await gate; }
+    return gh.fetcher(input, init);
+  } });
+  const path = `${REPO}/-/releases/v1.0.0/mods/alpha/variants/${digest}`;
+  try {
+    assert.equal((await h.call(`${REPO}/-/releases/v1.0.0`, { method: "POST" })).status, 200);
+    rmSync(join(h.dir, "sha256", digest));
+    block = true;
+    const pending = h.call(`${path}/archive`);
+    await within(started, "blob repair download");
+    assert.equal((await h.call(path, { method: "DELETE", headers: { authorization: `Bearer ${DELETE_TOKEN}` } })).status, 204);
+    release();
+    assert.equal((await pending).status, 404);
+    assert.equal(existsSync(join(h.dir, "sha256", digest)), false);
+  } finally { release(); await h.done(); }
+});
+
 test("deleting a cached variant preserves the complete upstream release pin", async () => {
   const first = await archive("1.0.0");
   const second = await archive("1.0.0", "alpha", { other: "2.0.0" });

@@ -268,7 +268,7 @@ export function createProxy(options: ProxyOptions = {}): Proxy {
       const asset = fr.assets.find((a) => a.assetId === row.asset_id)!;
       const fresh = await download(ref, asset);
       if (sha256(fresh) !== row.sha256 || fresh.length !== row.size) throw new ProxyError(502, "release changed upstream");
-      store.writeBlob(row.sha256, fresh);
+      if (!store.repairBlob(row.sha256, fresh)) throw new ProxyError(404, "mod variant not found");
     });
     const repaired = await store.openBlob(row.sha256);
     if (!repaired) throw new Error(`blob ${row.sha256} missing or corrupt after repair`);

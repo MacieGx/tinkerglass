@@ -351,6 +351,18 @@ export class Store {
     this.verifiedBlobs.delete(digest);
     this.writeAtomic(join(this.dir, "sha256", digest), bytes);
   }
+  repairBlob(digest: string, bytes: Uint8Array): boolean {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      if (!this.db.prepare("SELECT 1 FROM releases WHERE sha256 = ? LIMIT 1").get(digest)) {
+        this.db.exec("COMMIT");
+        return false;
+      }
+      this.writeBlob(digest, bytes);
+      this.db.exec("COMMIT");
+      return true;
+    } catch (error) { this.db.exec("ROLLBACK"); throw error; }
+  }
   /** Caller owns the verified descriptor; unchanged immutable blobs need no re-hash. */
   async openBlob(digest: string): Promise<FileHandle | undefined> {
     if (!HEX.test(digest)) throw new Error("invalid digest");
