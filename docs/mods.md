@@ -209,7 +209,8 @@ requires the same nanopb generator as `./tg dev proto`.
 
 ## Home
 
-The Tinkerglass console (core.settings) opens on the category rail: Home on first use, the last
+The Tinkerglass console (core.settings) opens from More → Tinkerglass or with the joystick pushed
+left on the home screen (with nothing of DJI's open), on the category rail: Home on first use, the last
 category thereafter. Home is read-only: status cards, rows from mods that declare `home`, devices
 and viewers when present, and recent errors. OK on an error opens its line in Logs. Switches
 belong in Apps and Settings. The rail has a LIVE footer and Logs has a source pill per log.
