@@ -319,6 +319,15 @@ static void *scaler(void *arg) {
             pace_end(&G.p);
             pthread_mutex_unlock(&G.mu);
         }
+        if (b && state == SHOW && (P.taken % 30) == 0 && access("/data/local/tmp/analog_snap", F_OK) == 0) {     /* test: the picture to a file */
+            unlink("/data/local/tmp/analog_snap");
+            FILE *fp = fopen("/data/local/tmp/analog_snap.nv12", "wb");
+            if (fp) {
+                for (int r = 0; r < PIC_H; r++) fwrite(b->y + (size_t)b->stride * r, 1, PIC_W, fp);
+                for (int r = 0; r < PIC_H / 2; r++) fwrite(b->uv + (size_t)b->stride * r, 1, PIC_W, fp);
+                fclose(fp);
+            }
+        }
         if (chase) {
             if (state == SHOW) { g_out.shown++; g_out.scale_us += busy; }
         } else if (b && state == SHOW) {
