@@ -60,17 +60,21 @@ jobs:
         run: ./tg dev test --native
       - name: Build device code, including experimental mods (compile check)
         run: ./tg dev build --experimental
+      # attested on main, so without objects from the experimental build above
       - name: Build the release bundle
-        run: ./tg dev build
-      - name: Committed generated contract header is current
-        run: git diff --exit-code device/sdk/tg_contract.h
+        run: ./tg dev build --no-cache
+      - name: Committed generated contract headers are current
+        run: |
+          git diff --exit-code device/sdk/tg_contract.h ':(glob)mods/*/gen/**'
+          test -z "$(git status --porcelain -- ':(glob)mods/*/gen/**')"
       - name: Check the web app (and its service worker, which has a tsconfig of its own)
         working-directory: host/web
         run: |
           npx svelte-kit sync && npx svelte-check --tsconfig ./tsconfig.json --fail-on-warnings
           ../../node_modules/.bin/tsc -p src/service-worker/tsconfig.json
+      # with the bundle above; without --bundle it would build again, with the cache
       - name: Build the static site
-        run: ./tg web --build
+        run: ./tg web --build --bundle="$(ls out/tinkerglass-*.zip)"
         env:
           VITE_TG_SOURCE: ${{ (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && 'preview' || 'official' }}
           VITE_TG_DEV: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && '1' || '' }}
