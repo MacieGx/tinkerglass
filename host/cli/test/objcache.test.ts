@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { basename, join } from "node:path";
 import { test } from "node:test";
 import { allSettledOrThrow, exec, limiter, ObjCache, parseDepfile, toolchainId } from "../src/objcache.ts";
 import { tmpDir } from "../../leftovers.ts";
@@ -106,6 +106,50 @@ test("headers under a symlinked fixed directory are not recorded", { skip: !cc &
     const recorded = Object.keys(JSON.parse(readFileSync(join(dir, "cache", deps[0]), "utf8")));
     assert.ok(recorded.includes(join(dir, "m.c")));
     assert.ok(!recorded.some((p) => p.endsWith("sys.h")), recorded.join(" "));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("an object whose header changed while it compiled never replaces the shared one", { skip: !cc && "no host C compiler" }, async () => {
+  // build A reads v.h 1, v.h becomes 2, build B compiles and records 2, then A finishes
+  const dir = tmpDir("tg-objcache-");
+  try {
+    const wrap = join(dir, "cc");
+    writeFileSync(wrap, `#!/bin/sh\n${cc} "$@" || exit\nif [ -f ${dir}/edit ]; then rm ${dir}/edit; printf '#define V 2\\n' > ${dir}/v.h\n` +
+      `while [ ! -f ${dir}/go ]; do sleep 0.01; done; fi\n`);
+    chmodSync(wrap, 0o755);
+    writeFileSync(join(dir, "v.h"), "#define V 1\n");
+    writeFileSync(join(dir, "m.c"), '#include "v.h"\nint main(void) { return V; }\n');
+    const exit = async (o: string) => {
+      await exec(cc!, ["-o", join(dir, "m"), o]);
+      try { execFileSync(join(dir, "m")); return 0; } catch (e) { return (e as { status: number }).status; }
+    };
+    writeFileSync(join(dir, "edit"), "");
+    const a = new ObjCache(join(dir, "cache"), { cc: wrap }).object(join(dir, "m.c"), []);
+    while (existsSync(join(dir, "edit"))) await new Promise((r) => setTimeout(r, 10));
+    await new ObjCache(join(dir, "cache"), { cc: wrap }).object(join(dir, "m.c"), []);
+    writeFileSync(join(dir, "go"), "");
+    assert.equal(await exit(await a), 1, "A uses what it compiled");
+    const c = new ObjCache(join(dir, "cache"), { cc: wrap });
+    assert.equal(await exit(await c.object(join(dir, "m.c"), [])), 2);
+    assert.deepEqual(c.stats, { hits: 1, misses: 0 });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("prune removes old temp files even of entries this build used", { skip: !cc && "no host C compiler" }, async () => {
+  const dir = tmpDir("tg-objcache-");
+  try {
+    writeFileSync(join(dir, "m.c"), "int main(void) { return 0; }\n");
+    const c = new ObjCache(join(dir, "cache"), { cc: cc! });
+    const key = basename(await c.object(join(dir, "m.c"), []), ".o");
+    const old = join(dir, "cache", `${key}.1-1.tmp.o`);
+    writeFileSync(old, "");
+    utimesSync(old, new Date(0), new Date(0));
+    c.prune();
+    assert.deepEqual(readdirSync(join(dir, "cache")).sort(), [`${key}.deps`, `${key}.o`]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

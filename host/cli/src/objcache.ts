@@ -13,6 +13,7 @@ import { availableParallelism } from "node:os";
 import { basename, join, resolve, sep } from "node:path";
 
 const KEEP_MS = 3 * 24 * 3600 * 1000;
+let tmpSeq = 0;   // temp names are unique per compile, also between caches in one process
 
 /** At most `n` callers run at once. */
 export function limiter(n: number): <T>(fn: () => Promise<T>) => Promise<T> {
@@ -153,7 +154,7 @@ export class ObjCache {
       return obj;
     }
     this.stats.misses++;
-    const tmp = join(this.dir, `${key}.${process.pid}.tmp`);
+    const tmp = join(this.dir, `${key}.${process.pid}-${++tmpSeq}.tmp`);
     if (reuse) rmSync(depsFile, { force: true });
     try {
       const start = Date.now();
@@ -170,21 +171,26 @@ export class ObjCache {
         deps[p] = h;
         if (Math.floor(statSync(p).mtimeMs) > start) racing = true;
       }
+      // an input edited while it compiled may not match its hash: this build uses the object, and
+      // it never replaces the shared one, which another build may have recorded deps for meanwhile
+      if (racing && reuse) return `${tmp}.o`;
       renameSync(`${tmp}.o`, obj);
-      // an input edited while it compiled may not match its hash: use the object once, never again
-      if (!racing && reuse) writeFileSync(depsFile, JSON.stringify(deps));
-    } finally {
+      if (reuse) writeFileSync(depsFile, JSON.stringify(deps));
+      return obj;
+    } catch (e) {
       rmSync(`${tmp}.o`, { force: true });
+      throw e;
+    } finally {
       rmSync(`${tmp}.d`, { force: true });
     }
-    return obj;
   }
 
-  /** Remove entries this build did not use that were last used more than three days ago. */
+  /** Remove entries this build did not use and temp files (racing objects, crashed builds) that
+   *  were last used more than three days ago. */
   prune(now = Date.now()): void {
     for (const f of readdirSync(this.dir)) {
       const key = f.replace(/\..*$/, "");
-      if (this.used.has(key)) continue;
+      if (this.used.has(key) && !f.includes(".tmp.")) continue;
       const p = join(this.dir, f);
       try {
         if (now - statSync(p).mtimeMs > KEEP_MS) rmSync(p, { force: true });
