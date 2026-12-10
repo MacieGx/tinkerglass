@@ -352,7 +352,7 @@ void screen_stats(screen_stats_t *s) {
 enum { CMD_SIZE = 0x100, CMD_PLANE0_ON = 0x05, CMD_CAPS = 0x08, CMD_CROP = 0x0c, CMD_SRC = 0x38, CMD_DST_WIN = 0x7c,
        CMD_OUT_FMT = 0x8c, CMD_OWN_LAYOUT = 0xb8, CMD_OUT = 0xc0, CMD_STATUS = 0xc8, CAP_SCALE = 2, CAP_CROP = 4,
        FRM_Y_OFF = 0x44 };
-static struct { void *dev, *inst; uint8_t *src_f, *scr_f; screen_c2d_t src; int scr_h, rows; uint32_t jobs, fails; } C;
+static struct { void *dev, *inst, *inst2; uint8_t *src_f, *scr_f; screen_c2d_t src; int scr_h, rows; uint32_t jobs, fails; } C;
 
 static uint8_t *c2d_frame(int w, int h, uint8_t **va, int *stride) {
     const uint32_t st = (uint32_t)(w + 255) & ~255u, size = (st * (uint32_t)h * 3 / 2 + 4095) & ~4095u;
@@ -374,8 +374,8 @@ static uint8_t *c2d_frame(int w, int h, uint8_t **va, int *stride) {
  * luma across, 32-63 chroma across, 64-95 luma down, 96-127 chroma down. The engine places output pixel o at
  * x = o * in / out, row p is used for the fraction p / 32 of it and weight j for source pixel floor(x) + 5 - j.
  * Filled here with picture.c's Catmull-Rom at its centre-aligned positions. */
-static void c2d_rows(int32_t (*t)[11], double scale) {
-    const double d = 0.5 / scale - 0.5;
+static void c2d_rows(int32_t (*t)[11], double scale, int shift) {
+    const double d = 0.5 / scale - 0.5 + shift;
     for (int p = 0; p < 32; p++) {
         const double f = p / 32.0 + d, k0 = floor(f), u = f - k0;
         const double w[4] = { -0.5 * u * (1 - u) * (1 - u), 1 - 2.5 * u * u + 1.5 * u * u * u,
@@ -391,12 +391,13 @@ static void c2d_rows(int32_t (*t)[11], double scale) {
     }
 }
 
-static int c2d_filter(double across, double down) {
+/* shift: the rows of the crop above the first one the output starts at (C2D_TOP for the second instance) */
+static int c2d_filter(void *inst, double across, double down, int shift) {
     static struct { uint32_t mode, flt; int32_t t[128][11]; } tab;
     tab.mode = 2; tab.flt = 0;
-    c2d_rows(tab.t, across); c2d_rows(tab.t + 32, across);
-    c2d_rows(tab.t + 64, down); c2d_rows(tab.t + 96, down);
-    return H.c2d_coef ? H.c2d_coef(C.inst, &tab) : -1;
+    c2d_rows(tab.t, across, 0); c2d_rows(tab.t + 32, across, 0);
+    c2d_rows(tab.t + 64, down, shift); c2d_rows(tab.t + 96, down, shift);
+    return H.c2d_coef ? H.c2d_coef(inst, &tab) : -1;
 }
 
 static void c2d_clean(void) {
@@ -414,7 +415,9 @@ screen_c2d_t *screen_c2d_open(int src_w, int src_h, int scratch_h) {
     uint32_t zero[4] = { 0 };
     uint8_t cfg[3] = { 0, 1, 0 };       /* blocking, as DJI's display sink */
     if (!H.c2d_create || !S.ion) return NULL;
-    if (H.device_open("/dev/dji_c2d0", zero, &C.dev) || H.c2d_create(C.dev, cfg, &C.inst)) { fprintf(stderr, "screen: no 2D engine\n"); return NULL; }
+    if (H.device_open("/dev/dji_c2d0", zero, &C.dev) || H.c2d_create(C.dev, cfg, &C.inst) || H.c2d_create(C.dev, cfg, &C.inst2)) {
+        fprintf(stderr, "screen: no 2D engine\n"); return NULL;
+    }
     uint8_t *va, *sva; int st, sst;
     if (!(C.src_f = c2d_frame(src_w, src_h, &va, &st)) || !(C.scr_f = c2d_frame(PANEL_W > S.width ? S.width : PANEL_W, scratch_h, &sva, &sst))) {
         fprintf(stderr, "screen: no memory for the 2D engine\n"); return NULL;
@@ -426,7 +429,7 @@ screen_c2d_t *screen_c2d_open(int src_w, int src_h, int scratch_h) {
     return &C.src;
 }
 
-static int c2d_job(uint8_t *src_f, int src_w, int sy, int sh, uint8_t *dst_template, int dst_w, int dst_h, int dy, int dh) {
+static int c2d_job(void *inst, uint8_t *src_f, int src_w, int sy, int sh, uint8_t *dst_template, int dst_w, int dst_h, int dy, int dh) {
     uint8_t c[CMD_SIZE] = { 0 }, out[FRM_SIZE];
     memcpy(out, dst_template, FRM_SIZE);    /* the window placed by the plane offsets, in a copy: the panel may be using it */
     const uint32_t st = U32(out, FRM_STRIDE);
@@ -441,29 +444,45 @@ static int c2d_job(uint8_t *src_f, int src_w, int sy, int sh, uint8_t *dst_templ
     c[CMD_OWN_LAYOUT] = 1;
     PTR(c, CMD_OUT) = out;
     C.jobs++;
-    const int r = H.c2d_draw(C.inst, c);
+    const int r = H.c2d_draw(inst, c);
     if (r || U32(c, CMD_STATUS)) { if (C.fails++ < 5) fprintf(stderr, "screen: 2D job: %d %u\n", r, U32(c, CMD_STATUS)); return -1; }
     return 0;
 }
 
-int screen_c2d_slice(screen_buf_t *sb, int rows, int sa, int sb_, int a, int n) {
-    buf_t *b = (buf_t *)sb;
-    const int w = S.width, dn = (sb_ - sa) * 1080 / rows, off = (a - sa) * 1080 / rows, dy = a * 1080 / rows, on = n * 1080 / rows;
+static int c2d_prepare(int rows, int sa, int sb_) {
     /* the CPU wrote these source rows: out of its cache */
     for (int r = sa; r < sb_; r++) {
         const uint8_t *py = C.src.y + (size_t)C.src.stride * (size_t)r, *pc = C.src.uv + (size_t)C.src.stride * (size_t)(r / 2);
         for (int x = 0; x < C.src.w; x += 64) { __asm__ volatile("dc cvac, %0" :: "r"(py + x)); if (!(r & 1)) __asm__ volatile("dc cvac, %0" :: "r"(pc + x)); }
     }
     __asm__ volatile("dsb sy");
-    if (dn > C.scr_h) return -1;
     if (rows != C.rows) {               /* the down scale follows the field's height */
-        const int r = c2d_filter((double)w / C.src.w, 1080.0 / rows);
+        const double across = (double)S.width / C.src.w, down = 1080.0 / rows;
+        const int r = c2d_filter(C.inst, across, down, 0) || c2d_filter(C.inst2, across, down, C2D_TOP);
         fprintf(stderr, "screen: the 2D engine's filter for %d rows: %s\n", rows, r ? "its own" : "Catmull-Rom");
+        if (r) return -1;
         C.rows = rows;
     }
     U32(C.src_f, FRM_H) = (uint32_t)rows;   /* the crop's frame: as tall as the doubled field */
-    if (c2d_job(C.src_f, C.src.w, sa, sb_ - sa, C.scr_f, w, C.scr_h, 0, dn)) return -1;
-    return c2d_job(C.scr_f, w, off, on, b->fb, w, 1080, dy, on);
+    return 0;
+}
+
+int screen_c2d_slice(screen_buf_t *sb, int rows, int sa, int sb_, int a, int n) {
+    buf_t *b = (buf_t *)sb;
+    const int w = S.width, dn = (sb_ - sa) * 1080 / rows, off = (a - sa) * 1080 / rows, dy = a * 1080 / rows, on = n * 1080 / rows;
+    if (dn > C.scr_h || c2d_prepare(rows, sa, sb_)) return -1;
+    if (c2d_job(C.inst, C.src_f, C.src.w, sa, sb_ - sa, C.scr_f, w, C.scr_h, 0, dn)) return -1;
+    return c2d_job(C.inst, C.scr_f, w, off, on, b->fb, w, 1080, dy, on);
+}
+
+/* Straight into the picture: the crop starts C2D_TOP rows above a (none for a = 0) and the second instance's table reads
+ * that much lower, so the window starts at a's first row; its last rows, from a crop that ends too early, lie in the next
+ * slice's place and are overwritten by it before the panel gets there. */
+int screen_c2d_direct(screen_buf_t *sb, int rows, int a, int crop) {
+    buf_t *b = (buf_t *)sb;
+    const int sa = a ? a - C2D_TOP : 0, dy = a * 1080 / rows, dh = crop * 1080 / rows;
+    if (dy + dh > 1080 || sa + crop > rows || c2d_prepare(rows, sa, sa + crop)) return -1;
+    return c2d_job(a ? C.inst2 : C.inst, C.src_f, C.src.w, sa, crop, b->fb, S.width, 1080, dy, dh);
 }
 
 /* The plane's own scaler, as DJI's liveview display sink uses it (enable 1, vertical first 1, type 0, the size shown):
@@ -497,8 +516,9 @@ void screen_close(void) {
         H.display_close(S.dev, &S.disp);
     }
     if (C.inst) H.c2d_destroy(C.dev, &C.inst);
+    if (C.inst2) H.c2d_destroy(C.dev, &C.inst2);
     if (C.dev) H.device_close(C.dev);
-    C.inst = C.dev = NULL;
+    C.inst = C.inst2 = C.dev = NULL;
     if (S.dev) H.device_close(S.dev);
     S.disp = S.dev = NULL;
     lease_give();

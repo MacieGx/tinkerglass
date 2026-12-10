@@ -189,8 +189,9 @@ static void show_black(void) {
  * (it lies half a field line lower), chroma once per line. Then the engine scales slices of it to the picture. */
 static screen_c2d_t *g_c2d, *g_c2d_open;
 static int g_c2d_want;                  /* the setting, switched between fields without a restart */
-#define C2D_SLICES 6
-#define C2D_OVER   16                   /* doubled rows of overlap on each side of a slice */
+#define C2D_SLICES 12                   /* 90 picture rows each, NTSC and PAL */
+#define C2D_OVER   16                   /* doubled rows of overlap on each side of the last slice */
+#define C2D_CROP   16                   /* doubled rows a direct slice reads beyond its own: even window heights */
 
 static int g_plane_scale = -1;          /* the plane scales (setting hw_scale "Display"): its type */
 /* The OSD chip's rule (picture.h, scaler_t) for the doubled field: blocks with text in a lower field are placed one doubled
@@ -346,9 +347,11 @@ static void *scaler(void *arg) {
                 if (have > lines) field_calm(&calm, f, lines, have);
                 c2d_pack(f, &packed, have, all, g_c2d->y, g_c2d->uv, g_c2d->stride);
                 while (slice < C2D_SLICES) {
-                    const int a = slice * S2, sa = a - C2D_OVER < 0 ? 0 : a - C2D_OVER, sb = a + S2 + C2D_OVER > R2 ? R2 : a + S2 + C2D_OVER;
-                    if (packed < sb) break;
-                    if (screen_c2d_slice(b, R2, sa, sb, a, S2) < 0) { g_c2d = NULL; break; }   /* the CPU from the next field on */
+                    const int a = slice * S2, last = slice == C2D_SLICES - 1;
+                    const int need = last ? R2 : (a ? a - C2D_TOP : 0) + S2 + C2D_CROP;
+                    if (packed < need) break;
+                    const int r2 = last ? screen_c2d_slice(b, R2, a - C2D_OVER, R2, a, S2) : screen_c2d_direct(b, R2, a, S2 + C2D_CROP);
+                    if (r2 < 0) { g_c2d = NULL; break; }   /* the CPU from the next field on */
                     slice++;
                     const int r = slice * S2 * PIC_H / R2;
                     if (follow) {                /* as the CPU's way: the pacer learns from these before it chases */
