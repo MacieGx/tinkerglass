@@ -64,8 +64,12 @@ the loader's. For example, a loader built with SDK `1.2.3` accepts `1.1.9` and `
 `1.2.4` and `2.0.0`. This is independent of the manifest range and the planner checks.
 
 The build currently validates the `sdk` range's syntax but does not check the build SDK against it.
-Standalone release archives currently require their recorded SDK version to exactly match the
-current SDK when read.
+A standalone release archive records the SDK it was built with; the reader accepts it under the
+loader's rule: the same major as the app's SDK and no newer. A release built with SDK `1.0.0` installs
+from an app with SDK `1.1.0`; one built with `1.2.0` or `2.0.0` does not.
+
+What each SDK and core module version adds, so a mod can require it in `sdk` and `requires`, is in
+[CHANGELOG.md](../CHANGELOG.md).
 
 The build, bundle reader and mods page validate manifests against
 [`mod.schema.json`](../contract/mod.schema.json). The standalone release reader validates
@@ -86,6 +90,12 @@ manifest's schema version. A mod with `web.panel` also carries its
 prebuilt panel, with `index.html` as entry point. The release tag is the mod's version,
 optionally prefixed with `v`.
 
+A repository release can provide multiple mod archives to the proxy as `tinkerglass-mod.zip` or
+`tinkerglass-mod-*.zip` assets. Their manifest IDs identify mods; their SHA-256 digests distinguish
+variants of the same mod. Every manifest version must match the repository tag. Clients must select
+and validate a compatible variant; the proxy does not select by platform or firmware. Publishing
+and client integration for these multi-archive releases are not provided here.
+
 Mods with generated nanopb code can declare it in `build.protos`:
 
 ```json
@@ -101,6 +111,12 @@ Paths are relative to the mod checkout. The build checks that each generated fil
 and options hash is current. Regenerate with `./tg dev proto-mod --dir=<mod checkout>`; it
 requires the same nanopb generator as `./tg dev proto`.
 
+The [mod proxy](mod-proxy.md) (`./tg mod proxy`) caches releases of GitHub mod repositories; no client
+uses it yet. Its GitHub tokens are configured on the proxy server. The proxy has no client authentication: anyone who
+can reach it can announce arbitrary repository paths, trigger metadata lookups and fetches for topic-tagged
+repositories using configured tokens, and list or download any cached private releases those tokens can read. Keep a
+token-enabled proxy on a trusted network; do not expose it publicly if private releases must remain private. See
+[proxy configuration](mod-proxy.md#configuration).
 
 ## mod.json
 
@@ -159,6 +175,14 @@ requires the same nanopb generator as `./tg dev proto`.
   `maturity: "stable"`. Schema 2 retains `experimental`.
 - `int` settings are sliders on the goggles and in the app (`min`, `max`, `step`, optional
   `unit` such as `"%"`).
+- `string` settings are text fields in the app (the goggles' settings app leaves them out); with
+  `"secret": true` (a password) the app's field is a password field and `tg config` hides the
+  value unless `--show-secrets`. That only masks it: the config file holds it in plain text,
+  mode 0644, readable by any process on the goggles (and over ADB).
+- `"when": { "mode": "ap", "hotspot_5g": [true] }` shows a setting (on the goggles and in the
+  app's form) only while each named setting of the same mod holds that value or one of the listed
+  ones, as currently edited. It may name up to four other `bool`, `enum` or `int` settings; values
+  are typed like them. A hidden setting keeps its value.
 - `config` keys land in `/data/tinkerglass/config/<id>.conf` as `key=value` (`bool` →
   `1`/`0`), only those someone set. Read them with `host->cfg_get()`: it returns the stored value
   checked against your `config` (an unknown choice or a bad number gives the default, numbers stay
@@ -174,6 +198,9 @@ requires the same nanopb generator as `./tg dev proto`.
   screen and the buttons while open, draws into a canvas, and gets keys by name. Preview its
   screens on the PC: build it with `-DTG_HOST` (see `device/core/settings/test`), run it with
   `TG_UI_KEYS=OK,DOWN,…` and `TG_UI_DUMP=/tmp/f-%02d.ppm`.
+- Other SDK libraries for `use`: `nanopb` (protobuf runtime) and `usbvideo` (the USB video
+  interface as a byte stream, one program at a time: `device/lib/usbvideo/tg_usbvideo.h`).
+  `use` is for programs (`build.bins`); a preload cannot have it.
 - `data` slots appear as uploads in the app and land in `/data/tinkerglass/data/<id>/<file>`.
 - The More menu shows only the core entries (Tinkerglass, and entries a preload adds with the
   menu service); the mods' `menu` entries are in the Tinkerglass console's Apps category, by
@@ -188,7 +215,33 @@ requires the same nanopb generator as `./tg dev proto`.
   `tg` or the app).
 - Menu entries start `mods/<id>/bin/<run>` with fork/exec (no shell), in their own session,
   without `LD_PRELOAD`, with `TG_MOD_ID`, `TG_RUN_DIR`, `TG_DATA_DIR`, `TG_CONFIG_FILE` and
-  `TG_RUN_ROOT` set.
+  `TG_RUN_ROOT` set, and `TG_LAUNCHED_BY`: `menu` for a press on the goggles (a tap in the More
+  menu, or a row in the console's Apps), `request` for any other launch request (`tg dev open`, the
+  control link's launch, `tgd`), so an app can tell a press on the goggles from a host's start.
+
+## A mod's own contract
+
+The platform contract (`contract/device.json`, generated into `tg_contract.h`) names what tgd, the
+loader and the core modules use. Values only your mod uses (its file names, timeouts, a stock path
+only it touches) go in `contract.json` next to `mod.json`, as blocks of named values
+([schema](../contract/mod-contract.schema.json)):
+
+```json
+{
+  "my_mod": { "state": "my_mod.state", "poll_ms": 250 },
+  "limit": { "my_mod_frames": [1, 2, 4] }
+}
+```
+
+`./tg dev build` generates `gen/tg_<id>_contract.h` in the mod's directory from it, one
+`#define TG_<BLOCK>_<KEY>` per value (an array also gets `_COUNT`), and adds `gen/` to the include
+path of the mod's preload and programs; `#include "tg_<id>_contract.h"`. A name the platform header
+already defines is an error, so a mod cannot shadow a platform value. Commit the generated header
+(CI checks it is current); a build leaves out an alpha or beta mod, so build those with
+`--experimental` or `--only=<id>`. TypeScript imports the JSON. Keys starting with `$` are comments, and a
+string is printable ASCII. Another mod's values are not yours to include: a mod that talks
+to another copies the few values of that interface into its own contract and pins the other mod's
+version in `requires`.
 
 ## Home
 
@@ -272,8 +325,9 @@ picture on a video plane takes the GUI lease: create and `flock(LOCK_EX)` the fi
 Its one line is `<pid> [alpha=N] [keys=C,C...]`, rewritten in place (same length) when it changes:
 
 - `alpha=0` (the default): the UI is hidden and gets no buttons; the app reads them itself.
-- `alpha` 1–255: the UI is shown at that opacity over the app's picture (its home picture is
-  suppressed), and it gets the buttons, except the `keys` (Linux key codes, e.g. 28 OK, 158 Back)
+- `alpha` 1–254: the UI is shown at that opacity, as a whole layer, over the app's picture.
+  `alpha=255` shows it as the stock UI draws it: opaque controls, the app's picture through its
+  transparent parts. In both cases its home picture is suppressed, and it gets the buttons, except the `keys` (Linux key codes, e.g. 28 OK, 158 Back)
   while it is not busy. `display/ui_busy` exists while the UI shows something that needs its
   buttons (its menu, a panel, a quick bar, a dialog); the app ignores its keys then too.
 
