@@ -66,6 +66,7 @@ static struct {
     int (*c2d_destroy)(void *, void **);
     int (*c2d_draw)(void *, void *);
     int (*plane_scale)(void *, int8_t, void *);
+    int (*c2d_coef)(void *, void *);
 } H;
 
 enum { FREE, OURS, QUEUED };
@@ -112,6 +113,7 @@ static int load(void) {
     *(void **)&H.c2d_destroy = dlsym(h, "duss_hal_2d_destroy_instance");
     *(void **)&H.c2d_draw = dlsym(h, "duss_hal_2d_draw");
     *(void **)&H.plane_scale = dlsym(h, "duss_hal_display_plane_scale_set");
+    *(void **)&H.c2d_coef = dlsym(h, "duss_hal_2d_set_scaler_coef");
     static hal_dev_t devs[4];
     devs[0] = (hal_dev_t){ "/dev/ion0", dlsym(h, "duss_hal_attach_ion_mem"), dlsym(h, "duss_hal_detach_ion_mem"), NULL };
     devs[1] = (hal_dev_t){ "/dev/dji_display", dlsym(h, "duss_hal_attach_disp"), dlsym(h, "duss_hal_detach_disp"), NULL };
@@ -350,7 +352,7 @@ void screen_stats(screen_stats_t *s) {
 enum { CMD_SIZE = 0x100, CMD_PLANE0_ON = 0x05, CMD_CAPS = 0x08, CMD_CROP = 0x0c, CMD_SRC = 0x38, CMD_DST_WIN = 0x7c,
        CMD_OUT_FMT = 0x8c, CMD_OWN_LAYOUT = 0xb8, CMD_OUT = 0xc0, CMD_STATUS = 0xc8, CAP_SCALE = 2, CAP_CROP = 4,
        FRM_Y_OFF = 0x44 };
-static struct { void *dev, *inst; uint8_t *src_f, *scr_f; screen_c2d_t src; int scr_h; uint32_t jobs, fails; } C;
+static struct { void *dev, *inst; uint8_t *src_f, *scr_f; screen_c2d_t src; int scr_h, rows; uint32_t jobs, fails; } C;
 
 static uint8_t *c2d_frame(int w, int h, uint8_t **va, int *stride) {
     const uint32_t st = (uint32_t)(w + 255) & ~255u, size = (st * (uint32_t)h * 3 / 2 + 4095) & ~4095u;
@@ -365,6 +367,36 @@ static uint8_t *c2d_frame(int w, int h, uint8_t **va, int *stride) {
     U32(f, FRM_PLANES) = 2;
     *va = p; *stride = (int)st;
     return f;
+}
+
+/* The engine's own filter is a soft windowed sinc. Its table (mode 2, measured 2026-12-10 with DJI's c2d_ut layout): u32 2,
+ * u32 0 (int32 weights; 1 = float), then 128 rows of 11 int32 in 1/1024 (a single weight must stay below 1024): rows 0-31
+ * luma across, 32-63 chroma across, 64-95 luma down, 96-127 chroma down. The engine places output pixel o at
+ * x = o * in / out, row p is used for the fraction p / 32 of it and weight j for source pixel floor(x) + 5 - j.
+ * Filled here with picture.c's Catmull-Rom at its centre-aligned positions. */
+static void c2d_rows(int32_t (*t)[11], double scale) {
+    const double d = 0.5 / scale - 0.5;
+    for (int p = 0; p < 32; p++) {
+        const double f = p / 32.0 + d, k0 = floor(f), u = f - k0;
+        const double w[4] = { -0.5 * u * (1 - u) * (1 - u), 1 - 2.5 * u * u + 1.5 * u * u * u,
+                              0.5 * u * (1 + 4 * u - 3 * u * u), -0.5 * u * u * (1 - u) };
+        int iw[4], sum = 0;
+        for (int i = 0; i < 4; i++) sum += iw[i] = (int)lround(w[i] * 1024);
+        iw[u < 0.5 ? 1 : 2] += 1024 - sum;
+        memset(t[p], 0, sizeof t[p]);
+        for (int i = 0; i < 4; i++) {
+            const int j = 5 - ((int)k0 - 1 + i);
+            if (j >= 0 && j < 11) t[p][j] = iw[i] > 1023 ? 1023 : iw[i];
+        }
+    }
+}
+
+static int c2d_filter(double across, double down) {
+    static struct { uint32_t mode, flt; int32_t t[128][11]; } tab;
+    tab.mode = 2; tab.flt = 0;
+    c2d_rows(tab.t, across); c2d_rows(tab.t + 32, across);
+    c2d_rows(tab.t + 64, down); c2d_rows(tab.t + 96, down);
+    return H.c2d_coef ? H.c2d_coef(C.inst, &tab) : -1;
 }
 
 screen_c2d_t *screen_c2d_open(int src_w, int src_h, int scratch_h) {
@@ -419,6 +451,11 @@ int screen_c2d_slice(screen_buf_t *sb, int rows, int sa, int sb_, int a, int n) 
     }
     __asm__ volatile("dsb sy");
     if (dn > C.scr_h) return -1;
+    if (rows != C.rows) {               /* the down scale follows the field's height */
+        const int r = c2d_filter((double)w / C.src.w, 1080.0 / rows);
+        fprintf(stderr, "screen: the 2D engine's filter for %d rows: %s\n", rows, r ? "its own" : "Catmull-Rom");
+        C.rows = rows;
+    }
     U32(C.src_f, FRM_H) = (uint32_t)rows;   /* the crop's frame: as tall as the doubled field */
     if (c2d_job(C.src_f, C.src.w, sa, sb_ - sa, C.scr_f, w, C.scr_h, 0, dn)) return -1;
     return c2d_job(C.scr_f, w, off, on, b->fb, w, 1080, dy, on);
