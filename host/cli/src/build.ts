@@ -205,7 +205,6 @@ export async function build(
   /* SDK libraries a program or library can "use" */
   const withLibs = (unit: BuildUnit, srcs: string[], dir: string): [string[], Partial<BuildUnit>] => {
     const cflags = [...(unit.cflags ?? []), ...(unit.include ?? []).flatMap((d) => ["-I", join(dir, d)])];
-    cflags.push(...contractInclude(dir));
     const libs = [...(unit.libs ?? [])];
     const all = [...srcs];
     if (unit.use?.includes("ui")) {
@@ -224,6 +223,7 @@ export async function build(
       all.push(join(uv, "usbvideo.c"));
       cflags.push("-I", uv);
     }
+    cflags.push(...contractInclude(dir));     // last: a header in gen/ cannot shadow a library's
     return [all, { ...unit, cflags, libs }];
   };
 
