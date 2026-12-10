@@ -135,6 +135,9 @@ export function describeUi(s: UiState | null): string {
 // keys: path title note focus app view modal (its kind) sel (the selected row's label)
 // row:<label> (that row's value) option (the modal's selected option) rail (the rail's tab)
 
+/** Command-line terms: each argument is one term, unless it carries quotes ('path="A/B c" row:X=1'). */
+export const predicateArgs = (args: string[]): string[] => args.flatMap((a) => (/["']/.test(a) ? tokenize(a) : [a]));
+
 export function tokenize(line: string): string[] {
   const out: string[] = [];
   let cur = "", q = "", any = false;
@@ -262,32 +265,34 @@ function prelude(token: string, file: string, req: string): string[] {
 
 const TAIL = [`echo "@@state"`, `cat "$F" 2>/dev/null`, `st; [ "$p" != 0 ] && [ -d /proc/$p ] && echo "@@alive"`, "true"];
 
-/** The shell side of `read`: wait (20 ms polls) until the app wrote its state for this request; give
- *  up after 0.4 s when no live app of ours is known, else after 1.5 s. */
+/** Wait (20 ms polls) until the app wrote its state for this request; give up after 0.4 s when no
+ *  live app of ours is known, else after 1.5 s. */
+const answered = (token: string) =>
+  `n=0; while :; do st; [ "$q" = ${shq(token)} ] && break; n=$((n+1)); [ $n -ge 75 ] && break; ` +
+  `if [ $n -ge 20 ]; then { [ "$p" = 0 ] || [ ! -d /proc/$p ]; } && break; fi; sleep 0.02; done`;
+
+/** The shell side of `read`. */
 export function readScript(token: string, file = STATE, req = REQ): string {
-  return [
-    ...prelude(token, file, req),
-    `n=0; while :; do st; [ "$q" = ${shq(token)} ] && break; n=$((n+1)); [ $n -ge 75 ] && break; ` +
-      `if [ $n -ge 20 ]; then { [ "$p" = 0 ] || [ ! -d /proc/$p ]; } && break; fi; sleep 0.02; done`,
-    ...TAIL,
-  ].join("\n");
+  return [...prelude(token, file, req), answered(token), ...TAIL].join("\n");
 }
 
 /** The shell side of `press`: after each key, poll the state file (20 ms) until the app's key count
  *  reaches the next value; stop before the next key once the app closed, so keys never reach the UI
  *  underneath, and before any key when the count is not the expected one (someone on the buttons, or
- *  an earlier press still running): the row the key was meant for may no longer be selected.
+ *  an earlier press still running): the row the key was meant for may no longer be selected. A state
+ *  not yet written for this request (a renewed token) counts as no app answering.
  *  Exit code: 0 all handled, 3 closed, 4 timeout, 5 dropped, 6 moved; "done N" says how far. */
 export function pressScript(keys: KeyName[], e: { pid: number; keys: number; dropped: number }, timeoutMs: number, token: string, file = STATE, req = REQ): string {
   const polls = Math.max(1, Math.ceil(timeoutMs / 20));
   const lines = [
     ...prelude(token, file, req),
     `ack() { n=0; while :; do st; if [ "$p" != ${e.pid} ] || [ "$o" != 1 ] || [ ! -d /proc/$p ]; then return 3; fi; ` +
-      `[ "$k" -ge $1 ] && return 0; [ "$d" -gt $2 ] && return 5; n=$((n+1)); [ $n -gt ${polls} ] && return 4; sleep 0.02; done; }`,
-    `done=0; rc=0`,
+      `[ "$k" = $1 ] && return 0; [ "$k" -gt $1 ] && return 6; [ "$d" -gt $2 ] && return 5; n=$((n+1)); [ $n -gt ${polls} ] && return 4; sleep 0.02; done; }`,
+    answered(token),
+    `done=0; rc=0; [ "$q" = ${shq(token)} ] || rc=3`,
   ];
   keys.forEach((key, i) => {
-    lines.push(`if [ $rc = 0 ]; then st; if [ "$p" != ${e.pid} ] || [ "$o" != 1 ]; then rc=3; elif [ "$k" != ${e.keys + i} ]; then rc=6; ` +
+    lines.push(`if [ $rc = 0 ]; then st; if [ "$p" != ${e.pid} ] || [ "$o" != 1 ] || [ ! -d /proc/$p ]; then rc=3; elif [ "$k" != ${e.keys + i} ]; then rc=6; ` +
       `else ${keyScript(key)}; ack ${e.keys + i + 1} ${e.dropped}; rc=$?; case $rc in 0|3) done=$((done+1));; esac; fi; fi`);
   });
   lines.push(`echo "done $done $rc"`, ...TAIL);
@@ -303,21 +308,40 @@ export function parseRead(out: string, token: string): UiState | null {
   return s && s.req === token ? s : null;
 }
 
+const newToken = () => `host-${crypto.randomUUID().slice(0, 13)}`;
+
 /** Over a shell. Every call survives the goggles re-enumerating on USB (retrying); a press whose answer
- *  was lost reads the key count back, so no key is pressed twice. */
-export function deviceTransport(dev: Device, token = `host-${crypto.randomUUID().slice(0, 13)}`): UiTransport {
-  const readOnce = async () => parseRead((await dev.sh(readScript(token))).out, token);
+ *  was lost reads the key count back and is never sent again. */
+export function deviceTransport(dev: Device, token = newToken()): UiTransport {
+  // the apps stop writing once the request is older than ui_state_req_s but keep the file: after a
+  // long gap a new token, so that old file is no answer
+  let last = 0;
+  const renew = () => {
+    const now = Date.now();
+    if (last && now - last > device.limits.ui_state_req_s * 500) token = newToken();
+    last = now;
+  };
+  // no exit code: the answer was cut off (a USB drop), both scripts end in `true`
+  const sh = async (cmd: string) => {
+    const r = await dev.sh(cmd);
+    if (r.code !== 0) throw new Error(`connection lost (exit ${r.code})`);
+    return r.out;
+  };
+  const readOnce = async () => parseRead(await sh(readScript(token)), token);
   return {
-    read: () => retrying(dev, readOnce, 4),
+    read: () => { renew(); return retrying(dev, readOnce, 4); },
     async press(keys, e, timeoutMs = 3000) {
+      renew();
       let out: string;
       try {
-        out = (await dev.sh(pressScript(keys, e, timeoutMs, token))).out;
+        out = await sh(pressScript(keys, e, timeoutMs, token));
       } catch {
+        // the count is ambiguous (the app may not have published yet, a person's key may be in it)
         await dev.reconnect?.().catch(() => {});
         const s = await retrying(dev, readOnce, 4);
-        const done = s && s.pid === e.pid ? Math.min(keys.length, Math.max(0, s.keys - e.keys)) : 0;
-        return { done, stop: done < keys.length ? "lost" : undefined, state: s };
+        const n = s && s.pid === e.pid ? s.keys - e.keys : 0;
+        const done = Math.min(keys.length, Math.max(0, n));
+        return { done, stop: n === keys.length ? undefined : n > keys.length ? "moved" : "lost", state: s };
       }
       const m = /done (\d+) (\d+)/.exec(out);
       const done = m ? Number(m[1]) : 0, rc = m ? Number(m[2]) : 4;
@@ -408,6 +432,8 @@ export class UiDriver {
       const r = await this.t.press(rest, { pid: s.pid, keys: s.keys, dropped: s.dropped });
       this.state = r.state;
       this.opt.log?.(`  ${rest.slice(0, r.done).join(" ") || "(none)"}${r.stop ? ` [${r.stop}]` : ""}`);
+      if (r.stop === "lost")
+        this.fail(`connection lost during ${rest.join(" ")}; ${r.done} of ${rest.length} handled per the read-back, not pressing again`);
       rest = rest.slice(r.done);
       if (!rest.length) return this.state;
       if (r.stop === "closed") {
@@ -558,8 +584,9 @@ export class UiDriver {
           await this.press([dir]);
           const step = Math.abs(parseFloat(row().value) - cur);
           if (!step) this.fail(`"${label}" stops at ${row().value}`);
-          if (Math.abs(want - parseFloat(row().value)) % step) this.fail(`"${label}" moves in steps of ${step}: ${value} is not one of them`);
-          const more = Math.round(Math.abs(want - parseFloat(row().value)) / step);
+          const ratio = Math.abs(want - parseFloat(row().value)) / step;
+          if (Math.abs(ratio - Math.round(ratio)) > 1e-6) this.fail(`"${label}" moves in steps of ${step}: ${value} is not one of them`);
+          const more = Math.round(ratio);
           if (more > 0) await this.press(Array(Math.min(more, 200)).fill(dir));
         }
         break;

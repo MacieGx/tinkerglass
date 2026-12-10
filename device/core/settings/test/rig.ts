@@ -67,8 +67,9 @@ export class Rig {
     chmodSync(join(this.bin, "sendevent"), 0o755);
   }
 
-  /** the next shell command matching it runs, then its answer is lost (USB re-enumerated) */
-  lose: { match: RegExp; before?: boolean } | null = null;
+  /** the next shell command matching it runs, then its answer is lost (USB re-enumerated); before: it
+   *  does not run; cut: half the output arrives, without an exit code */
+  lose: { match: RegExp; before?: boolean; cut?: boolean } | null = null;
   reconnects = 0;
 
   readonly dev: Device = {
@@ -79,6 +80,7 @@ export class Rig {
       if (lose) this.lose = null;
       if (lose?.before) throw new Error("adb: device offline");
       const r = await this.exec(cmd);
+      if (lose?.cut) return { out: r.out.slice(0, r.out.length >> 1), code: -1 };
       if (lose) throw new Error("adb: device offline");
       return r;
     },

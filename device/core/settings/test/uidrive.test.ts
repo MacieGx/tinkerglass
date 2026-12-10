@@ -1,10 +1,11 @@
 // tg ui against the real console built for the host (rig.ts).
 import assert from "node:assert/strict";
-import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { appendFileSync, chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { linuxC } from "../../../../host/testing.ts";
 import { device } from "../../../../host/core/src/contract.ts";
-import { checkUi, deviceTransport, parseUiState, runUiCommand, runUiScript, tokenize, UiDriver, UiError } from "../../../../host/core/src/ui.ts";
+import { checkUi, deviceTransport, parseUiState, predicateArgs, pressScript, runUiCommand, runUiScript, tokenize, UiDriver, UiError } from "../../../../host/core/src/ui.ts";
 import { tmpDir } from "../../../../host/leftovers.ts";
 import { buildConsole, Rig, withRig as withRigIn } from "./rig.ts";
 
@@ -213,7 +214,42 @@ test("a connection lost during a press or a read: reconnect, read the key count 
     rig.lose = { match: /@@state/, before: true };
     assert.equal((await d.read())?.tab, 2);
     assert.ok(rig.reconnects >= 2);
+    rig.lose = { match: /@@state/, cut: true };   // an answer cut off has no exit code: read again
+    assert.equal((await d.read())?.tab, 2);
+    assert.ok(rig.reconnects >= 3);
   });
+});
+
+test("a press lost before it ran, with a key of someone else counted: fail, never press again", async () => {
+  await withRig(async (rig, d) => {
+    const s = await d.open();
+    appendFileSync(rig.fifo, "UP\n");   // not ours: the read-back counts 1 of 2
+    const end = Date.now() + 3000;
+    while (Date.now() < end && (await new UiDriver(rig.transport).read())?.keys === s.keys) await new Promise((r) => setTimeout(r, 30));
+    const sent = rig.keys().length;
+    rig.lose = { match: /done=0/, before: true };
+    await assert.rejects(d.press(["DOWN", "DOWN"]), /connection lost during DOWN DOWN; 1 of 2 handled per the read-back, not pressing again/);
+    assert.equal(rig.keys().length, sent, "no key went out");
+  });
+});
+
+test("a key count past the expected one after our key is a key we did not press: stop", () => {
+  const dir = mkdtempSync(join(TMP, "ack-"));
+  const file = join(dir, "state"), req = join(dir, "req"), pid = process.pid;
+  const state = (keys: number) => `tgui\t1\nreq\ttok\npid\t${pid}\nopen\t1\nkeys\t${keys}\ndropped\t0\n`;
+  writeFileSync(file, state(5));
+  // our key and someone else's land together
+  writeFileSync(join(dir, "sendevent"), `#!/bin/sh\n[ "$4" = 1 ] && [ "$3" != 0 ] && { echo "$3" >> ${dir}/sent; printf '${state(7).replace(/\t/g, "\\t").replace(/\n/g, "\\n")}' > ${file}; }\nexit 0\n`);
+  chmodSync(join(dir, "sendevent"), 0o755);
+  const r = spawnSync("sh", ["-c", pressScript(["UP", "UP"], { pid, keys: 5, dropped: 0 }, 1000, "tok", file, req)],
+    { encoding: "utf8", env: { ...process.env, PATH: `${dir}:${process.env.PATH}` } });
+  assert.match(r.stdout, /^done 0 6$/m);
+  assert.equal(readFileSync(join(dir, "sent"), "utf8").trim().split("\n").length, 1, "the second key did not go out");
+});
+
+test("predicate arguments: one term each, or one argument with quoted values inside", () => {
+  assert.deepEqual(predicateArgs(["sel=Reboot goggles", "nomodal"]), ["sel=Reboot goggles", "nomodal"]);
+  assert.deepEqual(predicateArgs(['path="Settings/Button sounds" row:Volume=30']), ["path=Settings/Button sounds", "row:Volume=30"]);
 });
 
 test("the state parser: a missing or foreign file is no state; a closed app has no path", () => {
