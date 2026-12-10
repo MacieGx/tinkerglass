@@ -193,8 +193,8 @@ static int g_c2d_want;                  /* the setting, switched between fields 
 #define C2D_OVER   16                   /* doubled rows of overlap on each side of a slice */
 
 static int g_plane_scale = -1;          /* the plane scales (setting hw_scale "Display"): its type */
-/* The OSD chip's rule (picture.h, scaler_t) for the doubled field: blocks with text in a lower field are taken from the rows
- * an upper field would give them, so the text of both fields lies on the same rows. */
+/* The OSD chip's rule (picture.h, scaler_t) for the doubled field: blocks with text in a lower field are placed one doubled
+ * row further down (half a field line, as TEXT_MOVE does it), so the text of both fields lies on the same rows. */
 #define OT_BLOCK 16
 static struct { uint64_t text[FIELD_H]; uint16_t white[2][FIELD_H]; int h, lower, osd, lines; } g_ot;
 
@@ -243,7 +243,7 @@ static void c2d_pack(const field_t *f, int *packed, int have, int all, uint8_t *
     for (int r = *packed; r < rows; r++) {
         const int q = r - f->lower;
         const int a = q < 0 ? 0 : q / 2, b = (q & 1) && a + 1 < f->h ? a + 1 : a;
-        const int a2 = r / 2 < f->h ? r / 2 : f->h - 1, b2 = (r & 1) && a2 + 1 < f->h ? a2 + 1 : a2;
+        const int q2 = r - 2, a2 = q2 < 0 ? 0 : q2 / 2, b2 = (q2 & 1) && a2 + 1 < f->h ? a2 + 1 : a2;
         if (!all && (b >= have || (rule && b2 >= have))) break;
         uint8_t *d = Y + (size_t)st * (size_t)r;
         row_from(d, f->y[a], f->y[b], 0, FIELD_W);
