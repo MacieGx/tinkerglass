@@ -25,7 +25,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: ./tg dev build --no-cache
-      - run: ./tg web --build
+      - run: ./tg web --build --bundle="$(ls out/tinkerglass-*.zip)"
       - name: Check the production site's offline assets and manifest
         run: ./node_modules/.bin/tsx --test host/web/test/site.test.ts
         env:

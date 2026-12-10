@@ -70,8 +70,9 @@ jobs:
         run: |
           npx svelte-kit sync && npx svelte-check --tsconfig ./tsconfig.json --fail-on-warnings
           ../../node_modules/.bin/tsc -p src/service-worker/tsconfig.json
+      # with the bundle above; without --bundle it would build again, with the cache
       - name: Build the static site
-        run: ./tg web --build
+        run: ./tg web --build --bundle="$(ls out/tinkerglass-*.zip)"
         env:
           VITE_TG_SOURCE: ${{ (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && 'preview' || 'official' }}
           VITE_TG_DEV: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && '1' || '' }}
