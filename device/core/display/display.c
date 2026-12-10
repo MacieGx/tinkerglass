@@ -40,6 +40,7 @@
  *    image's bitmap on the UI thread, and only that part is redrawn.
  *    The GUI stays visible around it; the buttons are kept from
  *    the UI as with the GUI-hide lease. The view goes when the lock does.
+ *    A new popup slides in from the right edge (slide.h, limits.popup_slide_ms).
  *  - Console key: LEFT on the home screen (the UI's focus on its OSD view, the
  *    gate DJI's own cursor keys use) is kept from the UI and starts the
  *    console (core.settings) through a launch request; with a popup, a lease or
@@ -72,6 +73,7 @@
 #include "tg_request.h"
 #include "tg.h"
 #include "keyfilter.h"
+#include "slide.h"
 #include "bgsupp.h"
 #include "badge.h"
 
@@ -99,6 +101,12 @@ static volatile int g_console_want;  /* the console key was pressed on the home 
 static unsigned g_claim[MAX_CLAIM];  /* the lease's keys, kept from a shown UI while it is not busy */
 static volatile int g_nclaim;
 static volatile int g_active;        /* tg_mod_init ran: this is the modded dji_glasses */
+
+static long mono_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
 
 /* ---- atomic entry detour (proven on hardware, see git history) ------------
  * push_frame is a small leaf whose first instruction is position independent.
@@ -366,6 +374,8 @@ static volatile uint32_t g_pop_have;         /* the frame the bitmap holds (0: n
 /* UI thread only */
 static void *g_pop_view, *g_pop_raw, *g_pop_group, *g_pop_parent;
 static popmap *g_pop_pm;                     /* the popup the view shows */
+static XRect g_pop_at;                       /* where the group is now (root coordinates) */
+static long g_slide_t0 = -1;                 /* monotonic ms the slide-in started; -1: none */
 static void *g_pop_spare;                    /* a bitmap a failed popup left, for the next of its size */
 static XPoint g_pop_spare_sz;
 
@@ -405,6 +415,7 @@ static void popup_remove(void *arg) {
     if (pm == g_pop_pm) {
         popup_ack(0);
         if (g_pop_group && g_pop_parent) E.remove(g_pop_parent, g_pop_group);
+        g_slide_t0 = -1;
         /* the group, the view, its ResourcesBitmap and the bitmap are the UI's garbage now */
         g_pop_group = g_pop_view = g_pop_raw = NULL;
         g_pop_pm = NULL;
@@ -465,8 +476,11 @@ static void popup_apply(void *arg) {
         *(int *)(res + 52) = *(int *)(rb + 20);
         memcpy(res + 56, rb + 4, 8);
         res[65] = 1;
-        XRect r = { hd->x, hd->y, hd->x + hd->w, hd->y + hd->h }, local = { 0, 0, hd->w, hd->h };
+        /* off the right edge first; slide_step brings it to hd->x */
+        XRect r = { TG_SCREEN_W, hd->y, TG_SCREEN_W + hd->w, hd->y + hd->h }, local = { 0, 0, hd->w, hd->h };
         E.set_bounds(group, r);
+        g_pop_at = r;
+        g_slide_t0 = mono_ms();
         E.set_bounds(view, local);
         E.set_bitmap(view, res);
         E.add(group, view, 0);
@@ -490,6 +504,26 @@ failed:
     __atomic_store_n(&g_pop_have, seq, __ATOMIC_RELAXED);
 out:
     __atomic_store_n(&g_pop_pending, 0, __ATOMIC_RELEASE);
+}
+
+/* UI thread, every round: move a sliding popup; 1 while it moves. Frames copied meanwhile are
+ * invalidated in the group's own coordinates, so they stay right wherever the group is. */
+static int slide_step(void) {
+    if (g_slide_t0 < 0 || !g_pop_group || !g_pop_pm) return 0;
+    const tg_popup_hdr *hd = g_pop_pm->map;
+    long t = mono_ms() - g_slide_t0;
+    int x = slide_x(TG_SCREEN_W, hd->x, t, TG_LIMIT_POPUP_SLIDE_MS);
+    if (x != g_pop_at.x1) {
+        XRect was = g_pop_at, r = { x, hd->y, x + hd->w, hd->y + hd->h };
+        E.set_bounds(g_pop_group, r);
+        g_pop_at = r;
+        /* the strip the card left (it only moves left) */
+        XRect gone = { r.x2 < was.x1 ? was.x1 : r.x2, r.y1, was.x2, r.y2 };
+        if (gone.x1 < gone.x2) E.invalidate(g_pop_parent, gone);
+        E.invalidate(g_pop_group, (XRect){ 0, 0, hd->w, hd->h });
+    }
+    if (x == hd->x) g_slide_t0 = -1;
+    return 1;
 }
 
 /* worker: open the frame file of a new popup (NULL: none, or not a valid one yet) */
@@ -1055,6 +1089,7 @@ __attribute__((visibility("default"))) int EwProcessSignals(void) {
         for (int i = 0; i < n; i++) q[i].fn(q[i].arg);
         if (n) r = 1;   /* something may have changed: let the loop update */
     }
+    if (slide_step()) r = 1;
     ui_tick();
     return r;
 }
