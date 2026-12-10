@@ -154,6 +154,7 @@ working there; nothing of tinkerglass is validated on them and boot start is off
 | Background suppression while a shown GUI lies over an app's picture (layer opacity only; visibility and key focus untouched) | **validated on hardware**: background gone, OSD shown during the stream, menu and BACK work afterwards; unit host-tested (`device/core/display/test/bgsupp.test.ts`) |
 | Key filter in core.display | host-tested (`device/core/display/test`); **not yet validated** on hardware |
 | core.menu: entries from manifests, apps started with fork/exec | **validated on hardware** |
+| core.menu: entries available during liveview (no enable outlet copied from Wireless Streaming) | **validated on hardware** outside liveview (the entry opens the console); **not yet validated** during liveview |
 | UI toolkit and settings app (self-drawn frames on the video plane, buttons, screenshots, save, reload) | **validated on hardware** |
 | Popup mode (the settings card drawn by the UI itself through core.display, live GUI around it, BACK closes it; each frame copies and redraws only what changed) | **validated on hardware** under enforcing; the frame protocol (`tg_popup.h`: changed area, seqlock) host-tested (`device/core/display/test`) |
 | Settings applied through `run/reload.req` from the web app | host-tested; **not yet validated** on hardware |
