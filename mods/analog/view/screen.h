@@ -30,5 +30,12 @@ int  screen_timing(int *h, int *v);
 #define SCREEN_START_FAST 100
 int  screen_stop(int h, int v);
 int  screen_start(void);
+/* The 2D engine scales a doubled field (NV12, src_w x src_h at most) into the picture: NULL if it cannot. The CPU writes
+ * the source rows, then screen_c2d_slice() scales rows [sa, sb) of a doubled field `rows` tall into a scratch frame and
+ * copies the picture's part of source rows [a, a + n) into b. All row numbers multiples of 16. */
+typedef struct { uint8_t *y, *uv; int stride, w, h; } screen_c2d_t;
+screen_c2d_t *screen_c2d_open(int src_w, int src_h, int scratch_h);
+int  screen_c2d_slice(screen_buf_t *b, int rows, int sa, int sb, int a, int n);
+void screen_c2d_stats(uint32_t *jobs, uint32_t *fails);
 void screen_close(void);
 #endif

@@ -61,6 +61,9 @@ static struct {
     int (*timing_set)(void *, void *);
     int (*mode_get)(void *, void *);
     int (*mode_set)(void *, void *);
+    int (*c2d_create)(void *, uint8_t *, void **);
+    int (*c2d_destroy)(void *, void **);
+    int (*c2d_draw)(void *, void *);
 } H;
 
 enum { FREE, OURS, QUEUED };
@@ -102,9 +105,14 @@ static int load(void) {
     L(mode_get, "duss_hal_display_timing_get")
     L(mode_set, "duss_hal_display_timing_set")
 #undef L
-    static hal_dev_t devs[3];
+    *(void **)&H.c2d_create = dlsym(h, "duss_hal_2d_create_instance");
+    *(void **)&H.c2d_destroy = dlsym(h, "duss_hal_2d_destroy_instance");
+    *(void **)&H.c2d_draw = dlsym(h, "duss_hal_2d_draw");
+    static hal_dev_t devs[4];
     devs[0] = (hal_dev_t){ "/dev/ion0", dlsym(h, "duss_hal_attach_ion_mem"), dlsym(h, "duss_hal_detach_ion_mem"), NULL };
     devs[1] = (hal_dev_t){ "/dev/dji_display", dlsym(h, "duss_hal_attach_disp"), dlsym(h, "duss_hal_detach_disp"), NULL };
+    devs[2] = (hal_dev_t){ "/dev/dji_c2d0", dlsym(h, "duss_hal_attach_c2d"), dlsym(h, "duss_hal_detach_c2d"), NULL };
+    if (!devs[2].attach) devs[2].name = NULL;
     if (!devs[0].attach || !devs[1].attach) { fprintf(stderr, "screen: HAL devices missing\n"); return -1; }
     int r = H.initialize(devs);
     if (r) fprintf(stderr, "screen: HAL: %d\n", r);
@@ -329,12 +337,100 @@ void screen_stats(screen_stats_t *s) {
     pthread_mutex_unlock(&S.mu);
 }
 
+/* ---- the 2D engine (C2D): scaling a doubled field instead of the CPU ----
+ * Its command and the frame descriptor: ~/goggles-fw/analog-tools/c2d/notes.md (from DJI's HAL and its display sink, which
+ * scales the O4 picture with it). Measured 2026-12-10: a whole doubled field 640x480 to 1440x1080 in 1.4 ms, about 0.1 ms of
+ * the calling thread's CPU a job whatever its size; the output window needs an even height inside its frame; a filter
+ * reads nothing outside its crop, so slices are scaled with an overlap into a scratch frame and their middle copied 1:1
+ * (exact) into the picture: that gave the whole job's bytes. */
+enum { CMD_SIZE = 0x100, CMD_PLANE0_ON = 0x05, CMD_CAPS = 0x08, CMD_CROP = 0x0c, CMD_SRC = 0x38, CMD_DST_WIN = 0x7c,
+       CMD_OUT_FMT = 0x8c, CMD_OWN_LAYOUT = 0xb8, CMD_OUT = 0xc0, CMD_STATUS = 0xc8, CAP_SCALE = 2, CAP_CROP = 4,
+       FRM_Y_OFF = 0x44 };
+static struct { void *dev, *inst; uint8_t *src_f, *scr_f; screen_c2d_t src; int scr_h; uint32_t jobs, fails; } C;
+
+static uint8_t *c2d_frame(int w, int h, uint8_t **va, int *stride) {
+    const uint32_t st = (uint32_t)(w + 255) & ~255u, size = (st * (uint32_t)h * 3 / 2 + 4095) & ~4095u;
+    uint8_t *f = calloc(1, FRM_SIZE);
+    void *p = NULL;
+    if (!f || H.mem_alloc(S.ion, &PTR(f, FRM_MEM), size, 0x80, 0, 0) || H.mem_map(PTR(f, FRM_MEM), &p) || !p) { free(f); return NULL; }
+    U32(f, FRM_FMT) = FMT_NV12;
+    U32(f, FRM_W) = (uint32_t)w; U32(f, FRM_H) = (uint32_t)h;
+    U32(f, FRM_STRIDE) = st; U32(f, FRM_LUMA_H) = (uint32_t)h; U32(f, FRM_LUMA_SIZE) = st * (uint32_t)h;
+    U32(f, FRM_UV_STRIDE) = st; U32(f, FRM_UV_OFF) = st * (uint32_t)h;
+    U32(f, FRM_UV_H) = (uint32_t)h / 2; U32(f, FRM_UV_SIZE) = st * (uint32_t)h / 2;
+    U32(f, FRM_PLANES) = 2;
+    *va = p; *stride = (int)st;
+    return f;
+}
+
+screen_c2d_t *screen_c2d_open(int src_w, int src_h, int scratch_h) {
+    uint32_t zero[4] = { 0 };
+    uint8_t cfg[3] = { 0, 1, 0 };       /* blocking, as DJI's display sink */
+    if (!H.c2d_create || !S.ion) return NULL;
+    if (H.device_open("/dev/dji_c2d0", zero, &C.dev) || H.c2d_create(C.dev, cfg, &C.inst)) { fprintf(stderr, "screen: no 2D engine\n"); return NULL; }
+    uint8_t *va, *sva; int st, sst;
+    if (!(C.src_f = c2d_frame(src_w, src_h, &va, &st)) || !(C.scr_f = c2d_frame(PANEL_W > S.width ? S.width : PANEL_W, scratch_h, &sva, &sst))) {
+        fprintf(stderr, "screen: no memory for the 2D engine\n"); return NULL;
+    }
+    (void)sva; (void)sst;
+    C.scr_h = scratch_h;
+    C.src = (screen_c2d_t){ va, va + (size_t)st * (size_t)src_h, st, src_w, src_h };
+    /* the picture buffers may hold lines the CPU wrote: out of the cache now, or a later eviction would overwrite what the
+     * engine writes */
+    for (int i = 0; i < BUFS; i++) {
+        const size_t n = (size_t)S.buf[i].b.stride * 1080u * 3u / 2u;
+        for (size_t o = 0; o < n; o += 64) __asm__ volatile("dc civac, %0" :: "r"(S.buf[i].b.y + o));
+    }
+    __asm__ volatile("dsb sy");
+    return &C.src;
+}
+
+static int c2d_job(uint8_t *src_f, int src_w, int sy, int sh, uint8_t *dst_template, int dst_w, int dst_h, int dy, int dh) {
+    uint8_t c[CMD_SIZE] = { 0 }, out[FRM_SIZE];
+    memcpy(out, dst_template, FRM_SIZE);    /* the window placed by the plane offsets, in a copy: the panel may be using it */
+    const uint32_t st = U32(out, FRM_STRIDE);
+    U32(out, FRM_Y_OFF) = (uint32_t)dy * st;
+    U32(out, FRM_UV_OFF) = ((uint32_t)dst_h + (uint32_t)dy / 2u) * st;
+    c[CMD_PLANE0_ON] = 1;
+    U32(c, CMD_CAPS) = (uint32_t)((src_w != dst_w || sh != dh ? CAP_SCALE : 0) | CAP_CROP);
+    U32(c, CMD_CROP + 4) = (uint32_t)sy; U32(c, CMD_CROP + 8) = (uint32_t)src_w; U32(c, CMD_CROP + 12) = (uint32_t)sh;
+    PTR(c, CMD_SRC) = src_f;
+    U32(c, CMD_DST_WIN + 8) = (uint32_t)dst_w; U32(c, CMD_DST_WIN + 12) = (uint32_t)dh;
+    U32(c, CMD_OUT_FMT) = FMT_NV12;
+    c[CMD_OWN_LAYOUT] = 1;
+    PTR(c, CMD_OUT) = out;
+    C.jobs++;
+    const int r = H.c2d_draw(C.inst, c);
+    if (r || U32(c, CMD_STATUS)) { if (C.fails++ < 5) fprintf(stderr, "screen: 2D job: %d %u\n", r, U32(c, CMD_STATUS)); return -1; }
+    return 0;
+}
+
+int screen_c2d_slice(screen_buf_t *sb, int rows, int sa, int sb_, int a, int n) {
+    buf_t *b = (buf_t *)sb;
+    const int w = S.width, dn = (sb_ - sa) * 1080 / rows, off = (a - sa) * 1080 / rows, dy = a * 1080 / rows, on = n * 1080 / rows;
+    /* the CPU wrote these source rows: out of its cache */
+    for (int r = sa; r < sb_; r++) {
+        const uint8_t *py = C.src.y + (size_t)C.src.stride * (size_t)r, *pc = C.src.uv + (size_t)C.src.stride * (size_t)(r / 2);
+        for (int x = 0; x < C.src.w; x += 64) { __asm__ volatile("dc cvac, %0" :: "r"(py + x)); if (!(r & 1)) __asm__ volatile("dc cvac, %0" :: "r"(pc + x)); }
+    }
+    __asm__ volatile("dsb sy");
+    if (dn > C.scr_h) return -1;
+    U32(C.src_f, FRM_H) = (uint32_t)rows;   /* the crop's frame: as tall as the doubled field */
+    if (c2d_job(C.src_f, C.src.w, sa, sb_ - sa, C.scr_f, w, C.scr_h, 0, dn)) return -1;
+    return c2d_job(C.scr_f, w, off, on, b->fb, w, 1080, dy, on);
+}
+
+void screen_c2d_stats(uint32_t *jobs, uint32_t *fails) { *jobs = C.jobs; *fails = C.fails; }
+
 void screen_close(void) {
     if (S.disp) {
         if (S.h && mode_set(S.mode)) fprintf(stderr, "screen: the panel keeps our timing\n");
         if (S.plane >= 0) H.release_plane(S.disp, S.plane);
         H.display_close(S.dev, &S.disp);
     }
+    if (C.inst) H.c2d_destroy(C.dev, &C.inst);
+    if (C.dev) H.device_close(C.dev);
+    C.inst = C.dev = NULL;
     if (S.dev) H.device_close(S.dev);
     S.disp = S.dev = NULL;
     lease_give();

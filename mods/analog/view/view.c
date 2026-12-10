@@ -39,6 +39,9 @@
 #include "radio.h"
 #include "scan.h"
 #include "screen.h"
+#ifdef __ARM_NEON
+#include <arm_neon.h>
+#endif
 #include "service.h"
 #include "tg_contract.h"
 
@@ -181,6 +184,43 @@ static void show_black(void) {
     screen_push(b);
 }
 
+/* ---- the 2D engine's way (setting hw_scale, a test) ----
+ * The field doubled to 2h rows, NV12: rows of a line and rows half way to the next, the lower field one row further down
+ * (it lies half a field line lower), chroma once per line. Then the engine scales slices of it to the picture. */
+static screen_c2d_t *g_c2d;
+#define C2D_SLICES 6
+#define C2D_OVER   16                   /* doubled rows of overlap on each side of a slice */
+
+static void c2d_pack(const field_t *f, int *packed, int have, int all) {
+    const int rows = 2 * f->h;
+    uint8_t *const Y = g_c2d->y, *const UV = g_c2d->uv;
+    const int st = g_c2d->stride;
+    for (int r = *packed; r < rows; r++) {
+        const int q = r - f->lower;
+        const int a = q < 0 ? 0 : q / 2, b = (q & 1) && a + 1 < f->h ? a + 1 : a;
+        if (!all && b >= have) break;
+        uint8_t *d = Y + (size_t)st * (size_t)r;
+        if (a == b) memcpy(d, f->y[a], FIELD_W);
+        else {
+#ifdef __ARM_NEON
+            for (int x = 0; x < FIELD_W; x += 16) vst1q_u8(d + x, vrhaddq_u8(vld1q_u8(f->y[a] + x), vld1q_u8(f->y[b] + x)));
+#else
+            for (int x = 0; x < FIELD_W; x++) d[x] = (uint8_t)((f->y[a][x] + f->y[b][x] + 1) >> 1);
+#endif
+        }
+        if (r & 1) {                     /* both rows of a chroma row are there */
+            const int l = r / 2 < f->h ? r / 2 : f->h - 1;
+            uint8_t *c = UV + (size_t)st * (size_t)(r / 2);
+#ifdef __ARM_NEON
+            for (int x = 0; x < FIELD_W / 2; x += 16) { uint8x16x2_t v = { { vld1q_u8(f->c[0][l] + x), vld1q_u8(f->c[1][l] + x) } }; vst2q_u8(c + 2 * x, v); }
+#else
+            for (int x = 0; x < FIELD_W / 2; x++) { c[2 * x] = f->c[0][l][x]; c[2 * x + 1] = f->c[1][l][x]; }
+#endif
+        }
+        *packed = r + 1;
+    }
+}
+
 static void *scaler(void *arg) {
     (void)arg;
     static scaler_t s;
@@ -206,6 +246,7 @@ static void *scaler(void *arg) {
         if (!follow) G.p.n = 0;
         pthread_mutex_unlock(&G.mu);
         if (chase) b = screen_front();
+        int packed = 0, slice = 0;
         do {
             pthread_mutex_lock(&P.mu);
             while (P.lines[i] == lines && P.state[i] == GROWING && !P.quit) pthread_cond_wait(&P.cv, &P.mu);
@@ -216,7 +257,29 @@ static void *scaler(void *arg) {
             if (state == DROP) break;
             if (!b && !(b = screen_get())) { g_out.no_buffer++; state = DROP; }
             const uint64_t t0 = now_us();
-            if (b) {
+            if (b && g_c2d) {
+                const int R2 = 2 * f->h, S2 = R2 / C2D_SLICES, all = state == SHOW && have >= f->h;
+                if (have > lines) field_calm(&calm, f, lines, have);
+                c2d_pack(f, &packed, have, all);
+                while (slice < C2D_SLICES) {
+                    const int a = slice * S2, sa = a - C2D_OVER < 0 ? 0 : a - C2D_OVER, sb = a + S2 + C2D_OVER > R2 ? R2 : a + S2 + C2D_OVER;
+                    if (packed < sb) break;
+                    if (screen_c2d_slice(b, R2, sa, sb, a, S2) < 0) { g_c2d = NULL; break; }   /* the CPU from the next field on */
+                    slice++;
+                    const int r = slice * S2 * PIC_H / R2;
+                    if (follow && chase) {
+                        const double t = (double)now_us();
+                        pthread_mutex_lock(&G.mu);
+                        if (G.p.vsync > 0) {
+                            const double w = pace_rows(&G.p, rows, t), late = t + w - (sent - (have - rows * f->h / PIC_H) * (f->h == 288 ? 64.0 : 63.5556));
+                            if (w > pace_period(&G.p) - 2000) G.tears++;
+                            G.n++; G.sum += late; if (late > G.max) G.max = late;
+                        }
+                        pthread_mutex_unlock(&G.mu);
+                    }
+                    rows = r;
+                }
+            } else if (b) {
                 /* a few lines at a time: their scaled copies are still in the cache when used */
                 for (int l = lines; l < have || (state == SHOW && rows < PIC_H);) {
                     const int e = l + 8 < have ? l + 8 : have;
@@ -765,6 +828,10 @@ int main(int argc, char **argv) {
     settings_apply(&set, &D.despike, &g_calm);
     if (screen_open(PIC_W, PIC_H, still_wanted) < 0) goto out;
     show_black();
+    if (set.c2d && !file) {
+        g_c2d = screen_c2d_open(FIELD_W, 2 * FIELD_H, 256);
+        flight_log("scaling: %s", g_c2d ? "the 2D engine (test)" : "the CPU, the 2D engine would not open");
+    }
     int h, v;
     if (g_status) beside_status(g_clock, sizeof g_clock, "radio-clock");
     clock_read();
@@ -808,7 +875,7 @@ int main(int argc, char **argv) {
         if (g_status && t - last >= (g_fields < 60 ? 250000 : 1000000)) {
             status(mhz); clock_keep(); last = t;
             /* the filters change at once; another bandwidth needs a new stream, which the service starts */
-            const int wide = set.wide, combine = set.combine;
+            const int wide = set.wide, combine = set.combine, c2d = set.c2d;
             if (__atomic_load_n(&g_set_read, __ATOMIC_ACQUIRE)) {
                 set = g_set_next;
                 __atomic_store_n(&g_set_read, 0, __ATOMIC_RELEASE);
@@ -817,6 +884,7 @@ int main(int argc, char **argv) {
             later_call(LATER_READ, settings_fetch);
             if (!file && !fixed_flags && set.wide != wide) { flight_log("bandwidth set to %s MHz: the picture starts again", set.wide ? "20" : "10"); rc = VIEW_RESTART; break; }
             if (!file && !fixed_flags && set.combine != combine) { flight_log("antennas: %s, the picture starts again", set.combine == 2 ? "all four combined" : set.combine ? "two combined" : "the best one"); rc = VIEW_RESTART; break; }
+            if (!file && set.c2d != c2d) { flight_log("scaling set to %s: the picture starts again", set.c2d ? "the 2D engine" : "the CPU"); rc = VIEW_RESTART; break; }
         }
         if (g_status) flight_report(mhz, t, start);
     }
