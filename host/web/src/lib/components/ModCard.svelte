@@ -15,7 +15,11 @@
   $effect(() => {
     const key = panelKey;
     panel = null;
-    if (key) panels[key]().then((m) => { if (panelKey === key) panel = m; });
+    if (key)
+      panels[key]().then(
+        (m) => { if (panelKey === key) panel = m; },
+        (e: unknown) => app.log(`${id}: the settings panel did not load: ${e instanceof Error ? e.message : String(e)}`),
+      );
   });
   // with a panel, its settings show once it has loaded (no flash of a field it replaces)
   const fields = $derived(

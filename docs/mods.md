@@ -90,6 +90,12 @@ manifest's schema version. A mod with `web.panel` also carries its
 prebuilt panel, with `index.html` as entry point. The release tag is the mod's version,
 optionally prefixed with `v`.
 
+A repository release can provide multiple mod archives to the proxy as `tinkerglass-mod.zip` or
+`tinkerglass-mod-*.zip` assets. Their manifest IDs identify mods; their SHA-256 digests distinguish
+variants of the same mod. Every manifest version must match the repository tag. Clients must select
+and validate a compatible variant; the proxy does not select by platform or firmware. Publishing
+and client integration for these multi-archive releases are not provided here.
+
 Mods with generated nanopb code can declare it in `build.protos`:
 
 ```json
@@ -105,6 +111,12 @@ Paths are relative to the mod checkout. The build checks that each generated fil
 and options hash is current. Regenerate with `./tg dev proto-mod --dir=<mod checkout>`; it
 requires the same nanopb generator as `./tg dev proto`.
 
+The [mod proxy](mod-proxy.md) (`./tg mod proxy`) caches releases of GitHub mod repositories; no client
+uses it yet. Its GitHub tokens are configured on the proxy server. The proxy has no client authentication: anyone who
+can reach it can announce arbitrary repository paths, trigger metadata lookups and fetches for topic-tagged
+repositories using configured tokens, and list or download any cached private releases those tokens can read. Keep a
+token-enabled proxy on a trusted network; do not expose it publicly if private releases must remain private. See
+[proxy configuration](mod-proxy.md#configuration).
 
 ## mod.json
 
@@ -207,6 +219,30 @@ requires the same nanopb generator as `./tg dev proto`.
   menu, or a row in the console's Apps), `request` for any other launch request (`tg dev open`, the
   control link's launch, `tgd`), so an app can tell a press on the goggles from a host's start.
 
+## A mod's own contract
+
+The platform contract (`contract/device.json`, generated into `tg_contract.h`) names what tgd, the
+loader and the core modules use. Values only your mod uses (its file names, timeouts, a stock path
+only it touches) go in `contract.json` next to `mod.json`, as blocks of named values
+([schema](../contract/mod-contract.schema.json)):
+
+```json
+{
+  "my_mod": { "state": "my_mod.state", "poll_ms": 250 },
+  "limit": { "my_mod_frames": [1, 2, 4] }
+}
+```
+
+`./tg dev build` generates `gen/tg_<id>_contract.h` in the mod's directory from it, one
+`#define TG_<BLOCK>_<KEY>` per value (an array also gets `_COUNT`), and adds `gen/` to the include
+path of the mod's preload and programs; `#include "tg_<id>_contract.h"`. A name the platform header
+already defines is an error, so a mod cannot shadow a platform value. Commit the generated header
+(CI checks it is current); a build leaves out an alpha or beta mod, so build those with
+`--experimental` or `--only=<id>`. TypeScript imports the JSON. Keys starting with `$` are comments, and a
+string is printable ASCII. Another mod's values are not yours to include: a mod that talks
+to another copies the few values of that interface into its own contract and pins the other mod's
+version in `requires`.
+
 ## Home
 
 The Tinkerglass console (core.settings) opens on the category rail: Home on first use, the last
@@ -289,8 +325,9 @@ picture on a video plane takes the GUI lease: create and `flock(LOCK_EX)` the fi
 Its one line is `<pid> [alpha=N] [keys=C,C...]`, rewritten in place (same length) when it changes:
 
 - `alpha=0` (the default): the UI is hidden and gets no buttons; the app reads them itself.
-- `alpha` 1–255: the UI is shown at that opacity over the app's picture (its home picture is
-  suppressed), and it gets the buttons, except the `keys` (Linux key codes, e.g. 28 OK, 158 Back)
+- `alpha` 1–254: the UI is shown at that opacity, as a whole layer, over the app's picture.
+  `alpha=255` shows it as the stock UI draws it: opaque controls, the app's picture through its
+  transparent parts. In both cases its home picture is suppressed, and it gets the buttons, except the `keys` (Linux key codes, e.g. 28 OK, 158 Back)
   while it is not busy. `display/ui_busy` exists while the UI shows something that needs its
   buttons (its menu, a panel, a quick bar, a dialog); the app ignores its keys then too.
 
