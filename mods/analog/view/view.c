@@ -221,6 +221,29 @@ static void c2d_pack(const field_t *f, int *packed, int have, int all, uint8_t *
     }
 }
 
+/* test: which scaling made the picture, in its lower left corner. Whole 64-byte lines, cleaned out of the cache after: the
+ * engine writes these buffers too */
+static void label(screen_buf_t *b, const char *text) {
+    static const uint16_t glyph[128] = { ['C'] = 0x7927, ['P'] = 0x7be4, ['U'] = 0x5b6f, ['2'] = 0x73e7, ['D'] = 0x6b6e };
+    enum { X0 = 64, X1 = 448, Y0 = 992, Y1 = 1056, Z = 8 };
+    for (int r = Y0; r < Y1; r++) memset(b->y + (size_t)b->stride * r + X0, 16, X1 - X0);
+    for (int r = Y0 / 2; r < Y1 / 2; r++) memset(b->uv + (size_t)b->stride * r + X0, 128, X1 - X0);
+    for (int k = 0; text[k]; k++) {
+        const uint16_t g = glyph[(unsigned char)text[k]];
+        for (int gy = 0; gy < 5; gy++)
+            for (int gx = 0; gx < 3; gx++)
+                if (g >> (14 - (gy * 3 + gx)) & 1)
+                    for (int y = 0; y < Z; y++)
+                        memset(b->y + (size_t)b->stride * (Y0 + 12 + gy * Z + y) + X0 + 16 + k * 4 * Z + gx * Z, 235, Z);
+    }
+    for (int r = Y0; r < Y1; r++)
+        for (int x = X0; x < X1; x += 64) {
+            __asm__ volatile("dc civac, %0" :: "r"(b->y + (size_t)b->stride * r + x));
+            if (!(r & 1)) __asm__ volatile("dc civac, %0" :: "r"(b->uv + (size_t)b->stride * (r / 2) + x));
+        }
+    __asm__ volatile("dsb sy");
+}
+
 static void *scaler(void *arg) {
     (void)arg;
     static scaler_t s;
@@ -328,6 +351,7 @@ static void *scaler(void *arg) {
             pace_end(&G.p);
             pthread_mutex_unlock(&G.mu);
         }
+        if (b && state == SHOW) label(b, g_c2d ? "2D" : "CPU");
         if (b && state == SHOW && (P.taken % 30) == 0 && access("/data/local/tmp/analog_snap", F_OK) == 0) {     /* test: the picture to a file */
             unlink("/data/local/tmp/analog_snap");
             FILE *fp = fopen("/data/local/tmp/analog_snap.nv12", "wb");
