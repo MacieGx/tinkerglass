@@ -255,7 +255,8 @@ With a session running (`./tg dev push`):
   `modal`, `nomodal`, `key=value`, `key~part`, `key!=value` with the keys `path`, `title`,
   `note`, `focus` (rail or content), `sel` (the selected row's label), `modal` (its kind),
   `option`, `rail`, `app`, `view` and `row:<label>` (that row's value; `40` matches `40%`, `on`
-  matches `1`). A failure prints what is on screen.
+  matches `1`). Terms are separate arguments, or one argument with quoted values inside
+  (`'path="Settings/Button sounds" row:Volume=30'`). A failure prints what is on screen.
 - **Guard rails**: no key goes out unless one of our apps has the screen (else it would reach
   DJI's UI underneath), a batch stops at a key that closed the app, and no key goes out once the
   app took one `tg ui` did not press (someone on the buttons: the selection may have moved). OK
@@ -263,7 +264,8 @@ With a session running (`./tg dev push`):
   on a dangerous dialog's confirm button, unless `--allow=<label>`. `tg ui` drives only our
   apps; DJI's menus stay `tg dev key` work.
 - **USB drops**: every call goes through `retrying()`; a press whose answer was lost reads the
-  key count back after the reconnect, so no key is pressed twice.
+  key count back after the reconnect and is never sent again: unless all its keys were counted, the
+  command fails (the count may lag, or hold a key someone else pressed).
 
 The state file, one tab-separated line per fact: a header (`tgui 1`, `seq`, `req` (the
 request's token: a host trusts only its own), `pid`, `app`,

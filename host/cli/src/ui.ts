@@ -4,7 +4,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import type { Device } from "../../core/src/device.ts";
 import { encodePng } from "../../core/src/png.ts";
 import { screenshot } from "../../core/src/screen.ts";
-import { deviceTransport, runUiCommand, runUiScript, tokenize, UI_COMMANDS, UiDriver, UiError } from "../../core/src/ui.ts";
+import { deviceTransport, predicateArgs, runUiCommand, runUiScript, UI_COMMANDS, UiDriver, UiError } from "../../core/src/ui.ts";
 import { connectDevice } from "./adb.ts";
 import { register, type Args } from "./registry.ts";
 
@@ -30,21 +30,22 @@ register("ui", {
     const log = a.flags.has("verbose") && !a.json ? (s: string) => out(s) : undefined;
     const d = new UiDriver(deviceTransport(dev), { allow: allowList(flagStr(a, "allow")), log });
     const snap = (file: string) => snapTo(dev, file, Number(flagStr(a, "scale") ?? 2));
+    const file = flagStr(a, "snap");
     try {
       if (sub === "run") {
-        const file = rest[0];
-        if (!file) throw new Error("usage: tg ui run <script|->");
-        const text = file === "-" ? readFileSync(0, "utf8") : readFileSync(file, "utf8");
+        const script = rest[0];
+        if (!script) throw new Error("usage: tg ui run <script|->");
+        const text = script === "-" ? readFileSync(0, "utf8") : readFileSync(script, "utf8");
         const steps = await runUiScript(d, text, a.json ? () => {} : (s) => out(s), { snap });
         const ok = steps.every((s) => s.ok);
-        out(`${ok ? "ok" : "failed"}: ${steps.length} step(s) in ${Date.now() - t0} ms`, { ok, steps, state: d.state });
+        // after a failed step the goggles may be gone: then the status matters, not the picture
+        const shot = file ? await snap(file).then(() => true, (e) => { if (ok) throw e; return false; }) : false;
+        out(`${ok ? "ok" : "failed"}: ${steps.length} step(s) in ${Date.now() - t0} ms${shot ? `\n${file}` : ""}`, { ok, steps, state: d.state, snap: shot ? file : undefined });
         return ok ? 0 : 1;
       }
       const timeout = flagStr(a, "timeout");
-      // a predicate may come as one quoted argument with quoted terms inside
-      const args = sub === "expect" || sub === "wait" ? rest.flatMap(tokenize) : rest;
+      const args = sub === "expect" || sub === "wait" ? predicateArgs(rest) : rest;
       const human = await runUiCommand(d, [sub, ...args, ...(timeout ? [`--timeout=${timeout}`] : [])], { snap });
-      const file = flagStr(a, "snap");
       if (file) await snap(file);
       out(`${human}${a.flags.has("verbose") ? `\n(${Date.now() - t0} ms)` : ""}${file ? `\n${file}` : ""}`, { ok: true, state: d.state, ms: Date.now() - t0, snap: file });
       return 0;
