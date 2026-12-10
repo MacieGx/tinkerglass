@@ -78,7 +78,7 @@ export interface ObjCacheOptions {
   cc: string;
   /** Anything else the objects depend on that is not in the arguments (`toolchainId`, say). */
   salt?: string;
-  /** Directory whose files are trusted not to change (not hashed). */
+  /** Directory whose files are trusted not to change (not hashed); symlinks in it are resolved. */
   fixed?: string;
   jobs?: number;
   /** false: compile everything, read and record nothing (release builds) */
@@ -158,7 +158,8 @@ export class ObjCache {
       await this.run(() => exec(this.opts.cc, [...args, "-c", src, "-o", `${tmp}.o`, "-MD", "-MF", `${tmp}.d`]));
       const deps: Record<string, string> = {};
       let racing = false;
-      const fixed = this.opts.fixed ? resolve(this.opts.fixed) + sep : undefined;
+      // clang names its own headers by its real path, so a symlinked NDK is compared as such
+      const fixed = this.opts.fixed ? realpathSync(this.opts.fixed) + sep : undefined;
       for (const d of parseDepfile(readFileSync(`${tmp}.d`, "utf8"))) {
         const p = resolve(d);
         if (fixed && p.startsWith(fixed)) continue;

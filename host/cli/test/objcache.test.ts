@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { allSettledOrThrow, exec, limiter, ObjCache, parseDepfile, toolchainId } from "../src/objcache.ts";
@@ -85,6 +85,26 @@ test("a header edited between two compiles of one build is recorded as the later
     let code = 0;
     try { execFileSync(exe); } catch (e) { code = (e as { status: number }).status; }
     assert.deepEqual({ code, ...d.stats }, { code: 1, hits: 0, misses: 1 });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("headers under a symlinked fixed directory are not recorded", { skip: !cc && "no host C compiler" }, async () => {
+  const dir = tmpDir("tg-objcache-");
+  try {
+    mkdirSync(join(dir, "ndk"));
+    symlinkSync(join(dir, "ndk"), join(dir, "ndk-link"));
+    writeFileSync(join(dir, "ndk/sys.h"), "#define V 1\n");
+    writeFileSync(join(dir, "m.c"), '#include "sys.h"\nint main(void) { return V; }\n');
+    // the real path, as clang reports its own headers
+    const c = new ObjCache(join(dir, "cache"), { cc: cc!, fixed: join(dir, "ndk-link") });
+    await c.object(join(dir, "m.c"), ["-I", join(dir, "ndk")]);
+    const deps = readdirSync(join(dir, "cache")).filter((f) => f.endsWith(".deps"));
+    assert.equal(deps.length, 1);
+    const recorded = Object.keys(JSON.parse(readFileSync(join(dir, "cache", deps[0]), "utf8")));
+    assert.ok(recorded.includes(join(dir, "m.c")));
+    assert.ok(!recorded.some((p) => p.endsWith("sys.h")), recorded.join(" "));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
