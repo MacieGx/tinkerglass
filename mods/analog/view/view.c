@@ -351,13 +351,15 @@ static void *scaler(void *arg) {
                     if (screen_c2d_slice(b, R2, sa, sb, a, S2) < 0) { g_c2d = NULL; break; }   /* the CPU from the next field on */
                     slice++;
                     const int r = slice * S2 * PIC_H / R2;
-                    if (follow && chase) {
+                    if (follow) {                /* as the CPU's way: the pacer learns from these before it chases */
                         const double t = (double)now_us();
                         pthread_mutex_lock(&G.mu);
                         if (G.p.vsync > 0) {
                             const double w = pace_rows(&G.p, rows, t), late = t + w - (sent - (have - rows * f->h / PIC_H) * (f->h == 288 ? 64.0 : 63.5556));
-                            if (w > pace_period(&G.p) - 2000) G.tears++;
-                            G.n++; G.sum += late; if (late > G.max) G.max = late;
+                            if (chase) {
+                                if (w > pace_period(&G.p) - 2000) G.tears++;
+                                G.n++; G.sum += late; if (late > G.max) G.max = late;
+                            }
                         }
                         pthread_mutex_unlock(&G.mu);
                     }
