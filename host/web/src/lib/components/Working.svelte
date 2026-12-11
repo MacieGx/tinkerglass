@@ -62,9 +62,14 @@
             </span>
             <span class="label">
               {s.label}
-              {#if st === "now" && est.detail}<span class="detail">{est.detail}</span>{/if}
-              {#if st === "now" && s.key === "upload" && tl.upload.total}
-                <span class="mini"><span style="width: {Math.round((tl.upload.done / tl.upload.total) * 100)}%"></span></span>
+              <!-- one line under the current step, also while it has nothing to say: the card keeps its height -->
+              {#if st === "now"}
+                <span class="detail">
+                  <span class="dtext">{est.detail ?? ""}</span>
+                  {#if s.key === "upload" && tl.upload.total}
+                    <span class="mini"><span style="width: {Math.round((tl.upload.done / tl.upload.total) * 100)}%"></span></span>
+                  {/if}
+                </span>
               {/if}
             </span>
           </li>
@@ -109,8 +114,9 @@
   .spin { width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--accent); border-right-color: transparent; animation: spin 0.8s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
   .label { display: grid; gap: 4px; padding-top: 1px; min-width: 0; }
-  .detail { font-weight: 450; font-size: 13.5px; color: var(--muted); }
-  .mini { display: block; height: 5px; border-radius: 99px; background: var(--surface-2); overflow: hidden; max-width: 320px; }
+  .detail { display: flex; align-items: center; gap: 10px; min-height: 1lh; font-weight: 450; font-size: 13.5px; color: var(--muted); }
+  .dtext { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .mini { display: block; flex: 1 0 60px; height: 5px; border-radius: 99px; background: var(--surface-2); overflow: hidden; max-width: 200px; }
   .mini span { display: block; height: 100%; background: var(--accent) var(--grad); border-radius: inherit; transition: width 0.3s; }
   .compact { grid-template-columns: 112px 1fr; gap: 24px; padding: 22px; max-width: none; }
   .compact .ring { width: 112px; }

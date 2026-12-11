@@ -54,7 +54,7 @@ test("start: the stock UI's settle wait counts once a session was stopped, and a
   const e = estimate(t, 15_000);
   assert.equal(e.current, "start");
   assert.equal(e.states.start, "now");
-  assert.match(e.detail!, /gets 8 s to settle/);
+  assert.match(e.detail!, /: 8 s to settle/);
 });
 
 test("health: from the modded UI's age to health_check_s; the early report says running", () => {
