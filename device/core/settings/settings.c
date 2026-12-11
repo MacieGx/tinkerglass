@@ -231,7 +231,7 @@ static void storage_text(char *out, size_t n) {
     out[0] = 0;
     if (statvfs(tgc_path(p, sizeof p, TG_PATH_DATA_ROOT), &v) < 0 || !v.f_blocks) return;
     unsigned long long used = v.f_blocks - v.f_bfree;
-    snprintf(out, n, "data %llu%% used", used * 100 / v.f_blocks);
+    snprintf(out, n, "Data %llu%% used", used * 100 / v.f_blocks);
 }
 
 static void load_apps(void) {
@@ -596,7 +596,7 @@ static void build_page(frame_t *f, modset_t *m) {
     }
 }
 
-static const char *const LEVEL_NAMES[] = { "All levels", "Warnings + errors", "Errors" };
+static const char *const LEVEL_NAMES[] = { "All levels", "Warnings + Errors", "Errors" };
 static log_line g_log[LOG_LINES];
 static int g_nlog, g_src, g_lvl = 1, g_view_dirty = 1;
 static char g_comp[MAX_COMPONENTS][40], g_filter[40];

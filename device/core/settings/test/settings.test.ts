@@ -730,7 +730,7 @@ test("Logs: warnings and errors by default, each level in its own colour", () =>
   const r = withMenu();
   writeFileSync(join(r, "data/tinkerglass/log/tinkerglass.log"), APP_LOG);
   const s = last(r, LOGS);
-  assert.deepEqual(of(s, K.FILTER).map((i) => i.label), ["All logs", "Warnings + errors", "All mods"]);
+  assert.deepEqual(of(s, K.FILTER).map((i) => i.label), ["All logs", "Warnings + Errors", "All mods"]);
   assert.deepEqual(of(s, K.LOG).filter((i) => i.value.startsWith("05:30")).map((i) => i.label), ["menu: third line", "stream: second line"]);
   const dir = mkdtempSync(join(TMP, "frames-"));
   run(r, `${LOGS},BACK,BACK`, join(dir, "logs-%02d.ppm"));
@@ -814,7 +814,7 @@ test("recent errors: the two newest across sources; OK opens Logs at that error"
     [["settings  ·  newest error", "05:30:05"], ["stream  ·  middle error", "05:30:04"]]);
   const jump = last(r, "RIGHT,OK");
   assert.equal(jump.title, "Logs");
-  assert.equal(of(jump, K.FILTER)[1].label, "Warnings + errors", "the jump keeps the level");
+  assert.equal(of(jump, K.FILTER)[1].label, "Warnings + Errors", "the jump keeps the level");
   assert.deepEqual(of(jump, K.LOG).map((i) => i.label), ["settings: newest error", "menu: first error"]);
   assert.equal(jump.items.find((i) => i.sel)?.label, "settings: newest error");
   const second = last(r, "RIGHT,DOWN,OK");
