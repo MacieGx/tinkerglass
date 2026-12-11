@@ -33,4 +33,4 @@ the four exported functions the list reads it through: the row count and the row
 between the rows it shows and table indices ([view.h](view.h)). Firmware 01.00.1600 only: the
 data source's field offsets come from that build.
 
-Not yet checked on the goggles ([docs/safety.md](../../docs/safety.md)).
+Checked on the goggles ([docs/safety.md](../../docs/safety.md)).

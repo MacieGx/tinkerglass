@@ -15,7 +15,7 @@
   "platforms": {
     "zv902": "1.0.1600"
   },
-  "maturity": "beta",
+  "maturity": "stable",
   "default": false,
   "capabilities": [
     "changes which rows DJI's Select Aircraft list shows"
