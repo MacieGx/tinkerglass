@@ -72,7 +72,6 @@
             {#if phase === "lost"}The page lost its connection to the goggles (the cable, the USB port,
             or another program took them over). The mods keep running on them, and this page picks
             them up again by itself once they are back.
-            {:else if phase === "running" && app.finalCheck}Find them in the goggles' menu. For about half a minute they are being watched; if they crash, {app.op?.kind === "update" || app.op?.kind === "downgrade" ? "the previous version comes back by itself" : "the goggles go back to their normal menu"}.
             {:else if phase === "running"}Find them in the goggles' menu{s?.ram ? " until the goggles restart (this is a try)" : app.bootState === "on" ? ", now and after every power-on" : " until you switch the goggles off"}.
             {:else if phase === "starting"}The goggles' menu is restarting with the mods.
             {:else if phase === "paused"}Start at power-on is set to never (<code>tg boot never</code>): no mods start, here or at power-on.

@@ -692,8 +692,8 @@ One primary action per screen ([routes/app](../host/web/src/routes/app/+page.sve
    UI's settle wait (`ui_settle_s`) after the running session was stopped or as `tgd` logs it,
    the health check from the modded UI's age on the goggles' clock, a few seconds for the
    round trips; "estimating" while a part is unknown. At the early report the app switches to
-   the overview with a "final health check" box in the status card (time left, bar, what
-   happens if the mods crash); a failure after that is reported with the rollback. Live
+   the overview with a "final health check" box in the status card (time left, bar, that the
+   buttons unlock afterwards, what happens if the mods crash; the status line above stays short); a failure after that is reported with the rollback. Live
    settings stay editable in that window (the mods run, and a config write
    touches no `/vendor` file); everything that would change `/vendor` or restart the mods is
    locked until the check, finalize and arming are done — and looks locked; pressing a locked

@@ -46,7 +46,7 @@
     <strong>Making sure the mods stay up</strong>
     <span class="time" bind:this={time}>{left ? `about ${left} left` : "estimating…"}</span>
     <span class="bar-s"><span style="width: {Math.round(fraction * 100)}%"></span></span>
-    <span class="why">{app.op?.kind === "update" || app.op?.kind === "downgrade" ? "If they crash in this time, the previous version comes back by itself." : "If they crash in this time, the goggles go back to their normal menu."}</span>
+    <span class="why">The buttons unlock when this is done. If a mod crashes before then, {app.op?.kind === "update" || app.op?.kind === "downgrade" ? "the previous version comes back by itself" : "the goggles go back to their normal menu"}.</span>
   </div>
 {:else if tl && est}
   <div class="working card" class:compact aria-busy="true" bind:this={card}>
