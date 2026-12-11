@@ -171,8 +171,9 @@ token-enabled proxy on a trusted network; do not expose it publicly if private r
   previews warn that compatibility is unchecked.
   For now, platform matching uses this build's target in `contract/device.json`, not device detection.
   Schema 2 retains its optional `firmware` array and warning-only behavior.
-- `maturity` is `stable` (default), `alpha`, `beta` or `eol`. Alpha and beta use the existing
-  experimental opt-in; end-of-life mods are not selected by default and trigger a warning.
+- `maturity` is `stable` (default), `alpha`, `beta` or `eol`. Beta mods are included and shown
+  by default, with a warning label; the experimental opt-in controls alpha mods only. End-of-life
+  mods are not selected by default and trigger a warning.
   Schema 3 rejects `experimental`; replace `true` with `maturity: "alpha"` and `false` with
   `maturity: "stable"`. Schema 2 retains `experimental`.
 - `int` settings are sliders on the goggles and in the app (`min`, `max`, `step`, optional
@@ -239,8 +240,8 @@ only it touches) go in `contract.json` next to `mod.json`, as blocks of named va
 `#define TG_<BLOCK>_<KEY>` per value (an array also gets `_COUNT`), and adds `gen/` to the include
 path of the mod's preload and programs; `#include "tg_<id>_contract.h"`. A name the platform header
 already defines is an error, so a mod cannot shadow a platform value. Commit the generated header
-(CI checks it is current); a build leaves out an alpha or beta mod, so build those with
-`--experimental` or `--only=<id>`. TypeScript imports the JSON. Keys starting with `$` are comments, and a
+(CI checks it is current); a build includes beta mods by default and leaves out alpha mods unless
+given `--experimental` or `--only=<id>`. TypeScript imports the JSON. Keys starting with `$` are comments, and a
 string is printable ASCII. Another mod's values are not yours to include: a mod that talks
 to another copies the few values of that interface into its own contract and pins the other mod's
 version in `requires`.

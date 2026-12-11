@@ -237,6 +237,7 @@ export const supportsFirmware = (manifest: Manifest, platform: string, version: 
   manifest.schema === 3
     ? Object.hasOwn(manifest.platforms, platform) && satisfies(firmwareSemver(version), manifest.platforms[platform])
     : !manifest.firmware || manifest.firmware.includes(version);
+export const isAlpha = (manifest: Manifest) => modMaturity(manifest) === "alpha";
 export const isExperimental = (manifest: Manifest) => ["alpha", "beta"].includes(modMaturity(manifest));
 /** The ids a mod requires, either schema. */
 export const requiredIds = (manifest: Manifest): string[] =>

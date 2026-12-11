@@ -84,7 +84,7 @@ test("receipt-protocol bundles cannot be mistaken for legacy installs", async ()
   assert.equal(b.meta.schema, 2);
 });
 
-test("selection adds core modules and requirements; defaults skip experimental mods", async () => {
+test("selection adds core modules and requirements; defaults skip alpha mods", async () => {
   const b = await fixture();
   assert.deepEqual(defaultSelection(b).sort(), ["background", "pcdisplay"]);
   const r = resolveSelection(b, ["pcdisplay"], "01.00.1600");

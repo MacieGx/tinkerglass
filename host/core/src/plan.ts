@@ -2,7 +2,7 @@
 // the generated menu file. Pure (no device access), shared by web and CLI.
 import { sha256Hex, type Bundle, type BundleMod, type FileEntry } from "./bundle.ts";
 import { device } from "./contract.ts";
-import { dirName, isCore, isExperimental, modMaturity, modRoot, preloadPath, supportsFirmware } from "./mod/manifest.ts";
+import { dirName, isAlpha, isCore, modMaturity, modRoot, preloadPath, supportsFirmware } from "./mod/manifest.ts";
 import { satisfies, valid } from "semver";
 
 /** Core modules in preload order. */
@@ -220,10 +220,10 @@ export async function makePlan(bundle: Bundle, sel: Selection, firmware: string 
   };
 }
 
-/** Default selection: every non-experimental mod marked default. */
+/** Default selection: every stable or beta mod marked default. */
 export function defaultSelection(bundle: Bundle): string[] {
   return bundle.meta.mods
-    .filter((m) => !isCore(m.manifest.id) && m.manifest.default && !isExperimental(m.manifest) && modMaturity(m.manifest) !== "eol")
+    .filter((m) => !isCore(m.manifest.id) && m.manifest.default && !isAlpha(m.manifest) && modMaturity(m.manifest) !== "eol")
     .map((m) => m.manifest.id);
 }
 
