@@ -769,7 +769,7 @@ typedef struct {
  * stop everything a toggle may own (a script's interpreter, a daemon outside the install). */
 static int app_key(console_t *c, app_t *a, int key) {
     if ((key != TG_UI_OK && !(key == TG_UI_RIGHT && a->kind == APP_TOGGLE)) || a->want >= 0) return 0;
-    if (a->after) return a->kind == APP_APP;   /* listed for the next UI already */
+    if (a->after) return a->kind == APP_APP;
     char now[TG_REQUEST_PATH];
     size_t used = strlen(c->after);
     int queue = c->reload && !(a->kind == APP_TOGGLE && a->on);
@@ -963,7 +963,8 @@ static int page_field_key(tg_ui *ui, console_t *c, modset_t *m, int row, int fir
     for (i = 0; i < m->nf; i++) if (shown(m, &m->f[i]) && r++ == row) break;
     if (i == m->nf) return 0;
     field_t *fd = &m->f[i];
-    if (key == TG_UI_OK && fd->kind == TG_ITEM_PICKER) {
+    int picker = key == TG_UI_OK && fd->kind == TG_ITEM_PICKER;
+    if (picker) {
         int cur = 0;
         for (int k = 0; k < fd->nopt; k++) if (!strcmp(fd->opt[k], fd->value)) cur = k;
         int to = tg_ui_dropdown(ui, fd->label, fd->opt, fd->nopt, cur);
@@ -1065,12 +1066,17 @@ static int handle_key(tg_ui *ui, console_t *c, const frame_t *f, int key) {
         if (key == TG_UI_UP && c->tab > 0) c->tab--;
         if (key == TG_UI_DOWN && c->tab + 1 < NTABS) c->tab++;
         if (c->tab != was && g_jump.ino) { g_jump.ino = 0; g_view_dirty = 1; }
-        if ((key == TG_UI_RIGHT || key == TG_UI_OK) && tg_ui_move(f->it, f->n, 0, 0) >= 0) c->content = 1;
+        if ((key == TG_UI_RIGHT || key == TG_UI_OK) && tg_ui_move(f->it, f->n, 0, 0) >= 0) {
+            c->content = 1;
+        }
         return key == TG_UI_BACK;
     }
     int *sel = selection(c);
     int on_lines = c->tab == TAB_LOGS && c->page < 0;
-    if (on_lines && *sel < log_pills() && pills_key(c, f, key)) { anchor_selection(c, f); return 0; }
+    if (on_lines && *sel < log_pills() && pills_key(c, f, key)) {
+        anchor_selection(c, f);
+        return 0;
+    }
     if (key == TG_UI_UP || key == TG_UI_DOWN) {
         int was = *sel;
         *sel = tg_ui_move(f->it, f->n, *sel, key == TG_UI_UP ? -1 : 1);
@@ -1139,7 +1145,7 @@ static void publish_close(const console_t *c) {
     if (*c->launch && tg_request_publish(c->launch) < 0) tgc_log('E', "settings", "cannot start the app: %s", strerror(errno));
 }
 
-int main(void) {
+int main(int argc, char **argv) {
     tgc_log('I', "settings", "start");
     g_sources[0].label = "Tinkerglass";
     tgc_join(g_sources[0].path, sizeof g_sources[0].path, TG_PATH_LOG, TG_FILE_LOG);
@@ -1150,6 +1156,8 @@ int main(void) {
     sort_home();
     tg_ui *ui = tg_ui_open_popup("settings");
     if (!ui) return 1;
+    tg_ui_key_sounds(ui);
+    if (argc == 2 && !strcmp(argv[1], "--console-key")) tg_ui_key_sound(ui, TG_UI_OK);
     console_t c = { .page = -1, .action = ACT_NONE };
     remember_load(&c);
     frame_t frame;
@@ -1165,7 +1173,9 @@ int main(void) {
         draw = c.note != NULL;
         c.note = NULL; c.failed = 0;
         if (key != TG_UI_NONE) {
-            if (handle_key(ui, &c, &frame, key) && (prepare_close(&c) || key == TG_UI_EXIT)) break;
+            if (handle_key(ui, &c, &frame, key) && (prepare_close(&c) || key == TG_UI_EXIT)) {
+                break;
+            }
             draw = 1;
             g_drawn = 0;   /* a dialog, dropdown or detail may have drawn over the canvas */
         }
