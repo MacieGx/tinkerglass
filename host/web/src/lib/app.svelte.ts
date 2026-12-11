@@ -82,6 +82,8 @@ class App {
   op = $state<{ kind: OpKind; title: string } | null>(null);
   /** the mods run (the loader's early report), tgd's full check is still to come */
   finalCheck = $state(false);
+  /** counts presses on controls the running operation disabled: the progress flashes */
+  nudges = $state(0);
   devMode = $state(stored("tg.dev", false));
   needClick = $state(false);
   /** the page lost the goggles (unplugged, adb gone, two status reads in a row failed): what
@@ -133,8 +135,6 @@ class App {
     return !!u && u.enabled && !u.active && !this.link && !this.status?.ram && !!this.status?.installed;
   }
   get bootState(): BootStartState { return bootStartState(this.status, !!this.fw?.bootStart); }
-  /** "Try" first: on PR previews (nothing there is reviewed) */
-  get tryDefault() { return SOURCE === "preview"; }
 
   /** Developer mode keeps ADB connected (the terminal and the remote screen use it). */
   setDevMode(on: boolean) {
@@ -180,7 +180,7 @@ class App {
   async loadBundle(): Promise<Bundle> {
     if (this.bundle) return this.bundle;
     // the bundle is copied into static/ at build time (./tg web, CI), so it is not a typed asset
-    const r = await fetch((asset as (p: string) => string)(`/${BUNDLE_PATH}`));
+    const r = await fetch((asset as (p: string) => string)(BUNDLE_PATH));
     if (!r.ok) throw new Error("this site has no mod bundle (run ./tg web, or the release build)");
     const zip = new Uint8Array(await r.arrayBuffer());
     // app and bundle are one pair: never install a bundle of another deploy with this code
@@ -381,15 +381,18 @@ class App {
     this.stage = "reading";
     try {
       await this.openLink(d);
+      this.status = await this.g!.status();
     } catch (e) {
+      // also a link without a status: left open, its interfaces stay claimed and the next
+      // Connect hangs on them
       this.log(`control link: ${e instanceof Error ? e.message : String(e)}; using ADB`);
+      await this.link?.close().catch(() => {});
       this.link = null;
       this.g = null;
       return false;
     }
     connection.connected = true;
     this.startHealth();
-    this.status = await this.g!.status();
     if (!this.fw?.version && this.status?.build.current) this.setFw(firmwareInfo(firmwareFromBuild(this.status.build.current)));
     await this.loadBundle();
     this.screen = this.status?.installed ? "overview" : "install";

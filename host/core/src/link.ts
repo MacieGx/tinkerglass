@@ -181,6 +181,10 @@ export class ControlLink {
     } finally {
       clearTimeout(timer);
     }
+    // another protocol's messages decode without error but mean something else (protocol 2
+    // moved the tgd status to another field): an empty status read as "too old"
+    if (this.welcome.protocol !== Protocol.V1)
+      throw new LinkError(`the goggles run tinkerglass ${this.welcome.version || "?"} with control protocol ${this.welcome.protocol}; this app speaks ${Protocol.V1}`);
     this.pump();
     return this.welcome;
   }

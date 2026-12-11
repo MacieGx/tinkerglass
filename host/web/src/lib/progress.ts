@@ -132,7 +132,7 @@ export function estimate(t: Timeline, now: number): Estimate {
         // tgd's start: the stock UI's settle wait (logged, or due after a stop), then the swap
         const left = settle();
         add(left + (now_ ? Math.max(0.5, TYPICAL.start - inStep) : TYPICAL.start));
-        if (now_ && left > 1) detail = `the goggles' menu restarted a moment ago and gets ${Math.ceil(left)} s to settle`;
+        if (now_ && left > 1) detail = `the goggles' menu just restarted: ${Math.ceil(left)} s to settle`;
         break;
       }
       case "health": {

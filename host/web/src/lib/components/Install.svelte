@@ -1,12 +1,14 @@
 <script lang="ts">
   // Install (or change the mods): the mods to choose from, already ticked as recommended,
-  // one primary action. "Try" (until the goggles restart) is the secondary one, except on
-  // PR previews, where it comes first.
+  // one primary action, Install. "Try" (until the goggles restart) is the secondary one; on
+  // previews it is also offered over an installed version.
   import { app } from "#web/app.svelte.ts";
   import { isAlpha, isCore, modMaturity, requiredIds, supportsFirmware, type Manifest } from "#core/mod/manifest.ts";
   import { device } from "#core/contract.ts";
-  import { IS_DEV, PREVIEW_PR } from "#web/site.ts";
+  import { IS_DEV, PREVIEW_PR, SOURCE } from "#web/site.ts";
   import Icon, { type IconName } from "./Icon.svelte";
+
+  const preview = SOURCE === "preview";
 
   const mods = $derived(
     (app.bundle?.meta.mods ?? []).filter((m) =>
@@ -75,7 +77,7 @@
       {#if reinstall}<button class="ghost" onclick={() => (app.screen = "overview")} disabled={!!app.busy}>Cancel</button>{/if}
     </div>
     <p class="muted">
-      {#if app.tryDefault}
+      {#if preview}
         {IS_DEV ? "This development build may be unstable." : "This is a preview of unreviewed code."} "Try" runs it until the goggles restart; nothing stays on them.
       {:else if reinstall}
         The goggles' menu restarts once with the new choice. Your settings stay.
@@ -122,16 +124,11 @@
     <!-- natartos running: nothing can be installed until the goggles restart (see the note above) -->
     {#if !app.legacy?.running}
     <div class="row actions">
-      {#if app.tryDefault}
-        <button class="primary big" onclick={() => go(true)} disabled={blocked}><Icon name="play" /> Try until restart</button>
-        <button class="big" onclick={() => go(false)} disabled={blocked}>Install</button>
-      {:else}
-        <button class="primary big" onclick={() => go(false)} disabled={blocked}>
-          <Icon name="download" /> {reinstall ? `Install ${selected} mod${selected === 1 ? "" : "s"}` : "Install"}
-        </button>
-        <!-- not when installed: a try would hide the installed mods until the next restart -->
-        {#if !reinstall}<button class="big ghost" onclick={() => go(true)} disabled={blocked}>Just try it (until restart)</button>{/if}
-      {/if}
+      <button class="primary big" onclick={() => go(false)} disabled={blocked}>
+        <Icon name="download" /> {reinstall ? `Install ${selected} mod${selected === 1 ? "" : "s"}` : "Install"}
+      </button>
+      <!-- not when installed (outside previews): a try would hide the installed mods until the next restart -->
+      {#if !reinstall || preview}<button class="big ghost" onclick={() => go(true)} disabled={blocked}>Just try it (until restart)</button>{/if}
     </div>
     {/if}
     <p class="small muted">{selected - hidden} of {mods.length} selected. The display and menu services come with every install.</p>

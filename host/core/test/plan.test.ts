@@ -252,6 +252,13 @@ test("update: offered for a new tinkerglass version, a changed mod or core, a mo
   assert.equal(updateFor(st("0.1.0-pr-3-0000000", [{ id: "pcdisplay", version: "0.3.0" }]), p)?.changed.length, 1);
   assert.equal(updateFor(st("0.1.0-pr-3-fffffff", [{ id: "pcdisplay", version: "0.5.0" }]), p), null);
   assert.equal(updateFor(st("0.1.0-pr-3-aaaaaaa", [{ id: "pcdisplay", version: "0.4.0" }]), p), null);
+  // a local or main build (-dev-<commit>) orders like a PR build: below its release (which is
+  // offered over it), unordered to the others
+  const d = structuredClone(b) as typeof b;
+  d.meta.version = "0.1.0-dev-bbbbbbb";
+  assert.equal(updateFor(st("0.1.0", [{ id: "pcdisplay", version: "0.3.0" }]), d), null);
+  assert.equal(updateFor(st("0.1.0-pr-3-fffffff", [{ id: "pcdisplay", version: "0.4.0" }]), d)?.to, "0.1.0-dev-bbbbbbb");
+  assert.equal(updateFor(st("0.1.0-dev-ccccccc", [{ id: "pcdisplay", version: "0.4.0" }]), b)?.to, "0.1.0");
 });
 
 test("downgrade: offered only for a bundle older than the goggles, never alongside an update", async () => {

@@ -7,6 +7,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
+import { buildVersion } from "../cli/src/build.ts";
 import { modProxy } from "../cli/src/proxy-dev.ts";
 
 const repo = fileURLToPath(new URL("../..", import.meta.url));
@@ -25,7 +26,11 @@ export default defineConfig({
       serviceWorker: { register: false },
     }),
   ],
-  define: { "import.meta.env.VITE_TG_BUNDLE_SHA256": JSON.stringify(bundleSha256) },
+  define: {
+    "import.meta.env.VITE_TG_BUNDLE_SHA256": JSON.stringify(bundleSha256),
+    // the mod bundle's version rule (buildVersion: -dev-/-pr- suffixes), so the footer matches it
+    "import.meta.env.VITE_TG_VERSION": JSON.stringify(buildVersion(repo)),
+  },
   // host/core, contract/ and mods/*/web live outside host/web
   server: { fs: { allow: [repo] }, port: 5173 },
 });

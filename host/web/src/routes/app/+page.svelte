@@ -13,12 +13,20 @@
   // every iOS browser is Safari underneath (iPadOS also says "Macintosh", but has touch)
   const ios = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
 
+  // a press on a control an operation disabled points at its progress, so the wait does not look
+  // like a dead button (Chromium sends pointer events to disabled controls, no clicks)
+  const blockedPress = (e: PointerEvent) => {
+    if (app.busy && e.target instanceof Element && e.target.closest("button:disabled, input:disabled")) app.nudges++;
+  };
+
   // dev server only (stripped from builds): ?demo=<screen> shows a screen with made-up state
   if (import.meta.env.DEV && typeof location !== "undefined" && location.search.includes("demo="))
     void import("#web/demo.ts").then((m) => m.demo(new URLSearchParams(location.search).get("demo") ?? ""));
 </script>
 
 <svelte:head><title>tinkerglass — app</title></svelte:head>
+
+<svelte:document onpointerdowncapture={blockedPress} />
 
 <section class="wrap stack page">
   {#if app.error && app.screen !== "working"}

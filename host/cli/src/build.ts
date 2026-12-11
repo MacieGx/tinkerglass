@@ -130,11 +130,15 @@ export function modsForBuild<T extends { manifest: Manifest }>(
   return mods.filter((m) => carried.has(m.manifest.id));
 }
 
-/** The version a build gets: package.json's, plus TG_VERSION_SUFFIX when set (CI uses
- * `pr-<n>-<commit>` and `dev-<commit>` to distinguish builds from releases and each other). */
+/** The version a build gets: package.json's plus a suffix, so no build shares a version with a
+ * release or another build. TG_VERSION_SUFFIX: unset → `dev-<commit>` (plain without git),
+ * `none` → no suffix (release and site workflows), else that suffix (CI: `pr-<n>-<commit>`). */
 export function buildVersion(root: string): string {
   const base = (JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { version: string }).version;
-  const suffix = process.env.TG_VERSION_SUFFIX?.trim();
+  const env = process.env.TG_VERSION_SUFFIX?.trim();
+  if (env === "none") return base;
+  const rev = env ? undefined : gitRev(root);
+  const suffix = env || (rev && `dev-${rev}`);
   if (!suffix) return base;
   if (!/^[a-z0-9][a-z0-9.-]{0,39}$/.test(suffix)) throw new Error(`TG_VERSION_SUFFIX ${JSON.stringify(suffix)}: only a-z, 0-9, "." and "-", at most 40`);
   return `${base}-${suffix}`;
