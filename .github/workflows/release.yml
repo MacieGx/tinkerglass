@@ -8,6 +8,9 @@ permissions:
   contents: write
   id-token: write       # build provenance (below)
   attestations: write
+# the plain package.json version (host/cli/src/build.ts buildVersion); unset gives -dev-<commit>
+env:
+  TG_VERSION_SUFFIX: none
 jobs:
   release:
     runs-on: ubuntu-latest

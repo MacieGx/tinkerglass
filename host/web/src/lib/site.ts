@@ -2,7 +2,7 @@
 // variables) and which mod bundle belongs to it (vite.config.ts hashes static/bundle/).
 import type { Source } from "#core/bundle.ts";
 
-/** package.json's version plus TG_VERSION_SUFFIX, as the mod bundle gets it (vite.config.ts) */
+/** package.json's version plus the build's suffix, as the mod bundle gets it (vite.config.ts) */
 export const VERSION: string = import.meta.env.VITE_TG_VERSION;
 
 /** "official" on the production site, "preview" on PR and main development builds. */

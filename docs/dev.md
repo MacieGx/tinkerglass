@@ -111,9 +111,11 @@ qualifies; `./tg dev test --container` provides an executable tmpfs.
 
 - [ci.yml](../.github/workflows/ci.yml): checks, tests, device build, static site; artifacts
   `bundle` and `site`. It runs once per push to a pull request and on main; a branch without a PR
-  runs by hand (`gh workflow run ci.yml --ref <branch>`). PR and main push builds are versioned
-  `<version>-pr-<n>-<commit>` and `<version>-dev-<commit>` respectively (`TG_VERSION_SUFFIX`;
-  locally `./tg dev build` leaves it off), so they differ from releases and other pushes.
+  runs by hand (`gh workflow run ci.yml --ref <branch>`). PR builds are versioned
+  `<version>-pr-<n>-<commit>` (`TG_VERSION_SUFFIX`), main and local builds (`./tg dev build`,
+  `./tg web`) `<version>-dev-<commit>`, so they differ from releases and other builds: the app
+  offers the release over them, never them over the release. Only release.yml and site.yml set
+  `TG_VERSION_SUFFIX=none` for the plain version.
 - Release: bump `version` in `package.json`, tag `v<version>`, push the tag →
   [release.yml](../.github/workflows/release.yml). Every release file gets a build-provenance attestation: `gh attestation verify tinkerglass-<v>.zip -R
   tinkerglass-org/tinkerglass` shows the commit and workflow run that built it (no signing keys involved).

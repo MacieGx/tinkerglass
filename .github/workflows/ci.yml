@@ -4,8 +4,8 @@
 # `./tg dev push --pr=<n>` and `./tg web` (without an NDK) download; "site" is what
 # `./tg web --pr=<n>` serves locally. Artifacts expire after 14 days.
 #
-# PR and main builds have a commit-specific TG_VERSION_SUFFIX, so the goggles, logs and app
-# distinguish them from releases and from each other.
+# PR builds are versioned <version>-pr-<n>-<commit> (TG_VERSION_SUFFIX), the others, like local
+# builds, <version>-dev-<commit>, so the goggles, logs and app tell them from releases and each other.
 name: CI
 run-name: "${{ github.event_name == 'pull_request' && format('CI · PR #{0} · {1}', github.event.pull_request.number, github.event.pull_request.title) || format('CI · {0} · {1}', github.ref_name, github.event_name) }}"
 on:
@@ -38,14 +38,13 @@ jobs:
         run: |
           ./tg dev proto --ts-only
           git diff --exit-code host/core/src/gen
-      - name: Version suffix of a pull request or main build
-        if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+      # the PR's head commit: the checkout is a merge commit; other builds get dev-<commit> by default
+      - name: Version suffix of a pull request build
+        if: github.event_name == 'pull_request'
         env:
           PR: ${{ github.event.pull_request.number }}
-          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: |
-          if [ -n "$PR" ]; then suffix="pr-${PR}-${SHA::7}"; else suffix="dev-${SHA::7}"; fi
-          echo "TG_VERSION_SUFFIX=$suffix" >> "$GITHUB_ENV"
+          SHA: ${{ github.event.pull_request.head.sha }}
+        run: echo "TG_VERSION_SUFFIX=pr-${PR}-${SHA::7}" >> "$GITHUB_ENV"
       # the schema is eyepiece-pc's; this repository keeps a copy and the nanopb code generated from
       # it (./tg dev proto). The two repositories change one after the other: a difference is a warning
       - name: The schema is the one of eyepiece-pc

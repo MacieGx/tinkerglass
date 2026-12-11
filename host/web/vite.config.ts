@@ -28,7 +28,7 @@ export default defineConfig({
   ],
   define: {
     "import.meta.env.VITE_TG_BUNDLE_SHA256": JSON.stringify(bundleSha256),
-    // the mod bundle's version rule (TG_VERSION_SUFFIX on PR and main builds), so the footer matches it
+    // the mod bundle's version rule (buildVersion: -dev-/-pr- suffixes), so the footer matches it
     "import.meta.env.VITE_TG_VERSION": JSON.stringify(buildVersion(repo)),
   },
   // host/core, contract/ and mods/*/web live outside host/web
