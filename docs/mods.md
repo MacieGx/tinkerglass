@@ -18,6 +18,7 @@ several of these.
 | Home | `home` | a row, card, pills, footer line and logs on the console's Home ([Home](#home)) |
 | User data | `data` | upload slots in the app; stored in `data/<id>/` |
 | Files | `assets` | installed next to the code |
+| Code for another processor | `build.images` | a raw image among the assets (the radio's Cortex-M7; see `mods/analog`) |
 | A web panel | `web.panel` | first-party only |
 
 A mod needs code inside the stock UI or a program (or both). Modules whose id starts with
@@ -146,7 +147,8 @@ token-enabled proxy on a trusted network; do not expose it publicly if private r
   "assets": ["assets/*"],               // installed to mods/<id>/assets/
   "menu": [{ "label": "My Tool", "subtitle": "…", "icon": "assets/icon.rgba",
              "run": "my_tool", "args": ["-x"], "priority": 300,
-             "kind": "app" }],             // app | toggle (+ "state") | action | hidden
+             "kind": "app", "in_settings": "Open" }],   // app | toggle (+ "state") | action | hidden;
+                                           // in_settings: a first row on the mod's Settings page that starts the app
   "config": { "enabled": { "type": "bool", "label": "On", "default": true },
               "tone": { "type": "enum", "label": "Tone", "default": "Soft", "options": ["Soft", "Bright"], "live": true },
               "speed": { "type": "int", "label": "Speed", "default": 3, "min": 1, "max": 10, "step": 1 },
@@ -169,8 +171,9 @@ token-enabled proxy on a trusted network; do not expose it publicly if private r
   previews warn that compatibility is unchecked.
   For now, platform matching uses this build's target in `contract/device.json`, not device detection.
   Schema 2 retains its optional `firmware` array and warning-only behavior.
-- `maturity` is `stable` (default), `alpha`, `beta` or `eol`. Alpha and beta use the existing
-  experimental opt-in; end-of-life mods are not selected by default and trigger a warning.
+- `maturity` is `stable` (default), `alpha`, `beta` or `eol`. Beta mods are included and shown
+  by default, with a warning label; the experimental opt-in controls alpha mods only. End-of-life
+  mods are not selected by default and trigger a warning.
   Schema 3 rejects `experimental`; replace `true` with `maturity: "alpha"` and `false` with
   `maturity: "stable"`. Schema 2 retains `experimental`.
 - `int` settings are sliders on the goggles and in the app (`min`, `max`, `step`, optional
@@ -237,9 +240,11 @@ only it touches) go in `contract.json` next to `mod.json`, as blocks of named va
 `#define TG_<BLOCK>_<KEY>` per value (an array also gets `_COUNT`), and adds `gen/` to the include
 path of the mod's preload and programs; `#include "tg_<id>_contract.h"`. A name the platform header
 already defines is an error, so a mod cannot shadow a platform value. Commit the generated header
-(CI checks it is current); a build leaves out an alpha or beta mod, so build those with
-`--experimental` or `--only=<id>`. TypeScript imports the JSON. Keys starting with `$` are comments, and a
-string is printable ASCII. Another mod's values are not yours to include: a mod that talks
+(CI checks it is current); a build includes beta mods by default and omits alpha mods unless
+given `--experimental` or `--only=<id>`. The build's dependency closure can still include an alpha
+mod required by an included mod ([`modsForBuild`](../host/cli/src/build.ts)). TypeScript imports
+the JSON. Keys starting with `$` are comments, and a string is printable ASCII. Another mod's
+values are not yours to include: a mod that talks
 to another copies the few values of that interface into its own contract and pins the other mod's
 version in `requires`.
 

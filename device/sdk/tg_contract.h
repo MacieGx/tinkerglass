@@ -32,6 +32,16 @@
 #define TG_PATH_DEV_MEM "/dev/mem"
 #define TG_PATH_LEGACY_NATARTOS "/vendor/natartos"
 #define TG_PATH_LEGACY_DATA_ROOT "/data/vendor/tinkerglass"
+#define TG_PATH_ANALOG_DIR "/data/tinkerglass/data/analog"
+#define TG_PATH_RADIO_RESET "/sys/class/gpio/gpio0/value"
+#define TG_PATH_RADIO_POWER_1 "/sys/class/gpio/gpio96/value"
+#define TG_PATH_RADIO_POWER_2 "/sys/class/gpio/gpio99/value"
+#define TG_PATH_RADIO_CONSOLE "/dev/ttyS1"
+#define TG_PATH_RADIO_FIRMWARE "/vendor/modem_firmware/sparrow2"
+#define TG_PATH_RADIO_FIRMWARE_SET "/vendor/modem_firmware/sparrow2/za530_pro"
+#define TG_PATH_RADIO_CALIBRATION "/cali/sdr/nvram"
+#define TG_PATH_USB_SYSFS "/sys/bus/usb/devices"
+#define TG_PATH_USB_NODES "/dev/bus/usb"
 
 #define TG_FILE_INDEX "index"
 #define TG_FILE_MENU "menu"
@@ -75,6 +85,8 @@
 #define TG_FILE_SCREENCAST_LOCK "bridge.lock"
 #define TG_FILE_POPUP "display/popup"
 #define TG_FILE_POPUP_LOCK "display/popup.lock"
+#define TG_FILE_UI_STATE "ui.state"
+#define TG_FILE_UI_STATE_REQ "ui.state.req"
 #define TG_FILE_HUB "core/bin/tinkerglass_hub"
 #define TG_FILE_HUB_SOCKET "hub/hub.sock"
 #define TG_FILE_HUB_LOCK "hub/hub.lock"
@@ -114,6 +126,7 @@
 
 #define TG_LIMIT_LOG_BYTES 262144
 #define TG_LIMIT_LOG_LINE 512
+#define TG_LIMIT_UI_STATE_REQ_S 120
 #define TG_LIMIT_HEALTH_REPORTS_S_COUNT 3
 #define TG_LIMIT_HEALTH_REPORTS_S { 10, 20, 30 }
 #define TG_LIMIT_HEALTH_CHECK_S 35
@@ -149,6 +162,7 @@
 #define TG_LIMIT_LINK_LAUNCH_TAKE_MS 2000
 #define TG_LIMIT_LINK_READY_MAX_MS 30000
 #define TG_LIMIT_MENU_ENTRIES 32
+#define TG_LIMIT_ANALOG_SEARCH_FRESH_MIN 10
 
 #define TG_KEY_BACK_DEV "event0"
 #define TG_KEY_BACK_CODE 158
