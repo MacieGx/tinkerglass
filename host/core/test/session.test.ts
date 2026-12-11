@@ -83,6 +83,11 @@ test("last boot, readable", () => {
   assert.equal(lb.at?.toISOString(), "2026-11-23T08:00:00.000Z");
   assert.equal(lastBoot(st({ last_boot: "2026-11-23T08:00:00.000Z bypassed: BACK at power-on" }))!.tone, "idle");
   assert.equal(lastBoot(st({ last_boot: "2026-11-23T08:00:00.000Z failed: crash loop, retrying on the next boot" }))!.tone, "bad");
+  assert.equal(lastBoot(st({ last_boot: "2026-11-23T08:00:00.000Z skipped: SELinux switch failed" }))!.text, "Skipped: SELinux switch failed");
+  assert.equal(lastBoot(st({ last_boot: "2026-11-23T08:00:00.000Z failed: crash loop" }))!.text, "Failed: crash loop");
+  assert.equal(lastBoot(st({ last_boot: "failed without a colon" }))!.text, "Failed without a colon");
+  assert.equal(lastBoot(st({ last_boot: "skipped: firmware build changed" }))!.text, "Skipped: the firmware changed");
+  assert.equal(lastBoot(st({ last_boot: "failed: boot start paused" }))!.text, "Failed, boot start paused");
   assert.equal(lastBoot(st({ last_boot: "2026-11-23T08:00:00.000Z paused: earlier starts never became healthy" }))!.tone, "bad");
   assert.equal(lastBoot(st({})), null);
 });

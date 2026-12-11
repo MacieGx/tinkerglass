@@ -97,7 +97,7 @@
         <h3>Source</h3>
         <ul>
           <li><a href={REPO_URL}>tinkerglass <span class="muted">· Mods, App, CLI</span></a></li>
-          <li><a href="https://github.com/tinkerglass-org/eyepiece-pc">eyepiece-pc <span class="muted">· The PC side of PC display</span></a></li>
+          <li><a href="https://github.com/tinkerglass-org/eyepiece-pc">eyepiece-pc <span class="muted">· The PC side of PC Display</span></a></li>
         </ul>
       </div>
       <div class="col">

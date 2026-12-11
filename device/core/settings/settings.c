@@ -596,7 +596,7 @@ static void build_page(frame_t *f, modset_t *m) {
     }
 }
 
-static const char *const LEVEL_NAMES[] = { "All levels", "Warnings + Errors", "Errors" };
+static const char *const LEVEL_NAMES[] = { "All levels", "Warnings + errors", "Errors" };
 static log_line g_log[LOG_LINES];
 static int g_nlog, g_src, g_lvl = 1, g_view_dirty = 1;
 static char g_comp[MAX_COMPONENTS][40], g_filter[40];

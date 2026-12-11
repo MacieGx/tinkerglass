@@ -76,10 +76,10 @@ export function lastBoot(s: TgdStatus | null): { at: Date | null; text: string; 
     [/^ok\b/, "Started fine", "ok"],
     [/^bypassed/, "Skipped: BACK at power-on", "idle"],
     [/^skipped: firmware build changed/, "Skipped: the firmware changed", "warn"],
-    [/^skipped: /, "Skipped: " + what, "idle"],
+    [/^skipped: /, "S" + what.slice(1), "idle"],
     [/^paused/, "Paused after starts that went wrong", "bad"],
     [/^failed: boot start paused/, "Failed, boot start paused", "bad"],
-    [/^failed/, "Failed: " + what, "bad"],
+    [/^failed/, "F" + what.slice(1), "bad"],
   ];
   for (const [re, text, tone] of map) if (re.test(what)) return { at: at && !Number.isNaN(at.getTime()) ? at : null, text, tone };
   return { at, text: what, tone: "idle" };

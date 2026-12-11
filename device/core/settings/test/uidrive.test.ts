@@ -97,6 +97,7 @@ test("go, set and back: a live choice, a toggle, a slider and a picker, each che
 test("the Logs filter pills: Left/Right among them, a value set through their list", async () => {
   await withRig(async (_rig, d) => {
     await d.go("Logs");
+    assert.ok(d.state!.items.some((item) => item.label === "Warnings + errors"));
     await d.set("Warnings + errors", "Errors");
     assert.equal(checkUi(d.state, "rail=Logs sel=Errors nomodal"), null);
   });
@@ -196,7 +197,7 @@ test("the request: no state before it, none written after it is withdrawn, an ol
     assert.ok(!existsSync(rig.run(device.files.ui_state)), "nothing written without a request");
     const other = new UiDriver(rig.transport);
     assert.equal((await other.read())?.tab, 1, "a new request gets the state at once, without a key");
-    const stale = new UiDriver({ ...deviceTransport(rig.dev, "another-host"), launch: rig.transport.launch });
+    const stale = new UiDriver({ ...deviceTransport(rig.dev, "another-host") , launch: rig.transport.launch });
     writeFileSync(rig.run(device.files.ui_state_req), "older-host\n");
     assert.equal((await stale.read())?.req, "another-host", "each host waits for an answer to its own request");
   });
@@ -236,7 +237,7 @@ test("a press lost before it ran, with a key of someone else counted: fail, neve
 test("all keys counted but one of them not ours (moved): stop, not success", async () => {
   const s = parseUiState("tgui\t1\nreq\tt\nseq\t1\npid\t5\napp\tsettings\nopen\t1\nkeys\t3\ndropped\t0\nview\tpane\n")!;
   const t: UiTransport = {
-    read: async () => s, launch: async () => { }, end: async () => { },
+    read: async () => s, launch: async () => {}, end: async () => {},
     press: async () => ({ done: 1, stop: "moved", state: { ...s, keys: 5 } }),   // a lost answer whose read-back counts 2 of 1
   };
   await assert.rejects(new UiDriver(t).press(["DOWN"]), /stopping: the app took a key that tg ui did not press/);

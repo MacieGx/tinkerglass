@@ -207,7 +207,7 @@ export function makeSink(o: ScreencastOpts, info: Info, fail: (why: string) => v
           gone();
         });
       });
-      child.stdin.on("error", () => { });
+      child.stdin.on("error", () => {});
       return {
         stream: child.stdin,
         close: async () => {
@@ -266,8 +266,8 @@ export async function screencast(o: ScreencastOpts): Promise<string> {
       },
     });
   } catch (e) {
-    await usb?.close().catch(() => { });
-    await pipe?.close().catch(() => { });
+    await usb?.close().catch(() => {});
+    await pipe?.close().catch(() => {});
     throw e;
   }
   const running = cast;
@@ -285,7 +285,7 @@ export async function screencast(o: ScreencastOpts): Promise<string> {
   process.off("SIGINT", interrupt);
   process.off("SIGTERM", interrupt);
   await out.sink?.close();
-  await usb?.close().catch(() => { });
+  await usb?.close().catch(() => {});
   if (running.failed()) failure ||= why;
   if (failure) throw new Error(failure);
   return why;

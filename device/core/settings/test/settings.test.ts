@@ -26,7 +26,7 @@ before(() => {
   ];
   for (const [bin, src] of [[BIN, "settings.c"], [join(TMP, "refresh"), "test/refresh_driver.c"], [join(TMP, "render"), "test/render_driver.c"]]) {
     execFileSync("cc", [...common, "-o", bin, join(REPO, "device/core/settings", src), join(REPO, "device/lib/ui/ui.c"),
-    join(REPO, "device/lib/ui/draw.c"), join(REPO, "device/runtime/common/tgc.c"), "-lm", "-lpthread"], { stdio: "inherit" });
+      join(REPO, "device/lib/ui/draw.c"), join(REPO, "device/runtime/common/tgc.c"), "-lm", "-lpthread"], { stdio: "inherit" });
   }
 });
 after(() => rmSync(TMP, { recursive: true, force: true }));
@@ -66,10 +66,8 @@ const remember = (r: string) => join(r, "data/tinkerglass/run/settings.remember"
 function run(r: string, keys: string, dump?: string, keepFocus = false, text?: string) {
   if (!keepFocus) rmSync(remember(r), { force: true });
   const p = spawnSync(BIN, [], {
-    env: {
-      ...process.env, TG_ROOT: r, TG_UI_KEYS: keys, TG_UI_FONTS: join(REPO, "device/lib/ui/font"),
-      ...(dump ? { TG_UI_DUMP: dump } : {}), ...(text ? { TG_UI_TEXT: text } : {})
-    },
+    env: { ...process.env, TG_ROOT: r, TG_UI_KEYS: keys, TG_UI_FONTS: join(REPO, "device/lib/ui/font"),
+      ...(dump ? { TG_UI_DUMP: dump } : {}), ...(text ? { TG_UI_TEXT: text } : {}) },
     encoding: "utf8", timeout: 20000,
   });
   assert.equal(p.status, 0, p.stderr);
@@ -82,12 +80,10 @@ const RAIL = "DOWN,DOWN,OK";        // Home -> Mod settings
 const SYSTEM = "DOWN,DOWN,DOWN,DOWN,OK"; // Home -> System
 
 test("the goggles' 5 GHz switch reads legacy off before saving the next press", () => {
-  const network = validateManifest({
-    ...background, id: "network", config: {
-      hotspot_5g: { type: "bool", label: "5 GHz hotspot", default: true, live: true },
-      channel_5g: { type: "enum", label: "Channel", default: "36", options: ["36", "48"], live: true },
-    }
-  });
+  const network = validateManifest({ ...background, id: "network", config: {
+    hotspot_5g: {type: "bool", label: "5 GHz hotspot", default: true, live: true},
+    channel_5g: {type: "enum", label: "Channel", default: "36", options: ["36", "48"], live: true},
+  } });
   const r = root(undefined, bundle(network));
   writeFileSync(join(r, "data/tinkerglass/config/network.conf"), "channel_5g=off\n");
   run(r, `${RAIL},OK,RIGHT,BACK,BACK`);
@@ -358,12 +354,10 @@ test("Turn off reports what it could not do: the console stays to retry a failed
 const streamMod = validateManifest({
   schema: 2, id: "stream", name: "Stream", version: "1", summary: "s", build: { bins: { stream_bridge: { src: ["b.c"] } } },
   menu: [{ label: "Stream", subtitle: "Share the view", run: "stream_bridge", args: ["toggle"], priority: 250, kind: "toggle", state: "stream/bridge.pid" },
-  { label: "Stop Stream", run: "stream_bridge", args: ["stop"], priority: 251, kind: "hidden" }],
+    { label: "Stop Stream", run: "stream_bridge", args: ["stop"], priority: 251, kind: "hidden" }],
   config: { mbit: { type: "int", label: "Bitrate", default: 4, min: 2, max: 20, step: 1, unit: "Mbit/s", live: true } },
-  home: {
-    order: 20, glyph: "cast", idle: "Off", hint: "Switch it on in Apps", card: true, footer: "Stream",
-    pills: ["cast"], logs: [{ label: "Bridge", file: "bridge.log" }]
-  },
+  home: { order: 20, glyph: "cast", idle: "Off", hint: "Switch it on in Apps", card: true, footer: "Stream",
+    pills: ["cast"], logs: [{ label: "Bridge", file: "bridge.log" }] },
 });
 const pcMod = validateManifest({
   schema: 2, id: "pcdisplay", name: "PC Display", version: "1", summary: "s", build: { bins: { pcdisplay_bridge: { src: ["p.c"] } } },
@@ -372,10 +366,8 @@ const pcMod = validateManifest({
 });
 const radar = validateManifest({
   schema: 2, id: "radar", name: "Radar", version: "1", summary: "s", build: { bins: { radar: { src: ["r.c"] } } },
-  home: {
-    order: 5, glyph: "devices", idle: "Asleep", hint: "no drones seen", card: true, footer: "Radar",
-    logs: [{ label: "Radar", file: "radar.log" }]
-  },
+  home: { order: 5, glyph: "devices", idle: "Asleep", hint: "no drones seen", card: true, footer: "Radar",
+    logs: [{ label: "Radar", file: "radar.log" }] },
 });
 const MODS = [streamMod, pcMod, background];
 
@@ -730,7 +722,7 @@ test("Logs: warnings and errors by default, each level in its own colour", () =>
   const r = withMenu();
   writeFileSync(join(r, "data/tinkerglass/log/tinkerglass.log"), APP_LOG);
   const s = last(r, LOGS);
-  assert.deepEqual(of(s, K.FILTER).map((i) => i.label), ["All logs", "Warnings + Errors", "All mods"]);
+  assert.deepEqual(of(s, K.FILTER).map((i) => i.label), ["All logs", "Warnings + errors", "All mods"]);
   assert.deepEqual(of(s, K.LOG).filter((i) => i.value.startsWith("05:30")).map((i) => i.label), ["menu: third line", "stream: second line"]);
   const dir = mkdtempSync(join(TMP, "frames-"));
   run(r, `${LOGS},BACK,BACK`, join(dir, "logs-%02d.ppm"));
@@ -814,7 +806,7 @@ test("recent errors: the two newest across sources; OK opens Logs at that error"
     [["settings  ·  newest error", "05:30:05"], ["stream  ·  middle error", "05:30:04"]]);
   const jump = last(r, "RIGHT,OK");
   assert.equal(jump.title, "Logs");
-  assert.equal(of(jump, K.FILTER)[1].label, "Warnings + Errors", "the jump keeps the level");
+  assert.equal(of(jump, K.FILTER)[1].label, "Warnings + errors", "the jump keeps the level");
   assert.deepEqual(of(jump, K.LOG).map((i) => i.label), ["settings: newest error", "menu: first error"]);
   assert.equal(jump.items.find((i) => i.sel)?.label, "settings: newest error");
   const second = last(r, "RIGHT,DOWN,OK");
@@ -953,11 +945,9 @@ test("a crowded tail keeps the latest errors, across midnight and source boundar
 });
 
 test("a slider can cross zero and saturate at either 32-bit bound", () => {
-  const wide = validateManifest({
-    ...level, config: {
-      volume: { ...level.config!.volume, default: 2147483640, min: -2147483648, max: 2147483647, step: 2147483647 },
-    }
-  });
+  const wide = validateManifest({ ...level, config: {
+    volume: { ...level.config!.volume, default: 2147483640, min: -2147483648, max: 2147483647, step: 2147483647 },
+  } });
   const r = root(undefined, bundle(wide));
   run(r, `${RAIL},OK,RIGHT,EXIT`);
   assert.equal(conf(r, "level"), "volume=2147483647\n");

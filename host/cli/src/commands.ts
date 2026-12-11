@@ -49,7 +49,7 @@ const flagStr = (a: Args, k: string) => (typeof a.flags.get(k) === "string" ? St
 /** Progress lines, each with the seconds since the command started (where the time goes). */
 const T0 = Date.now();
 const progress = (a: Args, out: Out) =>
-  (a.json ? () => { } : (s: string) => out(`  ${((Date.now() - T0) / 1000).toFixed(1).padStart(5)}s ${s}`));
+  (a.json ? () => {} : (s: string) => out(`  ${((Date.now() - T0) / 1000).toFixed(1).padStart(5)}s ${s}`));
 
 /** Read once when the connection opened (connectDevice). */
 const deviceFirmware = (dev: Device): FirmwareInfo => (dev as AdbDevice).firmware;
@@ -82,9 +82,9 @@ function describe(s: TgdStatus | null): string {
     `tinkerglass ${s.version ?? "?"} (${s.dir ?? "no current version"}), tgd ${s.tgd}`,
     `session: ${s.session.running ? (isHealthy(s) ? "running, healthy" : "running, not yet healthy") : "not running"}; stock UI ${s.stock_ui || "?"}`,
     stateUnreadable(s) ? `boot start: unknown (${stateUnreadable(s)})` :
-      s.disabled ? "boot start: NEVER (the kill switch: no session starts, at power-on or by hand, until ./tg boot on or off)" :
-        `boot start: ${s.armed ? `armed (${s.attempts}/${s.attempts_max} failed starts)${s.boot_trigger === false ? ", but NO TRIGGER planted (./tg boot on)" : s.boot_trigger === null ? ", trigger not readable (access denied)" : ""}` : s.boot_start_installed ? "installed, not armed" : "off"}` +
-        `${s.ram && s.armed ? " (from the /vendor install; the RAM try has no boot rc)" : ""}`,
+    s.disabled ? "boot start: NEVER (the kill switch: no session starts, at power-on or by hand, until ./tg boot on or off)" :
+    `boot start: ${s.armed ? `armed (${s.attempts}/${s.attempts_max} failed starts)${s.boot_trigger === false ? ", but NO TRIGGER planted (./tg boot on)" : s.boot_trigger === null ? ", trigger not readable (access denied)" : ""}` : s.boot_start_installed ? "installed, not armed" : "off"}` +
+      `${s.ram && s.armed ? " (from the /vendor install; the RAM try has no boot rc)" : ""}`,
     `mods: ${(s.mods ?? []).map((m) => `${m.id} ${m.version}`).join(", ") || "none"}${s.ram ? " (RAM try: a restart brings back what is on /vendor)" : ""}`,
     `/vendor: ${s.vendor_ro ? "read-only" : "READ-WRITE"}`,
   ];
@@ -199,7 +199,7 @@ register("logs", {
     let seen = filter(await tgdLog(dev, lines));
     out(seen.join("\n"), { ok: true, lines: seen });
     if (!a.flags.has("follow") && !a.flags.has("f") && !a.pos.includes("-f")) return 0;
-    for (; ;) {
+    for (;;) {
       await sleep(2000);
       const now = filter(await tgdLog(dev, 200));
       const last = seen[seen.length - 1];
@@ -244,7 +244,7 @@ async function installCmd(a: Args, out: Out, target: "vendor" | "ram"): Promise<
   out(res.ok
     ? `${res.plan.dir} ${target === "ram" ? "running from RAM (a reboot restores the previous state)" : "installed"} and healthy`
     : `failed: ${res.error}${res.rolledBack ? " (rolled back)" : ""}`,
-    { ok: res.ok, dir: res.plan.dir, mods: res.plan.mods.map((m) => m.manifest.id), rolledBack: res.rolledBack, error: res.error, suspect: res.suspect, warnings: res.plan.warnings });
+  { ok: res.ok, dir: res.plan.dir, mods: res.plan.mods.map((m) => m.manifest.id), rolledBack: res.rolledBack, error: res.error, suspect: res.suspect, warnings: res.plan.warnings });
   if (res.ok && !a.json) await framesNote(live, out);
   return res.ok ? 0 : 1;
 }
@@ -358,7 +358,7 @@ register("boot", {
     if (mode === "on") await usbIfWanted(dev, a, out);
     out(mode === "on" ? ARMED_NOTE
       : mode === "never" ? "never: no session starts, at power-on or by hand (the kill switch), until ./tg boot on or off"
-        : `boot start off (the trigger is removed)${s?.ram ? "; to turn it on again: ./tg dev push --undo (or a restart), then ./tg boot on" : ""}`, r);
+      : `boot start off (the trigger is removed)${s?.ram ? "; to turn it on again: ./tg dev push --undo (or a restart), then ./tg boot on" : ""}`, r);
     return 0;
   },
 });
@@ -372,7 +372,7 @@ register("start", {
     const r = a.flags.has("full") ? await startSession(dev, o) : await reloadSession(dev, o);
     out(r.ok ? "running and healthy"
       : r.status?.session.running ? "not healthy after 90 s; see ./tg logs" : `stopped: ${r.status?.last_crash ?? "see ./tg logs"}`,
-      { ok: r.ok, status: r.status });
+    { ok: r.ok, status: r.status });
     if (r.ok && !a.json) await framesNote(dev, out);
     return r.ok ? 0 : 1;
   },
@@ -509,7 +509,7 @@ register("doctor", {
     const native = nativeComplete(), rt = native ? null : containerRuntime();
     add("tests", native || !!rt, native ? "Linux with a C compiler: ./tg dev test runs every test here"
       : rt ? `${rt}: ./tg dev test runs them in host/dev/Dockerfile's container`
-        : `only for ./tg dev test: ${noRuntimeReason()} (until then, what needs Linux and a C compiler is skipped)`);
+      : `only for ./tg dev test: ${noRuntimeReason()} (until then, what needs Linux and a C compiler is skipped)`);
     if (process.platform === "win32") {
       const iface = enablePlan(firmware.adb_cmd_id, []).ports[0].iface;
       const duml = windowsDrivers(device.usb.vid, device.usb.pid).find((d) => d.iface === iface);
