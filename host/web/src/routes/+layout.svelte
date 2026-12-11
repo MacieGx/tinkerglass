@@ -96,15 +96,15 @@
       <div class="col">
         <h3>Source</h3>
         <ul>
-          <li><a href={REPO_URL}>tinkerglass <span class="muted">· mods, app, CLI</span></a></li>
-          <li><a href="https://github.com/tinkerglass-org/eyepiece-pc">eyepiece-pc <span class="muted">· the PC side of PC Display</span></a></li>
+          <li><a href={REPO_URL}>tinkerglass <span class="muted">· Mods, App, CLI</span></a></li>
+          <li><a href="https://github.com/tinkerglass-org/eyepiece-pc">eyepiece-pc <span class="muted">· The PC side of PC display</span></a></li>
         </ul>
       </div>
       <div class="col">
         <h3>Community</h3>
         <ul>
-          <li><a class="ext" href={DISCORD_URL}><Icon name="discord" size={16} /> Discord <span class="muted">· chat and help</span></a></li>
-          <li><a class="ext" href="{REPO_URL}/issues"><Icon name="github" size={16} /> Issues <span class="muted">· report a problem</span></a></li>
+          <li><a class="ext" href={DISCORD_URL}><Icon name="discord" size={16} /> Discord <span class="muted">· Chat and help</span></a></li>
+          <li><a class="ext" href="{REPO_URL}/issues"><Icon name="github" size={16} /> Issues <span class="muted">· Report a problem</span></a></li>
         </ul>
       </div>
     </div>
