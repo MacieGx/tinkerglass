@@ -159,6 +159,15 @@ Result:
   status files once per `poll_ms`; only a change posts a new card to the UI thread, which replaces
   a disabled group (never focused, takes no keys) in the UI's root and restacks an open popup
   above it. It is hidden while an app holds the GUI lease or the UI is busy.
+  Its `double_tap` setting (`doubletap.h`) turns off DJI's double tap that opens Real View. The
+  tap is no button event: the MCU sends it on the bus (UI command set `0x53`, id `0x02`, key code
+  10), and `UserInputManager::handleUserInput` in `libapp_util.so` calls
+  `VstManager::triggerNormalVstToggleRequest` or, in the virtual liveview,
+  `VirtualLvManager::triggerVirtualToggleRequestByIMU`, both through that library's GOT. core.display
+  points the two slots at a filter that drops a tap while the setting is off and Real View is
+  closed; a tap that would close it passes. The same message from a `test:7` client
+  (`dji_mb_ctrl -S test -R diag -g 28 -t 0 -s 0x53 -c 2 -a 40 000000000000000000000000000300010a0000`)
+  is a tap for tests. DJI opens Real View only while the proximity sensor sees a head.
 
 ### Failure handling: fall back to stock, name the suspect
 
