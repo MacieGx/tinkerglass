@@ -140,7 +140,7 @@ typedef struct {
     int nlive;
     const tg_ui_item *items;
     int n, sel;
-    const char *hint;     /* after the key hint, e.g. "Back  close" */
+    const char *hint;     /* after the key hint, e.g. "BACK  close" */
 } tg_ui_screen;
 
 /* Draw a screen: a rail of categories and the live content of the focused one. Clears the
