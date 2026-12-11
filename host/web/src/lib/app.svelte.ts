@@ -82,6 +82,8 @@ class App {
   op = $state<{ kind: OpKind; title: string } | null>(null);
   /** the mods run (the loader's early report), tgd's full check is still to come */
   finalCheck = $state(false);
+  /** counts presses on controls the running operation disabled: the progress flashes */
+  nudges = $state(0);
   devMode = $state(stored("tg.dev", false));
   needClick = $state(false);
   /** the page lost the goggles (unplugged, adb gone, two status reads in a row failed): what

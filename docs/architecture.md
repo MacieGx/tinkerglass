@@ -675,7 +675,8 @@ One primary action per screen ([routes/app](../host/web/src/routes/app/+page.sve
    they crash), a thin bar on the card's edge shows it, nothing else takes space for the wait;
    a failure after that is reported with the rollback. Live settings stay editable in that window (the mods run, and a config write
    touches no `/vendor` file); everything that would change `/vendor` or restart the mods is
-   locked until the check, finalize and arming are done — and looks locked.
+   locked until the check, finalize and arming are done — and looks locked; pressing a locked
+   control flashes the time left (and the progress card of a restart).
 4. **Overview.** Status and chips (connection, firmware, version, power-on start), Restart/Stop,
    then **Start automatically at power-on**: the switch arms or disarms boot start
    (`setBootStart`: the `/cache` trigger and state, no restart), with the rules when it steps

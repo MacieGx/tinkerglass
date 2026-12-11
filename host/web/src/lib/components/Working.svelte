@@ -24,14 +24,27 @@
   const R = 52, C = 2 * Math.PI * R;
   let showLog = $state(false);
   const verb = $derived(({ try: "Trying", update: "Updating", install: "Installing", restart: "Restarting", save: "Applying" } as const)[app.op?.kind ?? "install"]);
+
+  // a press on a control this operation disabled (app.nudges): the time left flashes twice
+  let card = $state<HTMLElement>(), timer = $state<HTMLElement>(), edge = $state<HTMLElement>();
+  let nudged = app.nudges;
+  $effect(() => {
+    if (app.nudges === nudged) return;
+    nudged = app.nudges;
+    const twice = { duration: 450, iterations: 2, easing: "ease-in-out" };
+    const glow = "0 0 0 6px color-mix(in srgb, var(--accent) 35%, transparent)";
+    card?.animate([{}, { boxShadow: glow }, {}], twice);
+    timer?.animate([{}, { backgroundColor: "var(--accent-soft)", boxShadow: "0 0 0 3px var(--accent-soft)" }, {}], twice);
+    edge?.animate([{}, { height: "6px" }, {}], twice);
+  });
 </script>
 
 {#if tl && est && slim}
   <!-- inline in the status line; the bar sits on the edge of the nearest positioned box and takes no space -->
-  <span class="slim" role="timer">{left ? `about ${left}` : "about half a minute"}</span><span class="edge"
-    style="width: {Math.round(fraction * 100)}%"></span>
+  <span class="slim" role="timer" bind:this={timer}>{left ? `about ${left}` : "about half a minute"}</span><span class="edge"
+    bind:this={edge} style="width: {Math.round(fraction * 100)}%"></span>
 {:else if tl && est}
-  <div class="working card" class:compact aria-busy="true">
+  <div class="working card" class:compact aria-busy="true" bind:this={card}>
     <div class="ring" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(fraction * 100)} aria-label="Progress">
       <svg viewBox="0 0 120 120" width="100%" height="100%" aria-hidden="true">
         <circle cx="60" cy="60" r={R} class="track" />
