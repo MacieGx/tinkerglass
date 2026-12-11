@@ -16,7 +16,7 @@ import { hiddenSettings, type Manifest } from "../../core/src/mod/manifest.ts";
 import { defaultSelection } from "../../core/src/plan.ts";
 import { encodePng } from "../../core/src/png.ts";
 import { collectReport } from "../../core/src/report.ts";
-import { screenshot } from "../../core/src/screen.ts";
+import { panelShot, screenshot, type Shot } from "../../core/src/screen.ts";
 import { requirePermissive, stayedEnforcing } from "../../core/src/selinux.ts";
 import { sessionView } from "../../core/src/session.ts";
 import { adbAvailable, adbDevices, connectDevice, type AdbDevice } from "./adb.ts";
@@ -46,6 +46,13 @@ const shows = (a: Args, k: string) => {
   return v === true;
 };
 const flagStr = (a: Args, k: string) => (typeof a.flags.get(k) === "string" ? String(a.flags.get(k)) : undefined);
+
+/** A picture for snap / --snap: what the panel shows (video + UI: the display's planes blended
+ *  here), or with --ui the UI canvas alone (needs a session; --alpha keeps its transparency). */
+function snapShot(dev: Device, a: Args, scale: number): Promise<Shot> {
+  const s = Number(flagStr(a, "scale") ?? scale);
+  return a.flags.has("ui") ? screenshot(dev, { scale: s, opaque: !a.flags.has("alpha") }) : panelShot(dev, { scale: s });
+}
 /** Progress lines, each with the seconds since the command started (where the time goes). */
 const T0 = Date.now();
 const progress = (a: Args, out: Out) =>
@@ -444,7 +451,7 @@ register(`${DEV}shell`, {
 
 register(`${DEV}open`, {
   summary: "start a mod's app as a tap in the goggles' menu does (e.g. tg dev open pcdisplay); --args=\"-V -H\": extra arguments; --snap=file.png screenshots afterwards",
-  usage: "tg dev open <entry|mod> [--args=\"...\"] [--snap=file.png] [--scale=1|2|4]",
+  usage: "tg dev open <entry|mod> [--args=\"...\"] [--snap=file.png] [--scale=1|2|4] [--ui]",
   run: async (a, out) => {
     const name = a.pos[0];
     if (!name) throw new Error("usage: tg dev open <entry|mod> (see the menu file: tg dev shell cat /vendor/tinkerglass/current/menu)");
@@ -453,7 +460,7 @@ register(`${DEV}open`, {
     const snap = flagStr(a, "snap");
     if (snap) {
       await sleep(Number(flagStr(a, "settle") ?? 1500));
-      const shot = await screenshot(dev, { scale: Number(flagStr(a, "scale") ?? 2) });
+      const shot = await snapShot(dev, a, 2);
       writeFileSync(snap, png(shot.w, shot.h, shot.rgba));
     }
     out(`started ${name}${snap ? `; ${snap}` : ""}`, { ok: true, app: name, snap });
@@ -462,21 +469,22 @@ register(`${DEV}open`, {
 });
 
 register(`${DEV}snap`, {
-  summary: "screenshot of the goggles' UI as PNG (needs a running session); --scale=2|4 for a smaller, faster one",
-  usage: "tg dev snap [file.png] [--scale=1|2|4] [--alpha]",
+  summary: "screenshot of what the goggles' panel shows (FPV video, cameras and UI) as PNG; --scale=2|4 for a smaller one; --ui: the UI canvas alone (needs a session); lists display effects the blend cannot draw",
+  usage: "tg dev snap [file.png] [--scale=1|2|4] [--ui [--alpha]]",
   run: async (a, out) => {
     const dev = await connectDevice(serial(a));
-    const shot = await screenshot(dev, { scale: Number(flagStr(a, "scale") ?? 1), opaque: !a.flags.has("alpha") });
+    const shot = await snapShot(dev, a, 1);
     const file = a.pos[0] ?? `snap-${Date.now()}.png`;
     writeFileSync(file, png(shot.w, shot.h, shot.rgba));
-    out(file, { ok: true, file, w: shot.w, h: shot.h });
+    const notes = shot.notes?.length ? `\n  note: ${shot.notes.join("\n  note: ")}` : "";
+    out(`${file} (${shot.w}x${shot.h})${notes}`, { ok: true, file, w: shot.w, h: shot.h, notes: shot.notes ?? [] });
     return 0;
   },
 });
 
 register(`${DEV}key`, {
   summary: `press goggle buttons (${KEYS.join(", ")}), e.g. tg dev key DOWN DOWN OK; --snap=file.png screenshots afterwards`,
-  usage: "tg dev key <KEY>... [--hold=ms] [--gap=ms] [--snap=file.png] [--scale=1|2|4]",
+  usage: "tg dev key <KEY>... [--hold=ms] [--gap=ms] [--snap=file.png] [--scale=1|2|4] [--ui]",
   run: async (a, out) => {
     const keys = a.pos.map((k) => k.toUpperCase());
     const bad = keys.filter((k) => !isKey(k));
@@ -486,7 +494,7 @@ register(`${DEV}key`, {
     const snap = flagStr(a, "snap");
     if (!snap) { out(`pressed ${keys.join(" ")}`, { ok: true, keys }); return 0; }
     await sleep(Number(flagStr(a, "settle") ?? 400));
-    const shot = await screenshot(dev, { scale: Number(flagStr(a, "scale") ?? 2) });
+    const shot = await snapShot(dev, a, 2);
     writeFileSync(snap, png(shot.w, shot.h, shot.rgba));
     out(`pressed ${keys.join(" ")}; ${snap}`, { ok: true, keys, file: snap, w: shot.w, h: shot.h });
     return 0;
