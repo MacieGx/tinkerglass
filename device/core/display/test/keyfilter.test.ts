@@ -74,6 +74,11 @@ test("the console's key on the home screen: its press fires, the press, repeats 
   assert.deepEqual(r, ["0 0 0", `1 ${OK} 1`, `1 ${OK} 0`, "0 0 0", "fired 1"], "other keys pass");
 });
 
+test("the console's key with a shown GUI whose lease claims other keys: it fires, the claimed key is still dropped", () => {
+  const [r] = run([`claim ${UP}`, `trigger ${LEFT}`, key(LEFT, 1), key(UP, 1), key(UP, 0), key(LEFT, 0), SYN, "read"]);
+  assert.deepEqual(r, ["0 0 0", "fired 1"]);
+});
+
 test("a trigger press stays ours after the trigger is disarmed (the home screen left meanwhile)", () => {
   const [first, rest] = run([`trigger ${LEFT}`, key(LEFT, 1), "read", "trigger 0", key(LEFT, 2), key(LEFT, 0), "read"]);
   assert.deepEqual(first, ["fired 1"]);

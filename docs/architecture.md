@@ -154,8 +154,9 @@ Result:
   cursor-key handler acts only while the root's focus is its `DuOSDView` child (with the menu, a
   drawer, the quick bar or a dialog open the focus is elsewhere), and on the home screen it does
   nothing with Left. The UI thread publishes that state; the key filter keeps a LEFT press, its
-  repeats and its release from the UI only while it holds, no popup shows and no app holds the
-  lease, and the worker leaves core.menu a launch request for `core.settings` (writer `display`,
+  repeats and its release from the UI only while it holds, no popup shows and no app's lease takes
+  LEFT (a hidden GUI takes every key; a lease that shows the GUI, like analog's, only the keys it
+  claims), and the worker leaves core.menu a launch request for `core.settings` (writer `display`,
   started with `TG_LAUNCHED_BY=menu` like a tap). A second press while the console starts starts
   a second instance that cannot take the popup lock and exits. With core.display's `console_key`
   setting off (it is on by default), LEFT reaches the UI untouched. Every new popup slides in

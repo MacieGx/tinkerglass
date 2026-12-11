@@ -44,8 +44,9 @@
  *    A new popup slides in from the right edge (slide.h, limits.popup_slide_ms).
  *  - Console key: LEFT on the home screen (the UI's focus on its OSD view, the
  *    gate DJI's own cursor keys use) is kept from the UI and starts the
- *    console (core.settings) through a launch request; with a popup, a lease or
- *    anything else of the UI open, LEFT is the UI's as before.
+ *    console (core.settings) through a launch request; with a popup, a lease that
+ *    takes LEFT (a hidden GUI, or LEFT among the claimed keys) or anything else of
+ *    the UI open, LEFT is the UI's as before.
  *  - DJI's double tap (doubletap.h): with the double_tap setting off, a tap
  *    no longer opens Real View; one that closes it still does.
  *
@@ -272,9 +273,11 @@ static ssize_t ui_read(int fd, void *buf, size_t count) {
             drop = g_claim;
             ndrop = __atomic_load_n(&g_nclaim, __ATOMIC_ACQUIRE);
         }
-        /* the console key, only where the UI itself would ignore it (see ui_tick) */
-        unsigned trigger = !ndrop && __atomic_load_n(&g_console_key, __ATOMIC_RELAXED) &&
-                           !__atomic_load_n(&g_hidden_now, __ATOMIC_RELAXED) &&
+        /* the console key, only where the UI itself would ignore it (see ui_tick) and LEFT is nobody's
+         * else: not behind a popup or a hidden GUI, not among a shown GUI's claimed keys (analog's
+         * lease shows the GUI and claims only UP) */
+        unsigned trigger = __atomic_load_n(&g_console_key, __ATOMIC_RELAXED) &&
+                           !kf_watched(TG_KEY_LEFT_CODE, drop, ndrop) &&
                            __atomic_load_n(&g_ui_home, __ATOMIC_RELAXED) ? TG_KEY_LEFT_CODE : 0;
         int fired = 0;
         size_t n = kf_filter(&g_kf, (struct input_event *)buf, in, drop, ndrop, g_kf_codes, ncodes, trigger, &fired);
