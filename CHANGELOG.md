@@ -34,6 +34,7 @@ manifest's `sdk` and `requires` ([docs/mods.md](docs/mods.md)). Newest first.
 - The console key: LEFT on the home screen opens the console; LEFT anywhere else stays DJI's. The
   `console_key` setting turns it off.
 - Popups slide in from the right edge.
+- The `double_tap` setting: off, DJI's double tap no longer opens Real View (it still closes it).
 
 ### core.link 1.1.1
 
