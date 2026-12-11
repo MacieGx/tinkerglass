@@ -318,6 +318,13 @@ test("System: every action says what it does, and every row is red", () => {
   for (const y of [327, 433]) assert.ok(count(lastFrame(dir, "f-"), 700, y, 1500, y + 96, [0xff, 0x6b, 0x6b]) > 50, `row at ${y}`);
 });
 
+test("confirmation dialogs do not show navigation hints", () => {
+  const dir = mkdtempSync(join(TMP, "dialog-"));
+  run(root(), `${SYSTEM},OK,BACK,BACK,BACK`, join(dir, "f-%02d.ppm"));
+  assert.equal(count(join(dir, "f-07.ppm"), 640, 584, 1280, 614, [0x1c, 0x2d, 0x30]), 0);
+  assert.equal(count(join(dir, "f-07.ppm"), 640, 584, 1280, 614, [0xa3, 0xb5, 0xb7]), 0);
+});
+
 test("Stop asks first: Back keeps the mods running, OK stops them", () => {
   const stop = (r: string) => existsSync(join(r, "data/tinkerglass/run/stop.req"));
   const r = root();

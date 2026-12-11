@@ -1005,7 +1005,6 @@ int tg_ui_dialog(tg_ui *ui, const char *title, const char *text, const char *ok,
             for (int i = 0; i < nl; i++) tg_ui_text(ui, TG_FONT_BODY, x + 40, y + 92 + i * 48, lines[i], C_MUTED);
         }
         int bw = (w - 3 * 28) / 2, by = y + h - 40 - 84, bh = 84;
-        hint_line(ui, x + 40, by - 40, w - 80, "LEFT RIGHT  choose   ·   OK  run   ·   BACK  cancel");
         int bxx[2] = { x + 28, x + 28 + bw + 28 };
         const char *labels[2] = { ok, alt ? alt : "Cancel" };
         for (int i = 0; i < 2; i++) {
