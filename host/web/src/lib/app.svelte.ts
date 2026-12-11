@@ -128,8 +128,6 @@ class App {
     return !!u && u.enabled && !u.active && !this.link && !this.status?.ram && !!this.status?.installed;
   }
   get bootState(): BootStartState { return bootStartState(this.status, !!this.fw?.bootStart); }
-  /** "Try" first: on PR previews (nothing there is reviewed) */
-  get tryDefault() { return SOURCE === "preview"; }
 
   /** Developer mode keeps ADB connected (the terminal and the remote screen use it). */
   setDevMode(on: boolean) {

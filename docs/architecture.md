@@ -662,7 +662,8 @@ One primary action per screen ([routes/app](../host/web/src/routes/app/+page.sve
    use, a step that needs ADB (install, stop, start, power-on start, the report, developer mode)
    connects it, and the app releases it afterwards and opens the link again.
 2. **Install.** The mods as cards, the bundle's defaults ticked; Install (on `/vendor`, starts the
-   mods now) or "Just try it" (RAM until the goggles restart; first on PR previews). Boot start
+   mods now; always the primary action) or "Just try it" (RAM until the goggles restart; over an
+   installed version only on previews). Boot start
    is never switched on here: off on a first install, an armed one stays armed on an update.
    On an untested firmware without the connect-time question, Install asks once.
 3. **Progress.** Steps, a ring and the time left ([progress.ts](../host/web/src/lib/progress.ts)):
