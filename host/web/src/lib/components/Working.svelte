@@ -35,7 +35,7 @@
     const glow = "0 0 0 6px color-mix(in srgb, var(--accent) 35%, transparent)";
     card?.animate([{}, { boxShadow: glow }, {}], twice);
     timer?.animate([{}, { backgroundColor: "var(--accent-soft)", boxShadow: "0 0 0 3px var(--accent-soft)" }, {}], twice);
-    edge?.animate([{}, { height: "6px" }, {}], twice);
+    edge?.animate([{}, { height: "8px" }, {}], twice);
   });
 </script>
 
@@ -135,7 +135,7 @@
   .compact .left { font-size: 11px; }
   .compact .steps li { padding: 3px 0; }
   .slim { font-variant-numeric: tabular-nums; font-weight: 600; color: var(--ink); border-radius: 4px; }
-  .edge { position: absolute; left: 0; bottom: 0; height: 3px; background: var(--accent) var(--grad); transition: width 0.6s; }
+  .edge { position: absolute; left: 0; bottom: 0; height: 5px; background: var(--accent) var(--grad); transition: width 0.6s; }
   @media (max-width: 700px) {
     .working { grid-template-columns: 1fr; justify-items: center; gap: 22px; padding: 22px 18px; }
     .side { width: 100%; }
