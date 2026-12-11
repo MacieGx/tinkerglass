@@ -175,7 +175,7 @@ class App {
   async loadBundle(): Promise<Bundle> {
     if (this.bundle) return this.bundle;
     // the bundle is copied into static/ at build time (./tg web, CI), so it is not a typed asset
-    const r = await fetch((asset as (p: string) => string)(`/${BUNDLE_PATH}`));
+    const r = await fetch((asset as (p: string) => string)(BUNDLE_PATH));
     if (!r.ok) throw new Error("this site has no mod bundle (run ./tg web, or the release build)");
     const zip = new Uint8Array(await r.arrayBuffer());
     // app and bundle are one pair: never install a bundle of another deploy with this code
