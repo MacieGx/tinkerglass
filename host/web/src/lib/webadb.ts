@@ -3,7 +3,7 @@
 // control link and the video interface, claimed per interface next to ADB's).
 import { Adb, AdbDaemonTransport } from "@yume-chan/adb";
 import AdbWebCredentialStore from "@yume-chan/adb-credential-web";
-import { AdbDaemonWebUsbDevice, AdbDaemonWebUsbDeviceManager } from "@yume-chan/adb-daemon-webusb";
+import { AdbDaemonWebUsbDevice, AdbDaemonWebUsbDeviceManager, type AdbDaemonWebUsbConnection } from "@yume-chan/adb-daemon-webusb";
 import { ReadableStream } from "@yume-chan/stream-extra";
 import { device as contract, type FirmwareInfo } from "#core/contract.ts";
 import { parseRc, sleep, wrapRc, type Device, type ShellResult } from "#core/device.ts";
@@ -30,10 +30,14 @@ export async function grantedAdbDevice(expected?: USBDevice): Promise<AdbDaemonW
   return matches.length === 1 ? matches[0] : undefined;
 }
 
-async function open(d: AdbDaemonWebUsbDevice): Promise<Adb> {
-  let connection;
+/** How long adbd gets to answer the CNXN (it answers in milliseconds when it answers at all). */
+export const HANDSHAKE_MS = 5000;
+
+class HandshakeTimeout extends Error {}
+
+async function claim(d: AdbDaemonWebUsbDevice): Promise<AdbDaemonWebUsbConnection> {
   try {
-    connection = await d.connect();
+    return await d.connect();
   } catch (e) {
     if (e instanceof AdbDaemonWebUsbDevice.DeviceBusyError)
       throw new Error("The goggles' ADB is in use by another program; close it, then Connect again:\n" +
@@ -41,12 +45,44 @@ async function open(d: AdbDaemonWebUsbDevice): Promise<Adb> {
         "- another tab or window with this app");
     throw e;
   }
-  const transport = await AdbDaemonTransport.authenticate({
+}
+
+async function handshake(d: AdbDaemonWebUsbDevice, connection: AdbDaemonWebUsbConnection): Promise<Adb> {
+  const auth = AdbDaemonTransport.authenticate({
     serial: d.serial,
     connection,
     credentialStore: new AdbWebCredentialStore("tinkerglass"),
   });
-  return new Adb(transport);
+  auth.catch(() => {});   // after a timeout it fails once the device is closed: nobody waits for it
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new HandshakeTimeout()), HANDSHAKE_MS); });
+  try {
+    return new Adb(await Promise.race([auth, late]));
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function open(d: AdbDaemonWebUsbDevice): Promise<Adb> {
+  try {
+    return await handshake(d, await claim(d));
+  } catch (e) {
+    if (!(e instanceof HandshakeTimeout)) throw e;
+  }
+  // Seen on hardware: after this page closed an ADB session, adbd left the next CNXN
+  // unanswered (adb on the PC then showed the goggles offline until `adb reconnect`). Close,
+  // open again and clear both endpoints' halt, which also resets their data toggles.
+  await d.raw.close().catch(() => {});
+  const connection = await claim(d);
+  await d.raw.clearHalt("in", connection.inEndpoint.endpointNumber);
+  await d.raw.clearHalt("out", connection.outEndpoint.endpointNumber);
+  try {
+    return await handshake(d, connection);
+  } catch (e) {
+    if (!(e instanceof HandshakeTimeout)) throw e;
+    await d.raw.close().catch(() => {});
+    throw new Error("The goggles' ADB did not answer; unplug the goggles, plug them in again, then Connect");
+  }
 }
 
 export class WebAdbDevice implements Device {

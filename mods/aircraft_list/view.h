@@ -1,10 +1,12 @@
 /*
- * view.h — which rows of DJI's Select Aircraft list are shown (pure, host-tested in test/).
+ * view.h — which rows of DJI's Select Aircraft list are left out (pure, host-tested in test/).
  *
  * DJI's list is a table of product types (DuStatusMenu::UavSwitchDataSource, filled once at UI
- * start from the registered aircraft). The mod leaves that table alone and shows a view of it:
- * the rows whose type is not hidden, plus the selected row whatever the setting, so the radio
- * mark always has a row to sit on.
+ * start from the registered aircraft). The mod leaves that table alone and only removes rows: a
+ * row whose type is hidden, unless the radio mark is on it, so the mark always has a row to sit
+ * on, and the list never drops to no aircraft at all: with every row hidden and the mark off the
+ * table (on analog's ANALOG), DJI's selected row stays, so analog still has a tile to copy. Every
+ * other row stays, rows another mod adds past the table included.
  *
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
@@ -25,21 +27,17 @@ static inline int al_hidden(int type, unsigned hide) {
     return 0;
 }
 
-/* The table indices to show, in order, into rows; returns how many. keep: the selected index
- * (shown even when hidden), -1 for none. */
-static inline int al_rows(const int *lut, int n, int keep, unsigned hide, int rows[AL_LUT_MAX]) {
+/* 1 if table index row of lut[n] is left out. marked: the index the radio mark is on (kept even
+ * when hidden; outside the table, -1 or analog's ANALOG at n, keeps none). selected: DJI's
+ * selected index, kept only when no row of the table would be left (row 0 if it is outside the
+ * table). A row outside the table is not DJI's and is never left out. */
+static inline int al_row_hidden(const int *lut, int n, int marked, int selected, unsigned hide, int row) {
     if (n > AL_LUT_MAX) n = AL_LUT_MAX;
-    int k = 0;
-    for (int i = 0; i < n; i++)
-        if (i == keep || !al_hidden(lut[i], hide)) rows[k++] = i;
-    return k;
-}
-
-/* The row that shows table index idx, or -1. */
-static inline int al_row_of(const int *rows, int k, int idx) {
-    for (int r = 0; r < k; r++)
-        if (rows[r] == idx) return r;
-    return -1;
+    if (row < 0 || row >= n || row == marked || !al_hidden(lut[row], hide)) return 0;
+    if (marked >= 0 && marked < n) return 1;
+    for (int r = 0; r < n; r++)
+        if (!al_hidden(lut[r], hide)) return 1;
+    return row != (selected >= 0 && selected < n ? selected : 0);
 }
 
 #endif

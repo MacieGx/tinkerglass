@@ -9,8 +9,10 @@ change applies the next time the list opens.
 | ![The Aircraft list settings in the Tinkerglass console](screenshots/settings.png) | ![DJI's Select Aircraft list showing only DJI O3 Air Unit and DJI O4 Air Unit Pro](screenshots/select-aircraft.png) |
 
 Only the list changes. The goggles still pair with every aircraft and still accept a switch
-from the remote controller, and the selected aircraft stays in the list even when its switch is
-off, so the list always shows what the goggles are set to.
+from the remote controller, and the row the list marks as selected stays even when its switch is
+off, so the list always shows what the goggles are set to. While the `analog` mod is on, ANALOG
+is the marked row, so a hidden aircraft is hidden then too, but the list never drops to no
+aircraft at all: with every aircraft hidden, the selected one stays.
 
 | Setting | Row in DJI's list | DJI's product type |
 |---|---|---|
@@ -30,11 +32,11 @@ own for it and shows it with the DJI Avata name and picture; the setting is name
 reads.
 
 How it works: the list is drawn from a table of product types that DJI's UI fills once at start
-(`DuStatusMenu::UavSwitchDataSource`, `libew_gls.so`). The mod leaves the table alone and wraps
-the four exported functions the list reads it through: the row count and the row's item
-(`DuStatusMenuUavSwitchItemMenuDataSource_Size`/`_At`) and the radio mark
-(`DuStatusMenuUavSwitchDataSource_OnGetToSetUavType`/`OnSetToSetUavType`), translating
-between the rows it shows and table indices ([view.h](view.h)). Firmware 01.00.1600 only: the
-data source's field offsets come from that build.
+(`DuStatusMenu::UavSwitchDataSource`, `libew_gls.so`), and its radio group skips a row whose item
+is NULL. The mod leaves the table, the row count and the radio mark alone and wraps one exported
+function, the row's item (`DuStatusMenuUavSwitchItemMenuDataSource_At`): for a hidden row it
+returns NULL ([view.h](view.h)). It only removes rows, so rows other mods add to the list (the
+`analog` mod's ANALOG) stay. Firmware 01.00.1600 only: the data source's field offsets come from
+that build.
 
-Checked on the goggles ([docs/safety.md](../../docs/safety.md)).
+What has been checked on the goggles is in [docs/safety.md](../../docs/safety.md).

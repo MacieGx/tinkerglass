@@ -260,6 +260,38 @@ export function compareVersions(a: string, b: string): number {
   return 0;
 }
 
+/** What installing `bundle` over the installed version changes, and whether that goes back to an
+ * older tinkerglass version, an older mod or an older core module. Null when nothing differs. */
+function diffInstalled(
+  installed: { version?: string; mods?: { id: string; version: string; kind: "core" | "mod" }[] } | null,
+  bundle: Bundle,
+): { change: Update; older: boolean } | null {
+  if (!installed?.version) return null;
+  const from = installed.version, to = bundle.meta.version;
+  const order = compareVersions(to, from);
+  const byId = new Map(bundle.meta.mods.map((m) => [m.manifest.id, m.manifest]));
+  const changed: ModChange[] = [];
+  const gone: string[] = [];
+  const selection: string[] = [];
+  let core = false;
+  let older = order < 0;
+  for (const m of installed.mods ?? []) {
+    const b = byId.get(m.id);
+    if (m.kind === "core" || isCore(m.id)) {
+      if (b?.version !== m.version) { core = true; if (b && compareVersions(b.version, m.version) < 0 && order <= 0) older = true; }
+      continue;
+    }
+    if (!b) { gone.push(m.id); continue; }
+    selection.push(m.id);
+    if (b.version !== m.version) {
+      if (compareVersions(b.version, m.version) < 0 && order <= 0) older = true;
+      changed.push({ id: m.id, name: b.name, from: m.version, to: b.version });
+    }
+  }
+  if (from === to && !changed.length && !core && !gone.length) return null;
+  return { change: { from, to, changed, core, gone, selection }, older };
+}
+
 /** What an update to `bundle` would change on the goggles, or null when they already run it or
  * run something newer. An update is a full install of the installed mods (a new version
  * directory, verified and switched as a whole), so it never leaves a half-updated mix behind.
@@ -270,30 +302,16 @@ export function updateFor(
   installed: { version?: string; mods?: { id: string; version: string; kind: "core" | "mod" }[] } | null,
   bundle: Bundle,
 ): Update | null {
-  if (!installed?.version) return null;
-  const from = installed.version, to = bundle.meta.version;
-  const order = compareVersions(to, from);
-  if (order < 0) return null;
-  const byId = new Map(bundle.meta.mods.map((m) => [m.manifest.id, m.manifest]));
-  const changed: ModChange[] = [];
-  const gone: string[] = [];
-  const selection: string[] = [];
-  let core = false;
-  let older = false;
-  for (const m of installed.mods ?? []) {
-    const b = byId.get(m.id);
-    if (m.kind === "core" || isCore(m.id)) {
-      if (b?.version !== m.version) { core = true; if (b && compareVersions(b.version, m.version) < 0) older = true; }
-      continue;
-    }
-    if (!b) { gone.push(m.id); continue; }
-    selection.push(m.id);
-    if (b.version !== m.version) {
-      if (compareVersions(b.version, m.version) < 0) older = true;
-      changed.push({ id: m.id, name: b.name, from: m.version, to: b.version });
-    }
-  }
-  if (order === 0 && older) return null;
-  if (from === to && !changed.length && !core && !gone.length) return null;
-  return { from, to, changed, core, gone, selection };
+  const d = diffInstalled(installed, bundle);
+  return d && !d.older ? d.change : null;
+}
+
+/** What installing `bundle` would change when that goes back to an older version (the opposite of
+ * `updateFor`), or null. Only developer mode offers it. */
+export function downgradeFor(
+  installed: { version?: string; mods?: { id: string; version: string; kind: "core" | "mod" }[] } | null,
+  bundle: Bundle,
+): Update | null {
+  const d = diffInstalled(installed, bundle);
+  return d?.older ? d.change : null;
 }

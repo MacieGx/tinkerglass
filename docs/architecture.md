@@ -170,6 +170,15 @@ Result:
   status files once per `poll_ms`; only a change posts a new card to the UI thread, which replaces
   a disabled group (never focused, takes no keys) in the UI's root and restacks an open popup
   above it. It is hidden while an app holds the GUI lease or the UI is busy.
+  Its `double_tap` setting (`doubletap.h`) turns off DJI's double tap that opens Real View. The
+  tap is no button event: the MCU sends it on the bus (UI command set `0x53`, id `0x02`, key code
+  10), and `UserInputManager::handleUserInput` in `libapp_util.so` calls
+  `VstManager::triggerNormalVstToggleRequest` or, in the virtual liveview,
+  `VirtualLvManager::triggerVirtualToggleRequestByIMU`, both through that library's GOT. core.display
+  points the two slots at a filter that drops a tap while the setting is off and Real View is
+  closed; a tap that would close it passes. The same message from a `test:7` client
+  (`dji_mb_ctrl -S test -R diag -g 28 -t 0 -s 0x53 -c 2 -a 40 000000000000000000000000000300010a0000`)
+  is a tap for tests. DJI opens Real View only while the proximity sensor sees a head.
 
 ### Failure handling: fall back to stock, name the suspect
 
@@ -683,7 +692,8 @@ One primary action per screen ([routes/app](../host/web/src/routes/app/+page.sve
    use, a step that needs ADB (install, stop, start, power-on start, the report, developer mode)
    connects it, and the app releases it afterwards and opens the link again.
 2. **Install.** The mods as cards, the bundle's defaults ticked; Install (on `/vendor`, starts the
-   mods now) or "Just try it" (RAM until the goggles restart; first on PR previews). Boot start
+   mods now; always the primary action) or "Just try it" (RAM until the goggles restart; over an
+   installed version only on previews). Boot start
    is never switched on here: off on a first install, an armed one stays armed on an update.
    On an untested firmware without the connect-time question, Install asks once.
 3. **Progress.** Steps, a ring and the time left ([progress.ts](../host/web/src/lib/progress.ts)):
@@ -691,10 +701,12 @@ One primary action per screen ([routes/app](../host/web/src/routes/app/+page.sve
    UI's settle wait (`ui_settle_s`) after the running session was stopped or as `tgd` logs it,
    the health check from the modded UI's age on the goggles' clock, a few seconds for the
    round trips; "estimating" while a part is unknown. At the early report the app switches to
-   the overview with a "final health check" bar; a failure after that is reported with the
-   rollback. Live settings stay editable in that window (the mods run, and a config write
+   the overview with a "final health check" box in the status card (time left, bar, that the
+   buttons unlock afterwards, what happens if the mods crash; the status line above stays short); a failure after that is reported with the rollback. Live
+   settings stay editable in that window (the mods run, and a config write
    touches no `/vendor` file); everything that would change `/vendor` or restart the mods is
-   locked until the check, finalize and arming are done — and looks locked.
+   locked until the check, finalize and arming are done — and looks locked; pressing a locked
+   control flashes that box (and the progress card of a restart).
 4. **Overview.** Status and chips (connection, firmware, version, power-on start), Restart/Stop,
    then **Start automatically at power-on**: the switch arms or disarms boot start
    (`setBootStart`: the `/cache` trigger and state, no restart), with the rules when it steps

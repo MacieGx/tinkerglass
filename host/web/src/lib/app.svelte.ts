@@ -18,7 +18,7 @@ import { AdbGoggles, LinkGoggles, dataPath, type Goggles } from "#core/goggles.t
 import { Capability, Role, Topic, USB_CLASS, USB_PROTOCOL, USB_SUBCLASS, connectControl, type ControlLink, type LinkEvent } from "#core/link.ts";
 import { isCore } from "#core/mod/manifest.ts";
 import { detectLegacy, type LegacyInstall } from "#core/legacy.ts";
-import { defaultSelection, updateFor, type Update } from "#core/plan.ts";
+import { defaultSelection, downgradeFor, updateFor, type Update } from "#core/plan.ts";
 import { stayedEnforcing } from "#core/selinux.ts";
 import { isRunning } from "#core/session.ts";
 import { enableAdb, UsbClaimError } from "#core/usb.ts";
@@ -31,7 +31,7 @@ import { WebAdbDevice, grantedAdbDevice, sameUsbDevice } from "./webadb.ts";
 export type Screen = "start" | "connecting" | "install" | "working" | "overview";
 /** where a connect is: enabling ADB over DUML, waiting for the goggles to come back, reading */
 export type ConnectStage = "usb" | "waiting" | "reading";
-export type OpKind = "install" | "try" | "update" | "restart" | "save";
+export type OpKind = "install" | "try" | "update" | "downgrade" | "restart" | "save";
 
 function stored(key: string, dflt: boolean): boolean {
   try { return localStorage.getItem(key) === null ? dflt : localStorage.getItem(key) === "1"; } catch { return dflt; }
@@ -82,6 +82,8 @@ class App {
   op = $state<{ kind: OpKind; title: string } | null>(null);
   /** the mods run (the loader's early report), tgd's full check is still to come */
   finalCheck = $state(false);
+  /** counts presses on controls the running operation disabled: the progress flashes */
+  nudges = $state(0);
   devMode = $state(stored("tg.dev", false));
   needClick = $state(false);
   /** the page lost the goggles (unplugged, adb gone, two status reads in a row failed): what
@@ -121,6 +123,11 @@ class App {
   get update(): Update | null {
     return this.status?.installed && this.bundle ? updateFor(this.status, this.bundle) : null;
   }
+  /** What this site's bundle would change when it is older than what the goggles run (developer
+   *  mode only: the normal install never goes back) */
+  get downgrade(): Update | null {
+    return this.devMode && this.status?.installed && this.bundle ? downgradeFor(this.status, this.bundle) : null;
+  }
   /** Reachable, but in DJI's own USB mode: the control interfaces (PC apps, the PC Display panel)
    *  need the tinkerglass mode, which only a power-on start enters by itself. */
   get usbStock(): boolean {
@@ -128,8 +135,6 @@ class App {
     return !!u && u.enabled && !u.active && !this.link && !this.status?.ram && !!this.status?.installed;
   }
   get bootState(): BootStartState { return bootStartState(this.status, !!this.fw?.bootStart); }
-  /** "Try" first: on PR previews (nothing there is reviewed) */
-  get tryDefault() { return SOURCE === "preview"; }
 
   /** Developer mode keeps ADB connected (the terminal and the remote screen use it). */
   setDevMode(on: boolean) {
@@ -175,7 +180,7 @@ class App {
   async loadBundle(): Promise<Bundle> {
     if (this.bundle) return this.bundle;
     // the bundle is copied into static/ at build time (./tg web, CI), so it is not a typed asset
-    const r = await fetch((asset as (p: string) => string)(`/${BUNDLE_PATH}`));
+    const r = await fetch((asset as (p: string) => string)(BUNDLE_PATH));
     if (!r.ok) throw new Error("this site has no mod bundle (run ./tg web, or the release build)");
     const zip = new Uint8Array(await r.arrayBuffer());
     // app and bundle are one pair: never install a bundle of another deploy with this code
@@ -376,15 +381,18 @@ class App {
     this.stage = "reading";
     try {
       await this.openLink(d);
+      this.status = await this.g!.status();
     } catch (e) {
+      // also a link without a status: left open, its interfaces stay claimed and the next
+      // Connect hangs on them
       this.log(`control link: ${e instanceof Error ? e.message : String(e)}; using ADB`);
+      await this.link?.close().catch(() => {});
       this.link = null;
       this.g = null;
       return false;
     }
     connection.connected = true;
     this.startHealth();
-    this.status = await this.g!.status();
     if (!this.fw?.version && this.status?.build.current) this.setFw(firmwareInfo(firmwareFromBuild(this.status.build.current)));
     await this.loadBundle();
     this.screen = this.status?.installed ? "overview" : "install";
@@ -562,15 +570,15 @@ class App {
   /** Install (or update) the mods and start them. Boot start stays as it is: an armed one
    *  stays armed; it is never switched on here (that is its own switch on the overview).
    *  `ram`: a try, gone after the goggles restart. */
-  install = (mods: string[], opts: { ram: boolean }) => {
+  install = (mods: string[], opts: { ram: boolean; downgrade?: boolean }) => {
     const update = !!this.status?.installed && !opts.ram;
-    return this.guard(opts.ram ? "Trying" : update ? "Updating" : "Installing", () => this.withAdb(async () => {
+    return this.guard(opts.ram ? "Trying" : opts.downgrade ? "Downgrading" : update ? "Updating" : "Installing", () => this.withAdb(async () => {
       const fw = this.fw ?? firmwareInfo(null);
       if (fw.status !== "supported" && !this.fwAccepted && !(await this.askFirmware(fw, "install"))) return;
       const bundle = await this.loadBundle();
       this.op = {
-        kind: opts.ram ? "try" : update ? "update" : "install",
-        title: opts.ram ? "Trying the mods" : update ? `Updating to ${bundle.meta.version}` : "Installing tinkerglass",
+        kind: opts.ram ? "try" : opts.downgrade ? "downgrade" : update ? "update" : "install",
+        title: opts.ram ? "Trying the mods" : opts.downgrade ? `Downgrading to ${bundle.meta.version}` : update ? `Updating to ${bundle.meta.version}` : "Installing tinkerglass",
       };
       this.progress = timeline(["check", "prepare", "upload", "commit", "start", "health"], Date.now(), {
         totalHint: this.uploadBytes(bundle, mods), priorRate: storedNumber("tg.rate"),
