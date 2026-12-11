@@ -29,10 +29,10 @@ test("the console reports what it shows: rail, rows, selection, a dialog, closed
     const text = readFileSync(rig.run(device.files.ui_state), "utf8");
     assert.match(text, /^tgui\t1\nseq\t\d+\nreq\thost-\S+\npid\t\d+\napp\tsettings\nopen\t1\nkeys\t0\n/);
     await d.tab("System");
-    await d.select("Stop Tinkerglass until reboot");
+    await d.select("Stop tinkerglass until reboot");
     const sys = d.state!;
     assert.equal(sys.focus, "content");
-    assert.equal(sys.items.find((i) => i.index === sys.sel)?.label, "Stop Tinkerglass until reboot");
+    assert.equal(sys.items.find((i) => i.index === sys.sel)?.label, "Stop tinkerglass until reboot");
     assert.ok(sys.items.every((i) => i.danger && i.selectable));
     await d.close();
     assert.equal(d.state?.open, false);
@@ -128,7 +128,7 @@ test("OK on a row or dialog button marked dangerous is refused unless allowed, a
 test("a key that was not ours stops the next press: the row OK was meant for may be gone", async () => {
   await withRig(async (rig, d) => {
     await d.go("System");
-    await d.select("Stop Tinkerglass until reboot");
+    await d.select("Stop tinkerglass until reboot");
     const s = d.state!;
     appendFileSync(rig.fifo, "DOWN\n");   // someone on the joystick: the selection moves to a dangerous row
     const end = Date.now() + 3000;
@@ -196,7 +196,7 @@ test("the request: no state before it, none written after it is withdrawn, an ol
     assert.ok(!existsSync(rig.run(device.files.ui_state)), "nothing written without a request");
     const other = new UiDriver(rig.transport);
     assert.equal((await other.read())?.tab, 1, "a new request gets the state at once, without a key");
-    const stale = new UiDriver({ ...deviceTransport(rig.dev, "another-host") , launch: rig.transport.launch });
+    const stale = new UiDriver({ ...deviceTransport(rig.dev, "another-host"), launch: rig.transport.launch });
     writeFileSync(rig.run(device.files.ui_state_req), "older-host\n");
     assert.equal((await stale.read())?.req, "another-host", "each host waits for an answer to its own request");
   });
@@ -236,7 +236,7 @@ test("a press lost before it ran, with a key of someone else counted: fail, neve
 test("all keys counted but one of them not ours (moved): stop, not success", async () => {
   const s = parseUiState("tgui\t1\nreq\tt\nseq\t1\npid\t5\napp\tsettings\nopen\t1\nkeys\t3\ndropped\t0\nview\tpane\n")!;
   const t: UiTransport = {
-    read: async () => s, launch: async () => {}, end: async () => {},
+    read: async () => s, launch: async () => { }, end: async () => { },
     press: async () => ({ done: 1, stop: "moved", state: { ...s, keys: 5 } }),   // a lost answer whose read-back counts 2 of 1
   };
   await assert.rejects(new UiDriver(t).press(["DOWN"]), /stopping: the app took a key that tg ui did not press/);

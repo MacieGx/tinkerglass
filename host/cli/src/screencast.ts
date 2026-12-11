@@ -124,7 +124,7 @@ function connectBridge(e: Endpoint): Promise<Socket> {
 async function openBridge(o: ScreencastOpts): Promise<Pipe> {
   const udp = o.discoveryPort ?? DISCOVERY_PORT;
   const e = o.host ? parseEndpoint(o.host) : await discover(o.log, udp);
-  if (!e) throw new Error(`no Screen Cast bridge answered discovery on UDP ${udp} (switch More → Tinkerglass → Apps → Network on (tg network picks hotspot or join), start Screen Cast on the goggles, and join the same network; a discovery_port other than ${DISCOVERY_PORT} needs --discovery-port)`);
+  if (!e) throw new Error(`no Screen Cast bridge answered discovery on UDP ${udp} (switch More → tinkerglass → Apps → Network on (tg network picks hotspot or join), start Screen Cast on the goggles, and join the same network; a discovery_port other than ${DISCOVERY_PORT} needs --discovery-port)`);
   o.log(`connecting to ${e.host}:${e.port}`);
   return socketPipe(await connectBridge(e));
 }
@@ -207,7 +207,7 @@ export function makeSink(o: ScreencastOpts, info: Info, fail: (why: string) => v
           gone();
         });
       });
-      child.stdin.on("error", () => {});
+      child.stdin.on("error", () => { });
       return {
         stream: child.stdin,
         close: async () => {
@@ -266,8 +266,8 @@ export async function screencast(o: ScreencastOpts): Promise<string> {
       },
     });
   } catch (e) {
-    await usb?.close().catch(() => {});
-    await pipe?.close().catch(() => {});
+    await usb?.close().catch(() => { });
+    await pipe?.close().catch(() => { });
     throw e;
   }
   const running = cast;
@@ -285,7 +285,7 @@ export async function screencast(o: ScreencastOpts): Promise<string> {
   process.off("SIGINT", interrupt);
   process.off("SIGTERM", interrupt);
   await out.sink?.close();
-  await usb?.close().catch(() => {});
+  await usb?.close().catch(() => { });
   if (running.failed()) failure ||= why;
   if (failure) throw new Error(failure);
   return why;

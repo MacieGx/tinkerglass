@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://tinkerglass.org/contract/mod-contract.schema.json",
-  "title": "Tinkerglass mod contract.json",
+  "title": "tinkerglass mod contract.json",
   "description": "A mod's own device paths, file names and limits: blocks of named values. The build generates gen/tg_<id>_contract.h from it, one TG_<BLOCK>_<KEY> define per value; TypeScript imports the JSON. Keys starting with $ are comments. A string is printable ASCII: it becomes a C string literal.",
   "type": "object",
   "patternProperties": {

@@ -566,8 +566,8 @@ static void build_mods(frame_t *f) {
 
 static const struct { const char *label, *question, *consequence, *ok; int danger; } actions[] = {
     { "Reboot goggles", "Reboot the goggles?", "The mods start again after the reboot.", "Reboot", 1 },
-    { "Stop Tinkerglass until reboot", "Stop Tinkerglass?", "The mods stop now and start again after the next reboot. Settings stay.", "Stop", 0 },
-    { "Turn off Tinkerglass permanently", "Turn off Tinkerglass?", "It stays off after reboots, until you turn it on from the PC.", "Turn off", 1 },
+    { "Stop tinkerglass until reboot", "Stop tinkerglass?", "The mods stop now and start again after the next reboot. Settings stay.", "Stop", 0 },
+    { "Turn off tinkerglass permanently", "Turn off tinkerglass?", "It stays off after reboots, until you turn it on from the PC.", "Turn off", 1 },
 };
 
 /* The app a page opens, when this install has it in Apps */
@@ -1141,7 +1141,7 @@ static void publish_close(const console_t *c) {
 
 int main(void) {
     tgc_log('I', "settings", "start");
-    g_sources[0].label = "Tinkerglass";
+    g_sources[0].label = "tinkerglass";
     tgc_join(g_sources[0].path, sizeof g_sources[0].path, TG_PATH_LOG, TG_FILE_LOG);
     g_nsources = 1;
     if (load_schema() < 0) tgc_log('W', "settings", "no settings file in the installed version");
