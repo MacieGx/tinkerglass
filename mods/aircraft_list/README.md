@@ -30,11 +30,12 @@ own for it and shows it with the DJI Avata name and picture; the setting is name
 reads.
 
 How it works: the list is drawn from a table of product types that DJI's UI fills once at start
-(`DuStatusMenu::UavSwitchDataSource`, `libew_gls.so`). The mod leaves the table alone and wraps
-the four exported functions the list reads it through: the row count and the row's item
-(`DuStatusMenuUavSwitchItemMenuDataSource_Size`/`_At`) and the radio mark
-(`DuStatusMenuUavSwitchDataSource_OnGetToSetUavType`/`OnSetToSetUavType`), translating
-between the rows it shows and table indices ([view.h](view.h)). Firmware 01.00.1600 only: the
-data source's field offsets come from that build.
+(`DuStatusMenu::UavSwitchDataSource`, `libew_gls.so`), and its radio group skips a row whose item
+is NULL. The mod leaves the table, the row count and the radio mark alone and wraps one exported
+function, the row's item (`DuStatusMenuUavSwitchItemMenuDataSource_At`): for a hidden row it
+returns NULL ([view.h](view.h)). It only removes rows, so rows other mods add to the list (the
+`analog` mod's ANALOG) stay. Firmware 01.00.1600 only: the data source's field offsets come from
+that build.
 
-Checked on the goggles ([docs/safety.md](../../docs/safety.md)).
+The earlier version, which renumbered the rows, was checked on the goggles; this one is not yet
+([docs/safety.md](../../docs/safety.md)).

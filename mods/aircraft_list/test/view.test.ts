@@ -1,5 +1,6 @@
-// The aircraft list's view (view.h): which rows of DJI's table it shows and how rows map back
-// to table indices, and that mod.json has one setting per type, in the table's order.
+// The aircraft list's view (view.h): which rows of DJI's list it leaves out (only hidden types of
+// DJI's own table, never another mod's rows), and that mod.json has one setting per type, in the
+// table's order.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFileSync, rmSync } from "node:fs";
@@ -29,8 +30,10 @@ const manifest = validateManifest(JSON.parse(readFileSync(resolve(HERE, "../mod.
 const LUT = "152,159,182,158,289,124,140,141,120,126";
 const types = () => run(["types"])[0].map(Number);
 const bit = (type: number) => 1 << types().indexOf(type);
-const rows = (selected: number, hide: number, lut = LUT) => run(["rows", lut, String(selected), String(hide)])[0]?.[0] ?? "";
-const rowOf = (selected: number, hide: number, idx: number) => Number(run(["rowof", LUT, String(selected), String(hide), String(idx)])[0][0]);
+/** the indices of rows 0..count-1 that stay in the list; the default count is the table's length */
+const shown = (selected: number, hide: number, lut = LUT, count = lut.split(",").length) =>
+  run(["shown", lut, String(selected), String(hide), String(count)])[0]?.[0] ?? "";
+const ALL = () => (1 << types().length) - 1;
 
 test("mod.json has a show_<type> switch per type, in the table's order, all on by default", () => {
   assert.deepEqual(Object.keys(manifest.config!), types().map((t) => `show_${t}`));
@@ -43,29 +46,26 @@ test("mod.json has a show_<type> switch per type, in the table's order, all on b
 });
 
 test("nothing hidden shows the whole table", () => {
-  assert.equal(rows(7, 0), "0 1 2 3 4 5 6 7 8 9");
+  assert.equal(shown(7, 0), "0 1 2 3 4 5 6 7 8 9");
 });
 
-test("hidden types drop out, the order stays", () => {
-  assert.equal(rows(-1, bit(159) | bit(289) | bit(120)), "0 2 3 5 6 7 9");
+test("hidden types drop out, the others keep their table indices", () => {
+  assert.equal(shown(-1, bit(159) | bit(289) | bit(120)), "0 2 3 5 6 7 9");
 });
 
 test("the selected aircraft stays listed when hidden", () => {
-  assert.equal(rows(7, bit(141) | bit(140)), "0 1 2 3 4 5 7 8 9");
-  assert.equal(rowOf(7, bit(141) | bit(140), 7), 6);
+  assert.equal(shown(7, bit(141) | bit(140)), "0 1 2 3 4 5 7 8 9");
 });
 
-test("rows map back to table indices; a hidden index has no row", () => {
-  const hide = bit(152) | bit(182);
-  assert.equal(rowOf(-1, hide, 1), 0);
-  assert.equal(rowOf(-1, hide, 3), 1);
-  assert.equal(rowOf(-1, hide, 0), -1);
-});
-
-test("everything hidden and nothing selected leaves an empty list", () => {
-  assert.equal(rows(-1, (1 << types().length) - 1), "");
+test("everything hidden and nothing selected leaves no row of DJI's", () => {
+  assert.equal(shown(-1, ALL()), "");
 });
 
 test("a type the mod doesn't know is always shown", () => {
-  assert.equal(rows(-1, (1 << types().length) - 1, "152,999,126"), "1");
+  assert.equal(shown(-1, ALL(), "152,999,126"), "1");
+});
+
+test("rows past the table (another mod's, like analog's ANALOG) are never left out", () => {
+  assert.equal(shown(-1, ALL(), LUT, 11), "10");
+  assert.equal(shown(-1, bit(152), "152,126", 4), "1 2 3");
 });
