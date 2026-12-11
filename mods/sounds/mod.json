@@ -16,11 +16,11 @@
   "config": {
     "sound": {
       "type": "enum",
-      "label": "Button click style",
+      "label": "Melody / Mute",
       "default": "Wood",
       "options": ["Original", "Soft click", "Chime", "Bubble", "Wood", "Tick", "Off"],
       "live": true,
-      "help": "How the clicks for move, select and back and the connected chime sound. Off silences them, and with Apply to all sounds on every other sound too, warnings included."
+      "help": "The melody of the move, select and back clicks and the connected chime. Off mutes them, and with Apply to all sounds on every other sound too, warnings included."
     },
     "volume": {
       "type": "int",
@@ -38,7 +38,7 @@
       "label": "Apply to all sounds",
       "default": true,
       "live": true,
-      "help": "On: the volume and the Off style also cover warnings, recording and every other buzzer sound. Off: those keep the stock volume and always sound."
+      "help": "On: the volume and Mute (Off) also cover warnings, recording and every other buzzer sound. Off: those keep the stock volume and always sound."
     }
   }
 }

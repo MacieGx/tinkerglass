@@ -1,7 +1,7 @@
 # Sounds (`sounds`)
 
 Choose how the goggles' button clicks sound and how loud the buzzer is: More → Tinkerglass →
-Settings → Sounds. Settings: **Button click style**, **Buzzer volume** and **Apply to all sounds**.
+Settings → Sounds. Settings: **Melody / Mute**, **Buzzer volume** and **Apply to all sounds**.
 
 | Choice | Move | Select | Back |
 |---|---|---|---|
