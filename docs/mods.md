@@ -240,9 +240,11 @@ only it touches) go in `contract.json` next to `mod.json`, as blocks of named va
 `#define TG_<BLOCK>_<KEY>` per value (an array also gets `_COUNT`), and adds `gen/` to the include
 path of the mod's preload and programs; `#include "tg_<id>_contract.h"`. A name the platform header
 already defines is an error, so a mod cannot shadow a platform value. Commit the generated header
-(CI checks it is current); a build includes beta mods by default and leaves out alpha mods unless
-given `--experimental` or `--only=<id>`. TypeScript imports the JSON. Keys starting with `$` are comments, and a
-string is printable ASCII. Another mod's values are not yours to include: a mod that talks
+(CI checks it is current); a build includes beta mods by default and omits alpha mods unless
+given `--experimental` or `--only=<id>`. The build's dependency closure can still include an alpha
+mod required by an included mod ([`modsForBuild`](../host/cli/src/build.ts)). TypeScript imports
+the JSON. Keys starting with `$` are comments, and a string is printable ASCII. Another mod's
+values are not yours to include: a mod that talks
 to another copies the few values of that interface into its own contract and pins the other mod's
 version in `requires`.
 
