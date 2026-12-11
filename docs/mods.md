@@ -13,8 +13,8 @@ several of these.
 |---|---|---|
 | Code inside the stock UI | `build.preload` | a library preloaded into `dji_glasses` (hooks, looks, services) |
 | Programs | `build.bins` | `mods/<id>/bin/<name>`, own processes |
-| Menu entries | `menu` | entries in the Tinkerglass console's Apps that start a program |
-| Settings | `config` | shown on the goggles by the Tinkerglass console; stored in `config/<id>.conf` |
+| Menu entries | `menu` | entries in the tinkerglass console's Apps that start a program |
+| Settings | `config` | shown on the goggles by the tinkerglass console; stored in `config/<id>.conf` |
 | Home | `home` | a row, card, pills, footer line and logs on the console's Home ([Home](#home)) |
 | User data | `data` | upload slots in the app; stored in `data/<id>/` |
 | Files | `assets` | installed next to the code |
@@ -205,8 +205,8 @@ token-enabled proxy on a trusted network; do not expose it publicly if private r
   interface as a byte stream, one program at a time: `device/lib/usbvideo/tg_usbvideo.h`).
   `use` is for programs (`build.bins`); a preload cannot have it.
 - `data` slots appear as uploads in the app and land in `/data/tinkerglass/data/<id>/<file>`.
-- The More menu shows only the core entries (Tinkerglass, and entries a preload adds with the
-  menu service); the mods' `menu` entries are in the Tinkerglass console's Apps category, by
+- The More menu shows only the core entries (tinkerglass, and entries a preload adds with the
+  menu service); the mods' `menu` entries are in the tinkerglass console's Apps category, by
   `priority` (lower = higher up). `kind` says how:
   `app` (default) is a row with `›` that starts the program and closes the console (the program
   shows its own screen); `toggle` is a switch that starts the program and stays, on while the pid
@@ -250,7 +250,7 @@ version in `requires`.
 
 ## Home
 
-The Tinkerglass console (core.settings) opens from More → Tinkerglass or with the joystick pushed
+The tinkerglass console (core.settings) opens from More → tinkerglass or with the joystick pushed
 left on the home screen (with nothing of DJI's open; core.display's `console_key` setting turns
 that off), on the category rail: Home on first use, the last category thereafter. Home is read-only: status cards, rows from mods that declare `home`, devices
 and viewers when present, and recent errors. OK on an error opens its line in Logs. Switches

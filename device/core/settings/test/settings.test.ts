@@ -311,7 +311,7 @@ test("a setting shows only while its when holds, as edited on the page; the focu
 test("System: every action says what it does, and every row is red", () => {
   const r = root();
   assert.deepEqual(last(r, SYSTEM).items.map((i) => i.label),
-    ["Reboot goggles", "Stop Tinkerglass until reboot", "Turn off Tinkerglass permanently"]);
+    ["Reboot goggles", "Stop tinkerglass until reboot", "Turn off tinkerglass permanently"]);
   const dir = mkdtempSync(join(TMP, "frames-"));
   run(r, SYSTEM, join(dir, "f-%02d.ppm"));
   // row 0 has the focus; rows 1 and 2 are the ones that were not red

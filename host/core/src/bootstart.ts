@@ -73,13 +73,13 @@ export function lastBoot(s: TgdStatus | null): { at: Date | null; text: string; 
   const m = /^(\d{4}-\d\d-\d\dT\S+)\s+(.*)$/.exec(raw);
   const at = m ? new Date(m[1]) : null, what = m ? m[2] : raw;
   const map: [RegExp, string, "ok" | "warn" | "bad" | "idle"][] = [
-    [/^ok\b/, "started fine", "ok"],
-    [/^bypassed/, "skipped: BACK at power-on", "idle"],
-    [/^skipped: firmware build changed/, "skipped: the firmware changed", "warn"],
-    [/^skipped: /, what, "idle"],
-    [/^paused/, "paused after starts that went wrong", "bad"],
-    [/^failed: boot start paused/, "failed, boot start paused", "bad"],
-    [/^failed/, what, "bad"],
+    [/^ok\b/, "Started fine", "ok"],
+    [/^bypassed/, "Skipped: BACK at power-on", "idle"],
+    [/^skipped: firmware build changed/, "Skipped: the firmware changed", "warn"],
+    [/^skipped: /, "S" + what.slice(1), "idle"],
+    [/^paused/, "Paused after starts that went wrong", "bad"],
+    [/^failed: boot start paused/, "Failed, boot start paused", "bad"],
+    [/^failed/, "F" + what.slice(1), "bad"],
   ];
   for (const [re, text, tone] of map) if (re.test(what)) return { at: at && !Number.isNaN(at.getTime()) ? at : null, text, tone };
   return { at, text: what, tone: "idle" };

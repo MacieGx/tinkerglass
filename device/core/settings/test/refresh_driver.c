@@ -7,7 +7,7 @@
 int main(int argc, char **argv) {
     if (argc != 2) return 1;
     snprintf(g_sources[0].path, sizeof g_sources[0].path, "%s", argv[1]);
-    g_sources[0].label = "Tinkerglass";
+    g_sources[0].label = "tinkerglass";
     g_nsources = 1;
     console_t c = { .content = 1, .tab = TAB_LOGS, .page = -1 };
     frame_t f = {0};
