@@ -917,12 +917,12 @@ static void render(tg_ui *ui, console_t *c, frame_t *f) {
                                                          .dot = TONE_DOT[h->live ? h->st.tone : TG_TONE_GREY] };
     }
     tg_ui_head head = { .title = tabs[c->tab].label, .note = c->note, .note_failed = c->failed };
-    const char *hint = "Back  categories";
+    const char *hint = "BACK  categories";
     if (c->page >= 0) {
         modset_t *m = &g_mods[c->page];
         build_page(f, m);
         head.title = m->name;
-        hint = mod_changes(m) ? "Back  apply & leave" : "Back  settings";
+        hint = mod_changes(m) ? "BACK  apply & leave" : "BACK  settings";
     } else switch (c->tab) {
     case TAB_HOME:
         build_home(f);

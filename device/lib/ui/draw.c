@@ -723,15 +723,84 @@ static const char *pane_keys(const tg_ui_item *it) {
     switch (it->kind) {
     case TG_ITEM_SUBMENU: return "OK  open";
     case TG_ITEM_TOGGLE: return "OK  switch";
-    case TG_ITEM_CHOICE: return "‹ ›  change";
-    case TG_ITEM_PICKER: return "‹ ›  change   ·   OK  list";
-    case TG_ITEM_SLIDER: return "‹ ›  adjust   ·   OK  step";
+    case TG_ITEM_CHOICE: return "LEFT RIGHT  change";
+    case TG_ITEM_PICKER: return "LEFT RIGHT  change   ·   OK  list";
+    case TG_ITEM_SLIDER: return "LEFT RIGHT  adjust   ·   OK  step";
     case TG_ITEM_ACTION: return "OK  run";
     case TG_ITEM_BAR: return "OK  apply";
     case TG_ITEM_ALERT: return "OK  open";
-    case TG_ITEM_LOG: return "OK  show the line   ·   UP/DOWN  scroll";
-    case TG_ITEM_FILTER: return "OK  list   ·   ‹ ›  filters   ·   DOWN  lines";
+    case TG_ITEM_LOG: return "OK  show the line   ·   UP DOWN  scroll";
+    case TG_ITEM_FILTER: return "OK  list   ·   LEFT RIGHT  filters   ·   DOWN  lines";
     default: return NULL;
+    }
+}
+
+/* Keycaps use drawn arrows because the font atlases do not contain arrow glyphs. */
+static int hint_key(tg_ui *ui, int x, int y, const char *name, int dir) {
+    int h = 30, w = dir ? 30 : tg_ui_text_width(ui, TG_FONT_SMALL, name) + 12;
+    tg_ui_rect(ui, x, y, w, h, 5, C_PANE_CHIP);
+    tg_ui_outline(ui, x, y, w, h, 5, 1, C_MUTED);
+    if (dir) {
+        int cx = x + w / 2, cy = y + h / 2;
+        if (dir == TG_UI_UP || dir == TG_UI_DOWN) {
+            tg_ui_rect(ui, cx - 1, cy - 7, 2, 14, 0, C_TEXT);
+            for (int i = 0; i < 6; i++)
+                tg_ui_rect(ui, cx - i - 1, cy + (dir == TG_UI_UP ? i - 7 : 6 - i), 2 * i + 2, 2, 0, C_TEXT);
+        } else {
+            tg_ui_rect(ui, cx - 7, cy - 1, 14, 2, 0, C_TEXT);
+            for (int i = 0; i < 6; i++)
+                tg_ui_rect(ui, cx + (dir == TG_UI_LEFT ? i - 7 : 6 - i), cy - i - 1, 2, 2 * i + 2, 0, C_TEXT);
+        }
+    } else {
+        tg_ui_text(ui, TG_FONT_SMALL, x + 6, y + (h - tg_ui_line_height(ui, TG_FONT_SMALL)) / 2, name, C_TEXT);
+    }
+    return w;
+}
+
+static void hint_line(tg_ui *ui, int x, int y, int width, const char *line) {
+    int end = x + width;
+    const char *p = line;
+    while (p && *p && x < end) {
+        const char *sep = strstr(p, "   ·   ");
+        int len = sep ? (int)(sep - p) : (int)strlen(p);
+        char part[256];
+        if (len >= (int)sizeof part) len = sizeof part - 1;
+        memcpy(part, p, (size_t)len);
+        part[len] = 0;
+        char *label = part;
+        int dirs[4], ndirs = 0;
+        const char *key = NULL;
+        static const struct { const char *name; int dir; } directions[] = {
+            { "UP", TG_UI_UP }, { "DOWN", TG_UI_DOWN }, { "LEFT", TG_UI_LEFT }, { "RIGHT", TG_UI_RIGHT }
+        };
+        while (ndirs < 4) {
+            size_t i;
+            for (i = 0; i < sizeof directions / sizeof directions[0]; i++) {
+                size_t n = strlen(directions[i].name);
+                if (!strncmp(label, directions[i].name, n) && (label[n] == ' ' || !label[n])) {
+                    dirs[ndirs++] = directions[i].dir;
+                    label += n;
+                    break;
+                }
+            }
+            if (i == sizeof directions / sizeof directions[0] || label[0] != ' ' || label[1] == ' ') break;
+            label++;
+        }
+        if (!ndirs && !strncmp(part, "OK", 2) && (part[2] == ' ' || !part[2])) { key = "OK"; label += 2; }
+        else if (!ndirs && !strncmp(part, "BACK", 4) && (part[4] == ' ' || !part[4])) { key = "BACK"; label += 4; }
+        while (*label == ' ') label++;
+        if ((ndirs || key) && *label >= 'a' && *label <= 'z') *label -= 'a' - 'A';
+        int kw = ndirs ? ndirs * 30 + (ndirs - 1) * 3 : key ? tg_ui_text_width(ui, TG_FONT_SMALL, key) + 12 : 0;
+        if (x + kw > end) break;
+        for (int i = 0; i < ndirs; i++) x += hint_key(ui, x, y + 3, NULL, dirs[i]) + (i + 1 < ndirs ? 3 : 0);
+        if (key) x += hint_key(ui, x, y + 3, key, 0);
+        if (kw && *label) x += 7;
+        if (*label && x < end) {
+            text_fit(ui, TG_FONT_SMALL, x, y, label, end - x, C_MUTED);
+            x += tg_ui_text_width(ui, TG_FONT_SMALL, label);
+        }
+        x += 18;
+        p = sep ? sep + strlen("   ·   ") : NULL;
     }
 }
 
@@ -865,7 +934,7 @@ void tg_ui_pane(tg_ui *ui, const tg_ui_screen *s) {
     char line[400];
     if (s->focus == 0) {
         int enter = tg_ui_move(s->items, s->n, 0, 0) >= 0;
-        snprintf(line, sizeof line, "UP/DOWN  categories   ·   %sBack  close", enter ? "OK  open   ·   " : "");
+        snprintf(line, sizeof line, "UP DOWN  categories   ·   %sBACK  close", enter ? "OK  open   ·   " : "");
     } else {
         const char *k = sel >= 0 && sel < s->n ? pane_keys(&s->items[sel]) : NULL;
         if (k && s->hint && *s->hint) snprintf(line, sizeof line, "%s   ·   %s", k, s->hint);
@@ -873,7 +942,7 @@ void tg_ui_pane(tg_ui *ui, const tg_ui_screen *s) {
     }
     int morew = more ? tg_ui_text_width(ui, TG_FONT_SMALL, "···  more") : 0;
     if (more) tg_ui_text(ui, TG_FONT_SMALL, px + pw - morew, hints_y, "···  more", C_ACCENT);
-    text_fit(ui, TG_FONT_SMALL, px, hints_y, line, pw - (morew ? morew + 18 : 0), C_MUTED);
+    hint_line(ui, px, hints_y, pw - (morew ? morew + 18 : 0), line);
 }
 
 /* ---- the overlays ------------------------------------------------------- */
@@ -936,8 +1005,7 @@ int tg_ui_dialog(tg_ui *ui, const char *title, const char *text, const char *ok,
             for (int i = 0; i < nl; i++) tg_ui_text(ui, TG_FONT_BODY, x + 40, y + 92 + i * 48, lines[i], C_MUTED);
         }
         int bw = (w - 3 * 28) / 2, by = y + h - 40 - 84, bh = 84;
-        int hw = tg_ui_text_width(ui, TG_FONT_SMALL, "‹ ›  choose   ·   OK  run   ·   Back  cancel");
-        tg_ui_text(ui, TG_FONT_SMALL, x + (w - hw) / 2, by - 40, "‹ ›  choose   ·   OK  run   ·   Back  cancel", C_MUTED);
+        hint_line(ui, x + 40, by - 40, w - 80, "LEFT RIGHT  choose   ·   OK  run   ·   BACK  cancel");
         int bxx[2] = { x + 28, x + 28 + bw + 28 };
         const char *labels[2] = { ok, alt ? alt : "Cancel" };
         for (int i = 0; i < 2; i++) {
@@ -1047,10 +1115,10 @@ int tg_ui_detail(tg_ui *ui, const char *title, const char *text, int level) {
             tg_ui_text(ui, TG_FONT_MONO, x + pad, top + i * lh, buf, 0xffc9d4d5u);
         }
         char hint[96];
-        if (n > vis) snprintf(hint, sizeof hint, "UP/DOWN  scroll   ·   OK  close   ·   %d-%d of %d", first + 1,
+        if (n > vis) snprintf(hint, sizeof hint, "UP DOWN  scroll   ·   OK  close   ·   %d-%d of %d", first + 1,
                               first + vis < n ? first + vis : n, n);
         else snprintf(hint, sizeof hint, "OK  close");
-        tg_ui_text(ui, TG_FONT_SMALL, x + pad, hint_y, hint, C_MUTED);
+        hint_line(ui, x + pad, hint_y, w - 2 * pad, hint);
         ui_state_detail(ui, title, text, first, n);
         tg_ui_present(ui);
         int k = tg_ui_key(ui, -1);
@@ -1103,8 +1171,7 @@ int tg_ui_dropdown(tg_ui *ui, const char *title, const char *const *options, int
                      i == current ? C_ACCENT : C_TEXT);
             if (i == current) dot(ui, x + w - 40, oy + (rowh - 6 - 14) / 2, C_ACCENT);
         }
-        int hw = tg_ui_text_width(ui, TG_FONT_SMALL, "UP/DOWN  choose   ·   OK  pick   ·   Back");
-        tg_ui_text(ui, TG_FONT_SMALL, x + (w - hw) / 2, y + h - 42, "UP/DOWN  choose   ·   OK  pick   ·   Back", C_MUTED);
+        hint_line(ui, x + 22, y + h - 42, w - 44, "UP DOWN  choose   ·   OK  pick   ·   BACK");
         ui_state_dropdown(ui, title, options, n, current, sel);
         tg_ui_present(ui);
         int k = tg_ui_key(ui, -1);

@@ -688,6 +688,21 @@ const lastFrame = (dir: string, prefix: string) => {
   return join(dir, names[names.length - 1]);
 };
 
+test("navigation hints render keycaps on the rail, settings page and dropdown", () => {
+  const dir = mkdtempSync(join(TMP, "hints-"));
+  const picker = validateManifest({
+    ...background, config: { picture: { type: "enum", label: "Picture", default: "a", options: ["a", "b", "c", "d", "e", "f", "g"] } },
+  });
+  run(root(undefined, bundle(picker)), `${RAIL},OK,OK,BACK,BACK,BACK,BACK`, join(dir, "f-%02d.ppm"));
+  const chip = [0x1c, 0x2d, 0x30];
+  assert.ok(count(join(dir, "f-01.ppm"), 690, 947, 800, 984, chip) > 500, "rail arrow keycaps");
+  assert.ok(count(join(dir, "f-05.ppm"), 690, 947, 800, 984, chip) > 500, "settings arrow keycaps");
+  assert.ok(count(join(dir, "f-06.ppm"), 1056, 851, 1119, 881, chip) > 500, "dropdown arrow keycaps");
+  const muted = [0xa3, 0xb5, 0xb7];
+  assert.ok(count(join(dir, "f-01.ppm"), 760, 955, 778, 959, muted) > 0, "Categories begins with a capital");
+  assert.ok(count(join(dir, "f-05.ppm"), 760, 955, 778, 959, muted) > 0, "Change begins with a capital");
+});
+
 test("the rail's mark is the SVG's: two lenses, the front one with a dot, a teal to blue gradient, the back one faded", () => {
   const dir = mkdtempSync(join(TMP, "frames-"));
   run(root(), "", join(dir, "f-%02d.ppm"));
