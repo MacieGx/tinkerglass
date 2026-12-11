@@ -31,9 +31,9 @@ const LUT = "152,159,182,158,289,124,140,141,120,126";
 const types = () => run(["types"])[0].map(Number);
 const bit = (type: number) => 1 << types().indexOf(type);
 /** the indices of rows 0..count-1 that stay in the list; marked: the row the radio mark is on;
- * the default count is the table's length */
-const shown = (marked: number, hide: number, lut = LUT, count = lut.split(",").length) =>
-  run(["shown", lut, String(marked), String(hide), String(count)])[0]?.[0] ?? "";
+ * selected: DJI's selected index; the default count is the table's length */
+const shown = (marked: number, hide: number, lut = LUT, count = lut.split(",").length, selected = -1) =>
+  run(["shown", lut, String(marked), String(selected), String(hide), String(count)])[0]?.[0] ?? "";
 const ALL = () => (1 << types().length) - 1;
 
 test("mod.json has a show_<type> switch per type, in the table's order, all on by default", () => {
@@ -62,8 +62,21 @@ test("a mark outside the table (analog's ANALOG at the table's length) keeps no 
   assert.equal(shown(10, bit(126) | bit(141), LUT, 11), "0 1 2 3 4 5 6 8 10");
 });
 
-test("everything hidden and nothing marked leaves no row of DJI's", () => {
-  assert.equal(shown(-1, ALL()), "");
+test("everything hidden, the mark inside the table: only the marked row stays", () => {
+  assert.equal(shown(7, ALL(), LUT, 10, 3), "7");
+});
+
+test("everything hidden, the mark on ANALOG: DJI's selected row stays, so the list keeps a tile", () => {
+  assert.equal(shown(10, ALL(), LUT, 11, 9), "9 10");
+});
+
+test("everything hidden, neither mark nor selection in the table: row 0 stays", () => {
+  assert.equal(shown(-1, ALL()), "0");
+  assert.equal(shown(10, ALL(), LUT, 11, 10), "0 10");
+});
+
+test("a row left visible: the selected row is not kept as well", () => {
+  assert.equal(shown(10, ALL() & ~bit(140), LUT, 11, 9), "6 10");
 });
 
 test("a type the mod doesn't know is always shown", () => {
@@ -71,6 +84,6 @@ test("a type the mod doesn't know is always shown", () => {
 });
 
 test("rows past the table (another mod's, like analog's ANALOG) are never left out", () => {
-  assert.equal(shown(-1, ALL(), LUT, 11), "10");
+  assert.equal(shown(-1, ALL() & ~bit(152), LUT, 11), "0 10");
   assert.equal(shown(-1, bit(152), "152,126", 4), "1 2 3");
 });

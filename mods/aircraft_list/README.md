@@ -11,7 +11,8 @@ change applies the next time the list opens.
 Only the list changes. The goggles still pair with every aircraft and still accept a switch
 from the remote controller, and the row the list marks as selected stays even when its switch is
 off, so the list always shows what the goggles are set to. While the `analog` mod is on, ANALOG
-is the marked row, so a hidden aircraft is hidden then too.
+is the marked row, so a hidden aircraft is hidden then too, but the list never drops to no
+aircraft at all: with every aircraft hidden, the selected one stays.
 
 | Setting | Row in DJI's list | DJI's product type |
 |---|---|---|

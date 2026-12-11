@@ -8,7 +8,8 @@
  * hidden row. Size, the table and the radio mark (OnGet/OnSetToSetUavType) are not wrapped, so an
  * aircraft that pairs or is switched to from the remote controller is still accepted, and rows
  * another mod adds stay visible. The row the radio mark is on stays listed even when hidden; while
- * analog is on the mark is on ANALOG, so a hidden aircraft is then hidden too.
+ * analog is on the mark is on ANALOG, so a hidden aircraft is then hidden too, but the list never
+ * drops to no aircraft at all (view.h).
  *
  * Checked on the goggles: the radio group gives each tile the index it asked At for, skipped rows
  * counted, so the radio mark's getter and setter keep seeing table indices and nothing needs
@@ -61,7 +62,8 @@ static int marked_row(const char *ds) {
 static int row_hidden(int row) {
     const char *p = g_auto(g_ds_ref, g_ds_vmt);
     return p && al_row_hidden((const int *)(p + DS_TABLE), *(const int *)(p + DS_LENGTH),
-                              marked_row(p), __atomic_load_n(&g_hide, __ATOMIC_RELAXED), row);
+                              marked_row(p), *(const int *)(p + DS_SELECTED),
+                              __atomic_load_n(&g_hide, __ATOMIC_RELAXED), row);
 }
 
 __attribute__((visibility("default")))

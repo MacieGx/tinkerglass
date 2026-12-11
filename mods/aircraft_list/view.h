@@ -4,7 +4,9 @@
  * DJI's list is a table of product types (DuStatusMenu::UavSwitchDataSource, filled once at UI
  * start from the registered aircraft). The mod leaves that table alone and only removes rows: a
  * row whose type is hidden, unless the radio mark is on it, so the mark always has a row to sit
- * on. Every other row stays, rows another mod adds past the table included.
+ * on, and the list never drops to no aircraft at all: with every row hidden and the mark off the
+ * table (on analog's ANALOG), DJI's selected row stays, so analog still has a tile to copy. Every
+ * other row stays, rows another mod adds past the table included.
  *
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
@@ -25,12 +27,17 @@ static inline int al_hidden(int type, unsigned hide) {
     return 0;
 }
 
-/* 1 if table index row of lut[n] is left out. selected: the index the radio mark is on (kept
- * even when hidden); outside the table (-1, analog's ANALOG at n) keeps none. A row outside the table is not DJI's and is never left out. */
-static inline int al_row_hidden(const int *lut, int n, int selected, unsigned hide, int row) {
+/* 1 if table index row of lut[n] is left out. marked: the index the radio mark is on (kept even
+ * when hidden; outside the table, -1 or analog's ANALOG at n, keeps none). selected: DJI's
+ * selected index, kept only when no row of the table would be left (row 0 if it is outside the
+ * table). A row outside the table is not DJI's and is never left out. */
+static inline int al_row_hidden(const int *lut, int n, int marked, int selected, unsigned hide, int row) {
     if (n > AL_LUT_MAX) n = AL_LUT_MAX;
-    if (row < 0 || row >= n || row == selected) return 0;
-    return al_hidden(lut[row], hide);
+    if (row < 0 || row >= n || row == marked || !al_hidden(lut[row], hide)) return 0;
+    if (marked >= 0 && marked < n) return 1;
+    for (int r = 0; r < n; r++)
+        if (!al_hidden(lut[r], hide)) return 1;
+    return row != (selected >= 0 && selected < n ? selected : 0);
 }
 
 #endif
