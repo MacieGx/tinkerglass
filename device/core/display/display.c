@@ -40,6 +40,8 @@
  *    image's bitmap on the UI thread, and only that part is redrawn.
  *    The GUI stays visible around it; the buttons are kept from
  *    the UI as with the GUI-hide lease. The view goes when the lock does.
+ *  - DJI's double tap (doubletap.h): with the double_tap setting off, a tap
+ *    no longer opens Real View; one that closes it still does.
  *
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
@@ -69,6 +71,7 @@
 #include "keyfilter.h"
 #include "bgsupp.h"
 #include "badge.h"
+#include "doubletap.h"
 
 TG_MOD("core.display");
 
@@ -560,9 +563,51 @@ static void badge_load(void) {
     TG_LOG(H, TG_INFO, "status badge: pills from %d mod%s", g_nbsrc, g_nbsrc == 1 ? "" : "s");
 }
 
+/* ---- DJI's double tap (doubletap.h) ------------------------------------- */
+
+typedef long (*member_fn)(void *self);
+static member_fn g_real_vst_toggle, g_real_vlv_toggle;
+static void *(*g_vst_instance)(void);
+static int (*g_vst_state)(void *);
+static volatile int g_tap_allowed = 1;   /* setting double_tap */
+
+/* DJI's own toggles decide open or close by this state, the virtual liveview's too. */
+static int realview_open(void) {
+    void *v = g_vst_instance && g_vst_state ? g_vst_instance() : NULL;
+    return v && (g_vst_state(v) & 1);
+}
+
+static int tap_passes(void) {
+    if (dt_passes(__atomic_load_n(&g_tap_allowed, __ATOMIC_RELAXED), realview_open())) return 1;
+    TG_LOG(H, TG_INFO, "double tap ignored (Real View is closed)");
+    return 0;
+}
+
+static long tap_vst(void *self) { return tap_passes() ? g_real_vst_toggle(self) : 0; }
+static long tap_vlv(void *self) { return tap_passes() ? g_real_vlv_toggle(self) : 0; }
+
+static void tap_hook(void) {
+    g_vst_instance = (void *(*)(void))dlsym(RTLD_DEFAULT, DT_SYM_VST_INSTANCE);
+    g_vst_state = (int (*)(void *))dlsym(RTLD_DEFAULT, DT_SYM_VST_STATE);
+    dt_slot slots[] = {
+        { DT_SYM_VST_TOGGLE, (void *)tap_vst, (void **)&g_real_vst_toggle },
+        { DT_SYM_VLV_TOGGLE, (void *)tap_vlv, (void **)&g_real_vlv_toggle },
+    };
+    dt_patch p = { DT_APP_UTIL, slots, 2, 0 };
+    if (!g_vst_instance || !g_vst_state) TG_LOG(H, TG_WARN, "double tap: VstManager not found; setting has no effect");
+    else dl_iterate_phdr(dt_patch_cb, &p);
+    if (p.patched != 2) TG_LOG(H, TG_WARN, "double tap: %d of 2 hooks in %s", p.patched, DT_APP_UTIL);
+}
+
 __attribute__((visibility("default"))) void tg_mod_changed(int what) {
-    if (!(what & TG_CHANGED_CONFIG) || !g_nbsrc) return;
+    if (!(what & TG_CHANGED_CONFIG)) return;
     char value[16];
+    int allowed = H->cfg_get(NULL, "double_tap", value, sizeof value) < 0 ||
+                  (strcmp(value, "0") && strcmp(value, "false") && strcmp(value, "off"));
+    if (allowed != g_tap_allowed)   /* one writer: init, then the loader's change thread */
+        TG_LOG(H, TG_INFO, "double tap %s Real View", allowed ? "opens" : "no longer opens");
+    __atomic_store_n(&g_tap_allowed, allowed, __ATOMIC_RELAXED);
+    if (!g_nbsrc) return;
     badge_show mode = badge_show_of(H->cfg_get(NULL, "status_icons", value, sizeof value) >= 0 ? value : NULL);
     __atomic_store_n(&g_badge_mode, mode, __ATOMIC_RELAXED);
 }
@@ -1045,6 +1090,7 @@ int tg_mod_init(const tg_host *host) {
     snprintf(g_pop_lock, sizeof g_pop_lock, "%s/%s", run, strchr(TG_FILE_POPUP_LOCK, '/') + 1);
     badge_load();
     tg_mod_changed(TG_CHANGED_CONFIG);
+    tap_hook();
 
     push_frame_fn real = (push_frame_fn)dlsym(RTLD_NEXT, "duss_hal_display_push_frame");
     if (!real) {

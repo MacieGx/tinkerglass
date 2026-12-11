@@ -28,6 +28,7 @@ manifest's `sdk` and `requires` ([docs/mods.md](docs/mods.md)). Newest first.
 ### core.display 1.1.0
 
 - Status pills next to DJI's readouts, from `home.pills`, and the `status_icons` setting.
+- The `double_tap` setting: off, DJI's double tap no longer opens Real View (it still closes it).
 
 ### core.link 1.1.1
 
