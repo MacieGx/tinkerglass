@@ -15,9 +15,9 @@
  *
  * Launch requests (tg_request.h, contract files.launch): a line "<entry id or mod id> [extra
  * args...]" starts that entry's app as a tap does (same environment, same SELinux domain as the
- * UI; TG_LAUNCHED_BY=request unless the console wrote it), with the extra args after the entry's
- * own. The console, tgd, core.link and `tg dev open` use them instead of starting apps from the
- * ADB shell, whose domain and environment differ.
+ * UI; TG_LAUNCHED_BY=request unless the console or core.display's console key wrote it), with the
+ * extra args after the entry's own. The console, core.display, tgd, core.link and `tg dev open`
+ * use them instead of starting apps from the ADB shell, whose domain and environment differ.
  *
  * Order: our entries first (by priority), then DJI's own: the stock Reload runs on data that
  * reports no items, then we add ours and the stock items in that order.
@@ -284,15 +284,17 @@ static void launch_request(char *line, const char *by) {
     launch(&c, by);
 }
 
-/* The console's Apps rows are the goggles' own menu for the mods (the More menu has only the core entries), so its
- * requests start an app as a tap does; every other writer (the PC through core.link or ADB, tgd) is a request. */
+/* The console's Apps rows are the goggles' own menu for the mods (the More menu has only the core entries), and
+ * core.display writes for the console key, so their requests start an app as a tap does; every other writer (the
+ * PC through core.link or ADB, tgd) is a request. */
 static void take_requests(void) {
-    char paths[TG_REQUEST_MAX][TG_REQUEST_PATH], console[sizeof g_launch + 16];
+    char paths[TG_REQUEST_MAX][TG_REQUEST_PATH], console[sizeof g_launch + 16], key[sizeof g_launch + 16];
     snprintf(console, sizeof console, "%ssettings-", g_launch);
+    snprintf(key, sizeof key, "%sdisplay-", g_launch);
     int n = tg_request_list(g_launch, paths, TG_REQUEST_MAX);
     for (int i = 0; i < n; i++) {
         char line[512];
-        const char *by = strncmp(paths[i], console, strlen(console)) ? "request" : "menu";
+        const char *by = strncmp(paths[i], console, strlen(console)) && strncmp(paths[i], key, strlen(key)) ? "request" : "menu";
         if (tg_request_take(paths[i], line, sizeof line) > 0) launch_request(line, by);
     }
 }
