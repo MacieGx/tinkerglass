@@ -6,10 +6,11 @@ import { copyFileSync, existsSync, globSync, mkdirSync, readdirSync, readFileSyn
 import { homedir } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
 import { BUNDLE_SCHEMA, sha256Hex, writeBundle, type BundleMeta, type BundleMod, type FileEntry, type Label } from "../../core/src/bundle.ts";
-import { dirName, isCore, isExperimental, modRoot, preloadPath, requiredIds, validateManifest, type BuildUnit, type Manifest } from "../../core/src/mod/manifest.ts";
+import { dirName, isAlpha, isCore, modRoot, preloadPath, requiredIds, validateManifest, type BuildUnit, type Manifest } from "../../core/src/mod/manifest.ts";
 import device from "../../../contract/device.json" with { type: "json" };
-import { gen } from "./gen.ts";
+import { gen, genMod, MOD_CONTRACT } from "./gen.ts";
 import { checkModProtos, protoStatus } from "./genproto.ts";
+import { allSettledOrThrow, exec, ObjCache, toolchainId } from "./objcache.ts";
 
 const API = 28;
 const ALLOWED_NEEDED = new Set(["libc.so", "libdl.so", "libm.so", "liblog.so"]);
@@ -67,10 +68,12 @@ function toolchain(ndk: string) {
   const bin = join(ndk, "toolchains/llvm/prebuilt", host, "bin");
   const exe = process.platform === "win32" ? ".exe" : "";
   return { cc: join(bin, `clang${exe}`), target: `--target=aarch64-linux-android${API}`,
-    strip: join(bin, `llvm-strip${exe}`), readelf: join(bin, `llvm-readelf${exe}`) };
+    strip: join(bin, `llvm-strip${exe}`), readelf: join(bin, `llvm-readelf${exe}`),
+    lld: join(bin, `ld.lld${exe}`), objcopy: join(bin, `llvm-objcopy${exe}`) };
 }
 
-function run(cmd: string, args: string[]) {
+/** Run a build tool synchronously; its output goes into the error only when it fails. */
+export function run(cmd: string, args: string[]): void {
   try {
     execFileSync(cmd, args, { stdio: ["ignore", "pipe", "pipe"] });
   } catch (e) {
@@ -108,7 +111,7 @@ export function discoverMods(root: string): { dir: string; manifest: Manifest }[
   });
 }
 
-/** The mods a bundle carries: experimental ones only when asked for (--experimental, or
+/** The mods a bundle carries: alpha ones only when asked for (--experimental, or
  * --only naming the mod), and --only leaves out every optional mod it does not name. What a
  * carried mod requires comes with it, or the bundle could not be installed. */
 export function modsForBuild<T extends { manifest: Manifest }>(
@@ -117,7 +120,7 @@ export function modsForBuild<T extends { manifest: Manifest }>(
 ): T[] {
   const byId = new Map(mods.map((m) => [m.manifest.id, m.manifest]));
   const carried = new Set( mods.filter(({ manifest }) =>
-    (!isExperimental(manifest) || !!opts.experimental || !!opts.only?.includes(manifest.id)) &&
+    (!isAlpha(manifest) || !!opts.experimental || !!opts.only?.includes(manifest.id)) &&
     (!opts.only || isCore(manifest.id) || opts.only.includes(manifest.id))).map((m) => m.manifest.id));
   const add = (id: string) => {
     const m = byId.get(id);
@@ -139,7 +142,7 @@ export function buildVersion(root: string): string {
 
 export async function build(
   root: string,
-  opts: { out?: string; only?: string[]; experimental?: boolean; log?: (s: string) => void } = {},
+  opts: { out?: string; only?: string[]; experimental?: boolean; noCache?: boolean; log?: (s: string) => void } = {},
 ): Promise<BuildResult> {
   const log = opts.log ?? (() => {});
   const mods = modsForBuild(discoverMods(root), opts);
@@ -148,6 +151,7 @@ export async function build(
   const proto = protoStatus(root);
   if (!proto.current) throw new Error(`${proto.problem}: run ./tg dev proto`);
   for (const mod of mods) checkModProtos(mod.dir, mod.manifest.build?.protos);
+  for (const mod of mods) for (const g of genMod(mod.dir, mod.manifest.id, false)) if (g.changed) log(`updated ${g.path}`);
   const ndk = findNdk();
   if (!ndk) throw new Error(ndkMissing());
   const tc = toolchain(ndk);
@@ -167,24 +171,37 @@ export async function build(
   const warnings: string[] = [];
   const files = new Map<string, { local: string; mode: "0755" | "0644"; label: Label }>();
 
+  // --no-cache (release builds): objects in the build's own temp dir, nothing from earlier builds
+  const cache = opts.noCache
+    ? new ObjCache(join(objs, "obj"), { cc: tc.cc, reuse: false })
+    : new ObjCache(join(out, "cache/obj"), { cc: tc.cc, salt: toolchainId(tc.cc, [join(ndk, "source.properties")]), fixed: ndk });
+  const jobs: Promise<string>[] = [];
+  const lines: (string | Promise<string>)[] = [];
+  const say = (s: string) => lines.push(s);
   const compile = (kind: "exe" | "lib", relOut: string, srcs: string[], unit: Partial<BuildUnit> = {}) => {
     const dst = join(stage, relOut);
     mkdirSync(dirname(dst), { recursive: true });
-    const extra = kind === "lib"
-      ? ["-shared", "-fPIC", "-fvisibility=hidden", `-Wl,-soname,${basename(relOut)}`]
-      : ["-fPIE", "-pie"];
-    run(tc.cc, [tc.target, ...COMMON, ...(unit.cflags ?? []), ...extra, ...LD, "-o", dst, ...srcs, ...(unit.libs ?? []).map((l) => `-l${l}`)]);
-    run(tc.strip, [kind === "lib" ? "--strip-unneeded" : "--strip-all", dst]);
-    const dyn = execFileSync(tc.readelf, ["-d", dst]).toString();
-    for (const m of dyn.matchAll(/\(NEEDED\)\s+Shared library: \[([^\]]+)\]/g))
-      if (!ALLOWED_NEEDED.has(m[1])) throw new Error(`${relOut} needs ${m[1]}, which is not allowed`);
-    if (/TEXTREL/.test(dyn)) throw new Error(`${relOut} has text relocations`);
+    const flags = [tc.target, ...COMMON, ...(unit.cflags ?? []), ...(kind === "lib" ? ["-fPIC", "-fvisibility=hidden"] : ["-fPIE"])];
+    const extra = kind === "lib" ? ["-shared", "-fPIC", "-fvisibility=hidden", `-Wl,-soname,${basename(relOut)}`] : ["-fPIE", "-pie"];
     files.set(relOut, { local: dst, mode: kind === "exe" ? "0755" : "0644", label: kind === "exe" ? "exec" : "lib" });
-    log(`  ${relOut} (${statSync(dst).size} bytes)`);
+    jobs.push((async () => {
+      const objects = await allSettledOrThrow(srcs.map((s) => cache.object(s, flags)));
+      await cache.run(async () => {
+        await exec(tc.cc, [tc.target, ...COMMON, ...(unit.cflags ?? []), ...extra, ...LD, "-Qunused-arguments", "-o", dst, "-x", "none", ...objects, ...(unit.libs ?? []).map((l) => `-l${l}`)]);
+        await exec(tc.strip, [kind === "lib" ? "--strip-unneeded" : "--strip-all", dst]);
+      });
+      const dyn = execFileSync(tc.readelf, ["-d", dst]).toString();
+      for (const m of dyn.matchAll(/\(NEEDED\)\s+Shared library: \[([^\]]+)\]/g))
+        if (!ALLOWED_NEEDED.has(m[1])) throw new Error(`${relOut} needs ${m[1]}, which is not allowed`);
+      if (/TEXTREL/.test(dyn)) throw new Error(`${relOut} has text relocations`);
+      return `  ${relOut} (${statSync(dst).size} bytes)`;
+    })());
+    jobs[jobs.length - 1].catch(() => {});   // reported after allSettled below
+    lines.push(jobs[jobs.length - 1]);
   };
 
   // runtime
-  log("runtime");
+  say("runtime");
   compile("exe", device.files.tgd, [...expand(join(root, "device/runtime/tgd"), ["*.c"]), join(common, "tgc.c")], { libs: ["dl"] });
   compile("lib", device.files.loader, [join(root, "device/runtime/loader/loader.c"), join(common, "tgc.c")], { libs: ["dl"] });
   compile("exe", device.files.usbd, [join(root, "device/runtime/usbd/usbd.c"), join(common, "tgc.c")]);
@@ -200,6 +217,7 @@ export async function build(
     files.set(rel, { local: join(stage, rel), mode: "0644", label: "file" });
   }
   const runtimeFiles = [...files.keys()];
+  const contractInclude = (dir: string) => existsSync(join(dir, MOD_CONTRACT)) ? ["-I", join(dir, "gen")] : [];
   /* SDK libraries a program or library can "use" */
   const withLibs = (unit: BuildUnit, srcs: string[], dir: string): [string[], Partial<BuildUnit>] => {
     const cflags = [...(unit.cflags ?? []), ...(unit.include ?? []).flatMap((d) => ["-I", join(dir, d)])];
@@ -221,23 +239,37 @@ export async function build(
       all.push(join(uv, "usbvideo.c"));
       cflags.push("-I", uv);
     }
+    cflags.push(...contractInclude(dir));     // last: a header in gen/ cannot shadow a library's
     return [all, { ...unit, cflags, libs }];
   };
 
   // core modules and mods
   const modFiles = new Map<string, string[]>();
   for (const { dir, manifest: m } of mods) {
-    log(m.id);
+    say(m.id);
     const before = new Set(files.keys());
     const rootRel = modRoot(m.id);
     if (m.build?.preload) {
       compile("lib", preloadPath(m.id), expand(dir, m.build.preload.src), {
         ...m.build.preload,
+        cflags: [...(m.build.preload.cflags ?? []), ...contractInclude(dir)],
         libs: ["dl", ...(m.build.preload.libs ?? [])],
       });
     }
     for (const [name, unit] of Object.entries(m.build?.bins ?? {}))
       compile("exe", `${rootRel}/bin/${name}`, ...withLibs(unit, expand(dir, unit.src), dir));
+    for (const [name, img] of Object.entries(m.build?.images ?? {})) {
+      const rel = `${rootRel}/assets/${name}`, obj = join(objs, `${name}.o`), elf = join(objs, `${name}.elf`);
+      mkdirSync(dirname(join(stage, rel)), { recursive: true });
+      run(tc.cc, ["--target=armv7em-none-eabi", "-mcpu=cortex-m7", "-mthumb", "-mfloat-abi=soft", "-O2", "-ffreestanding", "-fno-builtin",
+        "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-c", "-o", obj, join(dir, img.src)]);
+      run(tc.lld, ["-T", join(dir, img.ld), "-o", elf, obj]);       // undefined symbols are errors
+      run(tc.objcopy, ["-O", "binary", elf, join(stage, rel)]);
+      const size = statSync(join(stage, rel)).size;
+      if (size > img.max) throw new Error(`${rel}: ${size} bytes, ${img.max} at most`);
+      files.set(rel, { local: join(stage, rel), mode: "0644", label: "file" });
+      say(`  ${rel} (${size} bytes)`);
+    }
     for (const a of m.assets ? expand(dir, m.assets) : []) {
       const rel = `${rootRel}/assets/${basename(a)}`;
       mkdirSync(dirname(join(stage, rel)), { recursive: true });
@@ -247,6 +279,14 @@ export async function build(
     modFiles.set(m.id, [...files.keys()].filter((k) => !before.has(k)));
     if (isCore(m.id) && dirName(m.id) !== basename(dir)) warnings.push(`${m.id} lives in ${basename(dir)}`);
   }
+
+  // every compile finishes before the first failure is reported, so the error is the same each run
+  const settled = await Promise.allSettled(jobs);
+  const failed = settled.find((r) => r.status === "rejected");
+  if (failed) throw failed.reason;
+  for (const l of lines) log(await l);
+  if (!opts.noCache) cache.prune();
+  log(`compiled ${cache.stats.misses} object(s), ${cache.stats.hits} from cache`);
 
   // entries + bundle
   const data = new Map<string, Uint8Array>();

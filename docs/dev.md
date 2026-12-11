@@ -62,13 +62,14 @@ old top-level names (`tg build`, `tg push`, …) still work but are no longer li
 
 | Command | Does |
 |---|---|
-| `./tg dev build [--only=a,b] [--experimental]` | compile everything, write `out/tinkerglass-<version>.zip` (regenerates `device/sdk/tg_contract.h` from `contract/` first) |
-| `./tg web [--bundle=zip] [--build] [--base=/x] [--experimental]` | start the app with the working tree's bundle (or build the static site); `--experimental` puts experimental mods into that bundle (Developer mode still has to be on in the app to see them) |
+| `./tg dev build [--only=a,b] [--experimental] [--no-cache]` | compile everything, write `out/tinkerglass-<version>.zip` (regenerates `device/sdk/tg_contract.h` from `contract/` and each mod's `gen/tg_<id>_contract.h` from its `contract.json` first). Sources compile in parallel; each object is kept in `out/cache/obj` and reused while the toolchain and every file the compiler read for it are unchanged (a new header that shadows one already used is not noticed). `--experimental` includes alpha mods; beta mods are included by default. `--no-cache` compiles everything without it (release and attested builds) |
+| `./tg web [--bundle=zip] [--build] [--base=/x] [--experimental]` | start the app with the working tree's bundle (or build the static site); beta mods are included and shown by default; `--experimental` includes alpha mods, which still require Developer mode in the app to see them |
+| `./tg web --local-proxy [--proxy-port=8787] [--proxy-dir=<dir>] [--proxy-config=<file>]` | the dev server also runs a local [mod proxy](mod-proxy.md) and points the app at it (`VITE_TG_MOD_PROXY`, which nothing in the app reads yet); without it the app gets the public proxy from `contract/mod-proxy.json`, or `VITE_TG_MOD_PROXY` from the environment. Running vite directly: `TG_MOD_PROXY_LOCAL=1` with `TG_MOD_PROXY_PORT`, `TG_MOD_PROXY_DIR`, `TG_MOD_PROXY_CONFIG` |
 | `./tg dev proto-mod --dir=<checkout>` | regenerate nanopb code declared by a standalone mod's `build.protos` |
-| `./tg web --pr=<n>` | serve the site CI built for pull request n on `localhost:2xxxx` (its own origin) |
+| `./tg web --pr=<n>` | serve the site CI built for pull request n on `localhost:2xxxx` (its own origin); PR builds include alpha mods and show them in the install list and mod catalog |
 | `./tg adb [--scan]` | enable ADB over USB (only the firmware's known command; `--scan` also tries unknown ones), then connects (permissive, as every connection) |
 | `./tg status` / `./tg doctor` | what is installed and running / read-only checks of this machine's tools and the goggles |
-| `./tg dev push [mod...] [--pr=<n>] [--verbose]` | install the working tree (or a PR's CI bundle) to RAM (a reboot undoes it), wait for health. A running session switches to the new version in place (no stock UI, no settle wait) unless tgd itself changed. Progress lines carry the seconds since the command started; `--verbose` lists every built file |
+| `./tg dev push [mod...] [--experimental] [--pr=<n>] [--verbose]` | install the working tree (or a PR's CI bundle) to RAM (a reboot undoes it), wait for health. For a working-tree build, beta mods are included by default and `--experimental` includes alpha mods. A running session switches to the new version in place (no stock UI, no settle wait) unless tgd itself changed. Progress lines carry the seconds since the command started; `--verbose` lists every built file |
 | `./tg dev push --undo` | end the RAM try now, as a restart would: stock UI back, the version on `/vendor` current again |
 | `./tg install [--mods=a,b] [--boot-start] [--pr=<n>] [--replace-natartos]` | real install on `/vendor`; `--replace-natartos`: the one-time migration from natartos (removes it and its leftovers; the web app always does it) |
 | `./tg start [--full]` / `./tg stop` | session control (exactly as at boot); `start` reloads a running session's UI (`--full`: stop and start anew) |
@@ -82,6 +83,7 @@ old top-level names (`tg build`, `tg push`, …) still work but are no longer li
 | `./tg config <mod> [k=v...]` | show or change settings |
 | `./tg dev snap [file.png] [--scale=2]` / `./tg dev shell [cmd]` | screenshot of the UI (GUI plane; refused when the UI has drawn nothing since it started, never a stale picture) / root shell, stdout and stderr together, the exit code shown |
 | `./tg dev key DOWN DOWN OK [--snap=ui.png]` | press buttons (BACK, OK, UP, DOWN, LEFT, RIGHT), optionally screenshot afterwards |
+| `./tg ui <command>` | drive the console by meaning, each step checked against the state the goggles report: `state`, `open`, `go Settings/Background`, `set Volume 35`, `expect …`, `run script.txt` (below, "Driving the UI") |
 | `./tg uninstall [--purge]` | remove everything (settings kept unless `--purge`), also `/data/local/tmp/tinkerglass*`; an old version still in use stays on `/vendor`, never started again, until the next install; to delete it now, restart the goggles and run it again |
 
 
@@ -221,7 +223,63 @@ install, start, boot start `on`/`off`, uninstall, rollback, `--undo` and the USB
 the kill switch (`never`, a state file) is still tried. The control link needs no switch. Only
 the boot path itself (trigger, init, charger boots, timing) still needs a power-cycle.
 
+### Driving the UI
+
+Our console (and any app on `tg_ui`) says what it shows while a host asks: `tg ui` writes a token
+to `run/ui.state.req` (contract `files.ui_state_req`) and touches it on every call, `tg_ui` then
+rewrites `run/ui.state` (`files.ui_state`) whenever the screen changes, and `tg ui` reads that
+instead of a screenshot. At the end of each command `tg ui` removes both. Without a request
+younger than `limits.ui_state_req_s` (a host that crashed) nothing is written (safety.md I7).
 With a session running (`./tg dev push`):
+
+```sh
+./tg ui open                              # the console, as a menu tap opens it
+./tg ui go "Settings/Button sounds"       # the Settings tab, then OK on that row
+./tg ui set Volume 30                     # toggles, choices, sliders, lists; checked afterwards
+./tg ui expect 'path="Settings/Button sounds" row:Volume=30'
+./tg ui back                              # leaves the page (applying staged edits, as Back does)
+./tg ui state [--json]                    # what is shown: path, rows and values, the selection
+./tg ui close
+./tg ui run steps.txt                     # one of these commands per line (# comments); stops at
+                                          # the first failure and prints each step with its time
+```
+
+- **Every key is acknowledged.** The state carries `keys`, the number of keys the app took; it
+  is written when the app next waits for a key or draws, so a key that changes nothing on screen
+  is acknowledged too. `tg ui` presses a key, waits on the goggles (20 ms polls in the same
+  shell, no host round trip) until that count moves, and only then sends the next. No sleeps,
+  no screenshots; `--snap=file.png` on any command adds one. A key the app dropped (the 400 ms
+  after it opened) is pressed again.
+- **Rows by label**: exact (case does not matter), else a unique part of a label, or `#<index>`.
+  `go` and `tab` return to the rail first; leaving a page with Back applies its staged edits.
+- **Predicates** (`expect`, `wait [--timeout=ms]`): terms that must all hold: `open`, `closed`,
+  `modal`, `nomodal`, `key=value`, `key~part`, `key!=value` with the keys `path`, `title`,
+  `note`, `focus` (rail or content), `sel` (the selected row's label), `modal` (its kind),
+  `option`, `rail`, `app`, `view` and `row:<label>` (that row's value; `40` matches `40%`, `on`
+  matches `1`). Terms are separate arguments, or one argument with quoted values inside
+  (`'path="Settings/Button sounds" row:Volume=30'`). A failure prints what is on screen.
+- **Guard rails**: no key goes out unless one of our apps has the screen (else it would reach
+  DJI's UI underneath), a batch stops at a key that closed the app, and no key goes out once the
+  app took one `tg ui` did not press (someone on the buttons: the selection may have moved). OK
+  and Right are refused on a row the app marks dangerous (`danger`: the System actions) and OK
+  on a dangerous dialog's confirm button, unless `--allow=<label>`. `tg ui` drives only our
+  apps; DJI's menus stay `tg dev key` work.
+- **USB drops**: every call goes through `retrying()`; a press whose answer was lost reads the
+  key count back after the reconnect and is never sent again: unless all its keys were counted, the
+  command fails (the count may lag, or hold a key someone else pressed).
+
+The state file, one tab-separated line per fact: a header (`tgui 1`, `seq`, `req` (the
+request's token: a host trusts only its own), `pid`, `app`,
+`open`, `keys`, `dropped`); for a pane `view pane`, `focus`, `page` (a page over the rail),
+`tab`, `rail <i> <label> <value>`, `title`, `note <text> <failed>`, `status`, `hint`, `sel`
+and `item <i> <kind> <flags> <label> <value> <detail> <tag>` (flags: `s` selectable, `d`
+dangerous); for a message `view message`, `title`, `text`; an open dropdown, dialog or detail
+adds `modal <kind>`, `mtitle`, `mtext`, `msel`, `mcurrent`, `mdanger`, `mlines` and
+`option <i> <label>`. Tabs and line breaks in text become spaces; a field is cut at 240 bytes.
+It is not synced to flash: it describes the screen, nothing survives a power cut. Writes happen
+only on a change while requested, at most one per key or frame drawn.
+
+Raw keys, for DJI's own UI or a screen `tg ui` cannot read:
 
 ```sh
 ./tg dev key OK --snap=ui.png          # open the menu, screenshot (960x540 by default with --snap)

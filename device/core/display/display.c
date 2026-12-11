@@ -28,6 +28,7 @@
  *  - Screenshot on request: write a scale (1, 2 or 4; empty = 1) to
  *    run/display/screencap.req, the GUI's scanout buffer appears as
  *    run/display/screencap.bgra (BGRA, 1920x1080 / scale, box-filtered).
+ *  - Clears a pointer DJI forgot to initialise, a crash at the UI's start (tutorial.h).
  *  - ui_post: runs a module's function on the UI thread. EwProcessSignals,
  *    which the UI's main loop (EwGuiRun in libew_gls) calls once per round
  *    through the PLT, is interposed; queued functions run after it.
@@ -74,6 +75,7 @@
 #include "tg.h"
 #include "keyfilter.h"
 #include "slide.h"
+#include "tutorial.h"
 #include "bgsupp.h"
 #include "badge.h"
 
@@ -380,6 +382,14 @@ static XRect g_pop_at;                       /* where the group is now (root coo
 static long g_slide_t0 = -1;                 /* monotonic ms the slide-in started; -1: none */
 static void *g_pop_spare;                    /* a bitmap a failed popup left, for the next of its size */
 static XPoint g_pop_spare_sz;
+
+/* McTutorial::Manager::init() */
+__attribute__((visibility("default"))) void _ZN10McTutorial7Manager4initEv(void *self) {
+    void (*real)(void *) = (void (*)(void *))dlsym(RTLD_NEXT, "_ZN10McTutorial7Manager4initEv");
+    uint64_t was = tutorial_clear(self, dlsym(RTLD_NEXT, "_ZN10McTutorial7Manager15runStateMachineEv"));
+    if (was && H) TG_LOG(H, TG_INFO, "the tutorial's state pointer was 0x%llx before its init: cleared", (unsigned long long)was);
+    if (real) real(self);
+}
 
 typedef int (*needs_update_fn)(void *root);
 __attribute__((visibility("default"))) int CoreRoot__DoesNeedUpdate(void *root) {

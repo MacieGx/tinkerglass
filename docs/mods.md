@@ -18,6 +18,7 @@ several of these.
 | Home | `home` | a row, card, pills, footer line and logs on the console's Home ([Home](#home)) |
 | User data | `data` | upload slots in the app; stored in `data/<id>/` |
 | Files | `assets` | installed next to the code |
+| Code for another processor | `build.images` | a raw image among the assets (the radio's Cortex-M7; see `mods/analog`) |
 | A web panel | `web.panel` | first-party only |
 
 A mod needs code inside the stock UI or a program (or both). Modules whose id starts with
@@ -90,6 +91,12 @@ manifest's schema version. A mod with `web.panel` also carries its
 prebuilt panel, with `index.html` as entry point. The release tag is the mod's version,
 optionally prefixed with `v`.
 
+A repository release can provide multiple mod archives to the proxy as `tinkerglass-mod.zip` or
+`tinkerglass-mod-*.zip` assets. Their manifest IDs identify mods; their SHA-256 digests distinguish
+variants of the same mod. Every manifest version must match the repository tag. Clients must select
+and validate a compatible variant; the proxy does not select by platform or firmware. Publishing
+and client integration for these multi-archive releases are not provided here.
+
 Mods with generated nanopb code can declare it in `build.protos`:
 
 ```json
@@ -105,6 +112,12 @@ Paths are relative to the mod checkout. The build checks that each generated fil
 and options hash is current. Regenerate with `./tg dev proto-mod --dir=<mod checkout>`; it
 requires the same nanopb generator as `./tg dev proto`.
 
+The [mod proxy](mod-proxy.md) (`./tg mod proxy`) caches releases of GitHub mod repositories; no client
+uses it yet. Its GitHub tokens are configured on the proxy server. The proxy has no client authentication: anyone who
+can reach it can announce arbitrary repository paths, trigger metadata lookups and fetches for topic-tagged
+repositories using configured tokens, and list or download any cached private releases those tokens can read. Keep a
+token-enabled proxy on a trusted network; do not expose it publicly if private releases must remain private. See
+[proxy configuration](mod-proxy.md#configuration).
 
 ## mod.json
 
@@ -134,7 +147,8 @@ requires the same nanopb generator as `./tg dev proto`.
   "assets": ["assets/*"],               // installed to mods/<id>/assets/
   "menu": [{ "label": "My Tool", "subtitle": "…", "icon": "assets/icon.rgba",
              "run": "my_tool", "args": ["-x"], "priority": 300,
-             "kind": "app" }],             // app | toggle (+ "state") | action | hidden
+             "kind": "app", "in_settings": "Open" }],   // app | toggle (+ "state") | action | hidden;
+                                           // in_settings: a first row on the mod's Settings page that starts the app
   "config": { "enabled": { "type": "bool", "label": "On", "default": true },
               "tone": { "type": "enum", "label": "Tone", "default": "Soft", "options": ["Soft", "Bright"], "live": true },
               "speed": { "type": "int", "label": "Speed", "default": 3, "min": 1, "max": 10, "step": 1 },
@@ -157,8 +171,9 @@ requires the same nanopb generator as `./tg dev proto`.
   previews warn that compatibility is unchecked.
   For now, platform matching uses this build's target in `contract/device.json`, not device detection.
   Schema 2 retains its optional `firmware` array and warning-only behavior.
-- `maturity` is `stable` (default), `alpha`, `beta` or `eol`. Alpha and beta use the existing
-  experimental opt-in; end-of-life mods are not selected by default and trigger a warning.
+- `maturity` is `stable` (default), `alpha`, `beta` or `eol`. Beta mods are included and shown
+  by default, with a warning label; the experimental opt-in controls alpha mods only. End-of-life
+  mods are not selected by default and trigger a warning.
   Schema 3 rejects `experimental`; replace `true` with `maturity: "alpha"` and `false` with
   `maturity: "stable"`. Schema 2 retains `experimental`.
 - `int` settings are sliders on the goggles and in the app (`min`, `max`, `step`, optional
@@ -206,6 +221,32 @@ requires the same nanopb generator as `./tg dev proto`.
   `TG_RUN_ROOT` set, and `TG_LAUNCHED_BY`: `menu` for a press on the goggles (a tap in the More
   menu, or a row in the console's Apps), `request` for any other launch request (`tg dev open`, the
   control link's launch, `tgd`), so an app can tell a press on the goggles from a host's start.
+
+## A mod's own contract
+
+The platform contract (`contract/device.json`, generated into `tg_contract.h`) names what tgd, the
+loader and the core modules use. Values only your mod uses (its file names, timeouts, a stock path
+only it touches) go in `contract.json` next to `mod.json`, as blocks of named values
+([schema](../contract/mod-contract.schema.json)):
+
+```json
+{
+  "my_mod": { "state": "my_mod.state", "poll_ms": 250 },
+  "limit": { "my_mod_frames": [1, 2, 4] }
+}
+```
+
+`./tg dev build` generates `gen/tg_<id>_contract.h` in the mod's directory from it, one
+`#define TG_<BLOCK>_<KEY>` per value (an array also gets `_COUNT`), and adds `gen/` to the include
+path of the mod's preload and programs; `#include "tg_<id>_contract.h"`. A name the platform header
+already defines is an error, so a mod cannot shadow a platform value. Commit the generated header
+(CI checks it is current); a build includes beta mods by default and omits alpha mods unless
+given `--experimental` or `--only=<id>`. The build's dependency closure can still include an alpha
+mod required by an included mod ([`modsForBuild`](../host/cli/src/build.ts)). TypeScript imports
+the JSON. Keys starting with `$` are comments, and a string is printable ASCII. Another mod's
+values are not yours to include: a mod that talks
+to another copies the few values of that interface into its own contract and pins the other mod's
+version in `requires`.
 
 ## Home
 

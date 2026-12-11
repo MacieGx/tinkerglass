@@ -26,6 +26,11 @@
  * last stock item and added with AddItemFromData. Postreload is resolved by
  * name (MxBindableAbstractMenu_Postreload), not through vtable slot 58.
  *
+ * The template's enable outlet (item data +0x50: an EW property reference that
+ * MxBindableMenuItem_onEnableOutlet reads) is DJI's rule for Wireless Streaming, which greys
+ * it out during liveview. The clones get an empty one instead: with no reference the item
+ * attaches no observer and keeps the enabled state its _Init gives it, so ours stay available.
+ *
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 #ifndef _GNU_SOURCE
@@ -407,6 +412,7 @@ static void inject(void *self, void *menudata, int add_stock) {
         d[16] = (unsigned long)name;
         if (sub) d[17] = (unsigned long)sub;
         d[5] = (unsigned long)(icon ? icon : stock_bmp);
+        d[10] = d[11] = d[12] = 0;   /* no enable outlet: always available */
         g_add_item(self, s->item_data);
     }
     if (add_stock)
