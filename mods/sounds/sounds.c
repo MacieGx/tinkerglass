@@ -13,7 +13,7 @@
  * Volume scales the duty of the notes we play (patterns.h, snd_duty); away
  * from 100 % Original's clicks are played by us from DJI's own patterns.
  *
- * "All sounds": every note of DJI's player, ours included, ends in
+ * "Apply to all sounds": every note of DJI's player, ours included, ends in
  * gs_buzzer_playback(buzzer, freq, duty, ms) (libapp_util.so, called through
  * its PLT, so a preload can wrap it). With the setting on, the wrapper scales
  * the notes DJI plays by the volume, or with Off sleeps through them instead

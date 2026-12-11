@@ -23,7 +23,7 @@
  * from DJI's own patterns (buzzer.json) by us. At 100 % Original is the
  * untouched stock path.
  *
- * "All sounds" (on by default) carries volume and Off over to every note
+ * "Apply to all sounds" (on by default) carries volume and Off over to every note
  * DJI's player plays: warnings, recording, repeating sounds, all at the same
  * volume, and with Off all silent. Turned off, those keep the stock volume
  * and always sound, so a low battery is never silent (snd_note_duty).

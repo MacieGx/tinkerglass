@@ -579,7 +579,7 @@ Embedded Wizard state may only be touched there; `core.display` runs queued func
 image loader's cache key changes with the picture. Without the symbols (another firmware) a
 choice shows after the next UI start.
 
-### Button sounds
+### Sounds
 
 The buzzer is a piezo on a PWM output, owned by DJI's `BuzzerManager` in `libapp_util.so`. The
 UI asks for a sound by WAV name (`buzzer_play`); the manager maps the name to a note list and
@@ -601,7 +601,7 @@ The `volume` setting (10–200 %) scales the duty of every note the mod plays by
 Away from 100 %, "Original" plays DJI's own click patterns (`B_DI`, `B_DIDI`) through the mod,
 scaled; at 100 % it is the untouched stock path.
 
-All sounds (`all`, on by default): every note of DJI's player ends in `gs_buzzer_playback(buzzer,
+Apply to all sounds (`all`, on by default): every note of DJI's player ends in `gs_buzzer_playback(buzzer,
 freq, duty, ms)`, which `SoundWithBuzzerPolicy::playBack` reaches through libapp_util's PLT, so the
 preload wraps it. With the setting on, the wrapper scales the duty of DJI's notes by the volume, or
 for "Off" sleeps for the note's length instead of sounding (DJI's timing, repeats and stop stay as

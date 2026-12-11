@@ -155,7 +155,7 @@ test("Original at 100 % is the stock path; at another volume we play DJI's own p
   assert.equal(decide("Original", "13-Connected.wav", 0, 200), `play 2730/${duty(8, 200)}/50 0/0/30 2730/${duty(8, 200)}/50`);
 });
 
-test("warnings and repeating sounds go to DJI's player at any volume (All sounds scales them there), and Off stays off", () => {
+test("warnings and repeating sounds go to DJI's player at any volume (Apply to all sounds scales them there), and Off stays off", () => {
   for (const choice of ["Original", ...SETS, "Off"])
     for (const v of [10, 200]) {
       for (const wav of STOCK_ALWAYS) assert.equal(decide(choice, wav, 0, v), "pass", `${choice} ${v}: ${wav}`);
@@ -169,12 +169,12 @@ test("a set's notes are scaled by the volume", () => {
   assert.equal(decide("Chime", "2-ButtonAndSelectBox.wav", 0, 150), `play ${p.map((n) => `${n.hz}/${duty(n.duty, 150)}/${n.ms}`).join(" ")}`);
 });
 
-test("All sounds: a live toggle, on by default", () => {
+test("Apply to all sounds: a live toggle, on by default", () => {
   const f = manifest.config!.all;
   assert.deepEqual([f.type, f.default, f.live], ["bool", true, true]);
 });
 
-test("All sounds on: DJI's own notes get the volume, and Off silences them", () => {
+test("Apply to all sounds on: DJI's own notes get the volume, and Off silences them", () => {
   for (const choice of ["Original", ...SETS])
     for (const v of [10, 50, 100, 200])
       for (const d of [8, 30, 50]) assert.equal(note(choice, v, true, d), duty(d, v), `${choice} ${v} %: duty ${d}`);
@@ -182,7 +182,7 @@ test("All sounds on: DJI's own notes get the volume, and Off silences them", () 
   for (const d of [8, 50]) assert.equal(note("Off", 100, true, d), -1);
 });
 
-test("All sounds off: DJI's own notes stay stock, even with Off", () => {
+test("Apply to all sounds off: DJI's own notes stay stock, even with Off", () => {
   for (const choice of ["Original", ...SETS, "Off"])
     for (const v of [10, 200]) assert.equal(note(choice, v, false, 8), 8, `${choice} ${v} %`);
 });
