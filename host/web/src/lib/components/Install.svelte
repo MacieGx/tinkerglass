@@ -5,11 +5,12 @@
   import { app } from "#web/app.svelte.ts";
   import { isAlpha, isCore, modMaturity, requiredIds, supportsFirmware, type Manifest } from "#core/mod/manifest.ts";
   import { device } from "#core/contract.ts";
-  import { IS_DEV } from "#web/site.ts";
+  import { IS_DEV, PREVIEW_PR } from "#web/site.ts";
   import Icon, { type IconName } from "./Icon.svelte";
 
   const mods = $derived(
-    (app.bundle?.meta.mods ?? []).filter((m) => !isCore(m.manifest.id) && (app.devMode || !isAlpha(m.manifest))),
+    (app.bundle?.meta.mods ?? []).filter((m) =>
+      !isCore(m.manifest.id) && (app.devMode || PREVIEW_PR !== undefined || !isAlpha(m.manifest))),
   );
   let chosen = $state<string[]>(app.selection());
   /** What the chosen mods require (the install adds it whatever its box says): id → the name of a mod that needs it */
