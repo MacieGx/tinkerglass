@@ -4,6 +4,10 @@ Hide aircraft you don't fly from the goggles' **Select Aircraft** list. Each air
 switch in More → Tinkerglass → Settings → Aircraft list (or in the app); off hides its row. A
 change applies the next time the list opens.
 
+| Settings (two aircraft on) | Select Aircraft on the goggles |
+|---|---|
+| ![The Aircraft list settings in the Tinkerglass console](screenshots/settings.png) | ![DJI's Select Aircraft list showing only DJI O3 Air Unit and DJI O4 Air Unit Pro](screenshots/select-aircraft.png) |
+
 Only the list changes. The goggles still pair with every aircraft and still accept a switch
 from the remote controller, and the selected aircraft stays in the list even when its switch is
 off, so the list always shows what the goggles are set to.
