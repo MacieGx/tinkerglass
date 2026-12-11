@@ -23,7 +23,7 @@
   const left = $derived(formatRemaining(est?.remainingS ?? null));
   const R = 52, C = 2 * Math.PI * R;
   let showLog = $state(false);
-  const verb = $derived(({ try: "Trying", update: "Updating", install: "Installing", restart: "Restarting", save: "Applying" } as const)[app.op?.kind ?? "install"]);
+  const verb = $derived(({ try: "Trying", update: "Updating", downgrade: "Downgrading", install: "Installing", restart: "Restarting", save: "Applying" } as const)[app.op?.kind ?? "install"]);
 
   // a press on a control this operation disabled (app.nudges): the time left flashes twice
   let card = $state<HTMLElement>(), timer = $state<HTMLElement>(), edge = $state<HTMLElement>();

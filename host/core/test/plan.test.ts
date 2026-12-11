@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { buildHostTgd } from "../../../device/runtime/tgd/test/hostbuild.ts";
 import { readBundle, sha256Hex, writeBundle, type BundleMeta, type FileEntry } from "../src/bundle.ts";
 import { validateManifest, configText, hiddenSettings, needsReload, parseConfig, type Manifest } from "../src/mod/manifest.ts";
-import { compareVersions, defaultSelection, makePlan, menuText, resolveSelection, settingsText, updateFor } from "../src/plan.ts";
+import { compareVersions, defaultSelection, downgradeFor, makePlan, menuText, resolveSelection, settingsText, updateFor } from "../src/plan.ts";
 import { tmpDir } from "../../leftovers.ts";
 import { device } from "../src/contract.ts";
 
@@ -259,6 +259,27 @@ test("update: offered for a new tinkerglass version, a changed mod or core, a mo
   assert.equal(updateFor(st("0.1.0", [{ id: "pcdisplay", version: "0.3.0" }]), d), null);
   assert.equal(updateFor(st("0.1.0-pr-3-fffffff", [{ id: "pcdisplay", version: "0.4.0" }]), d)?.to, "0.1.0-dev-bbbbbbb");
   assert.equal(updateFor(st("0.1.0-dev-ccccccc", [{ id: "pcdisplay", version: "0.4.0" }]), b)?.to, "0.1.0");
+});
+
+test("downgrade: offered only for a bundle older than the goggles, never alongside an update", async () => {
+  const b = await fixture();
+  const core = [{ id: "core.menu", version: "1.0.0", kind: "core" as const }, { id: "core.display", version: "1.0.0", kind: "core" as const }];
+  const st = (version: string, mods: { id: string; version: string }[], c = core) =>
+    ({ version, mods: [...c, ...mods.map((m) => ({ ...m, kind: "mod" as const }))] });
+  // the same build, an update, a new PR build: no downgrade
+  assert.equal(downgradeFor(st("0.1.0", [{ id: "pcdisplay", version: "0.4.0" }]), b), null);
+  assert.equal(downgradeFor(st("0.1.0", [{ id: "pcdisplay", version: "0.3.0" }]), b), null);
+  assert.equal(downgradeFor(st("0.1.0-pr-3-abcdef1", []), b), null);
+  assert.equal(downgradeFor(null, b), null);
+  // an older tinkerglass version, an older mod or core under the same version
+  const d = downgradeFor(st("0.2.0", [{ id: "pcdisplay", version: "0.5.0" }, { id: "old", version: "1" }]), b)!;
+  assert.deepEqual([d.from, d.to, d.gone, d.selection], ["0.2.0", "0.1.0", ["old"], ["pcdisplay"]]);
+  assert.deepEqual(d.changed, [{ id: "pcdisplay", name: "PC Display", from: "0.5.0", to: "0.4.0" }]);
+  assert.equal(downgradeFor(st("0.1.0", [{ id: "pcdisplay", version: "0.5.0" }]), b)?.changed.length, 1);
+  assert.equal(downgradeFor(st("0.1.0", [], [{ ...core[0], version: "1.1.0" }, core[1]]), b)?.core, true);
+  // an update and a downgrade exclude each other
+  for (const i of [st("0.2.0", []), st("0.1.0", [{ id: "pcdisplay", version: "0.5.0" }]), st("0.0.9", []), st("0.1.0", [{ id: "pcdisplay", version: "0.3.0" }])])
+    assert.ok(!(updateFor(i, b) && downgradeFor(i, b)));
 });
 
 test("compareVersions: numeric parts, a pre-release below its release", () => {
