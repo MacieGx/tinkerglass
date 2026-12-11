@@ -3,8 +3,8 @@
  *
  * DJI's list is a table of product types (DuStatusMenu::UavSwitchDataSource, filled once at UI
  * start from the registered aircraft). The mod leaves that table alone and only removes rows: a
- * row whose type is hidden, unless it is the selected row, so the radio mark always has a row to
- * sit on. Every other row stays, rows another mod adds past the table included.
+ * row whose type is hidden, unless the radio mark is on it, so the mark always has a row to sit
+ * on. Every other row stays, rows another mod adds past the table included.
  *
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
@@ -25,8 +25,8 @@ static inline int al_hidden(int type, unsigned hide) {
     return 0;
 }
 
-/* 1 if table index row of lut[n] is left out. selected: the selected index (kept even when
- * hidden), -1 for none. A row outside the table is not DJI's and is never left out. */
+/* 1 if table index row of lut[n] is left out. selected: the index the radio mark is on (kept
+ * even when hidden); outside the table (-1, analog's ANALOG at n) keeps none. A row outside the table is not DJI's and is never left out. */
 static inline int al_row_hidden(const int *lut, int n, int selected, unsigned hide, int row) {
     if (n > AL_LUT_MAX) n = AL_LUT_MAX;
     if (row < 0 || row >= n || row == selected) return 0;

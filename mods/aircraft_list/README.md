@@ -9,8 +9,9 @@ change applies the next time the list opens.
 | ![The Aircraft list settings in the Tinkerglass console](screenshots/settings.png) | ![DJI's Select Aircraft list showing only DJI O3 Air Unit and DJI O4 Air Unit Pro](screenshots/select-aircraft.png) |
 
 Only the list changes. The goggles still pair with every aircraft and still accept a switch
-from the remote controller, and the selected aircraft stays in the list even when its switch is
-off, so the list always shows what the goggles are set to.
+from the remote controller, and the row the list marks as selected stays even when its switch is
+off, so the list always shows what the goggles are set to. While the `analog` mod is on, ANALOG
+is the marked row, so a hidden aircraft is hidden then too.
 
 | Setting | Row in DJI's list | DJI's product type |
 |---|---|---|
@@ -37,5 +38,4 @@ returns NULL ([view.h](view.h)). It only removes rows, so rows other mods add to
 `analog` mod's ANALOG) stay. Firmware 01.00.1600 only: the data source's field offsets come from
 that build.
 
-The earlier version, which renumbered the rows, was checked on the goggles; this one is not yet
-([docs/safety.md](../../docs/safety.md)).
+What has been checked on the goggles is in [docs/safety.md](../../docs/safety.md).

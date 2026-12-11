@@ -5,13 +5,14 @@
  * UavSwitchDataSource: its menu data source answers Size and At(row) from that table, and the
  * radio group skips a row whose At is NULL (mods/analog/RE-aircraft-switch.md, "Tiles"). This
  * preload wraps only At, exported and bound by symbol in the class vtable, and returns NULL for a
- * hidden row. Size, the table and the radio mark (OnGet/OnSetToSetUavType) stay DJI's, so an
- * aircraft that pairs or is switched to from the remote controller is still accepted, the
- * selected aircraft stays listed even when hidden, and rows another mod adds stay visible.
+ * hidden row. Size, the table and the radio mark (OnGet/OnSetToSetUavType) are not wrapped, so an
+ * aircraft that pairs or is switched to from the remote controller is still accepted, and rows
+ * another mod adds stay visible. The row the radio mark is on stays listed even when hidden; while
+ * analog is on the mark is on ANALOG, so a hidden aircraft is then hidden too.
  *
- * Assumed, not yet checked on the goggles: the radio group gives each tile the index it asked At
- * for, skipped rows counted, so the radio mark's getter and setter keep seeing table indices and
- * nothing needs translating.
+ * Checked on the goggles: the radio group gives each tile the index it asked At for, skipped rows
+ * counted, so the radio mark's getter and setter keep seeing table indices and nothing needs
+ * translating.
  *
  * Layout of UavSwitchDataSource on 01.00.1600 (Ghidra, DuStatusMenu.c's bounds checks): the
  * selected table index at +0x230, the table int[13] at +0x238, its length at +0x26c.
@@ -33,6 +34,7 @@ TG_MOD("aircraft_list");
 
 typedef void *(*at_fn)(void *self, int row);
 typedef void *(*auto_fn)(void *ref, void *vmt);
+typedef int (*get_fn)(void *self);
 
 static const tg_host *H;
 static int g_active;                 /* tg_mod_init found DJI's data source */
@@ -40,6 +42,7 @@ static unsigned g_hide;              /* view.h: bit i hides AL_TYPES[i] */
 static auto_fn g_auto;               /* EwGetAutoObject */
 static void *g_ds_ref, *g_ds_vmt;    /* DuStatusMenu::gUavSwitchDataSource */
 static at_fn g_at;
+static get_fn g_get;                 /* OnGetToSetUavType, first definition */
 
 /* The exported wrapper is preloaded into dji_glasses' children too, where tg_mod_init never ran:
  * resolve the real function lazily. */
@@ -47,10 +50,18 @@ static at_fn g_at;
 
 static int active(void) { return __atomic_load_n(&g_active, __ATOMIC_ACQUIRE); }
 
+/* The row the radio mark is on, not +0x230: analog's OnGet wrapper puts the mark on ANALOG, and
+ * keeping DJI's selection then lists a hidden aircraft without its mark. OnGet is a plain getter
+ * (analog's answers from state Size set), so calling it from At neither recurses nor blocks. */
+static int marked_row(const char *ds) {
+    if (!g_get) g_get = (get_fn)dlsym(RTLD_DEFAULT, "DuStatusMenuUavSwitchDataSource_OnGetToSetUavType");
+    return g_get ? g_get((void *)ds) : *(const int *)(ds + DS_SELECTED);
+}
+
 static int row_hidden(int row) {
     const char *p = g_auto(g_ds_ref, g_ds_vmt);
     return p && al_row_hidden((const int *)(p + DS_TABLE), *(const int *)(p + DS_LENGTH),
-                              *(const int *)(p + DS_SELECTED), __atomic_load_n(&g_hide, __ATOMIC_RELAXED), row);
+                              marked_row(p), __atomic_load_n(&g_hide, __ATOMIC_RELAXED), row);
 }
 
 __attribute__((visibility("default")))

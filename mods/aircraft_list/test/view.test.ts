@@ -30,9 +30,10 @@ const manifest = validateManifest(JSON.parse(readFileSync(resolve(HERE, "../mod.
 const LUT = "152,159,182,158,289,124,140,141,120,126";
 const types = () => run(["types"])[0].map(Number);
 const bit = (type: number) => 1 << types().indexOf(type);
-/** the indices of rows 0..count-1 that stay in the list; the default count is the table's length */
-const shown = (selected: number, hide: number, lut = LUT, count = lut.split(",").length) =>
-  run(["shown", lut, String(selected), String(hide), String(count)])[0]?.[0] ?? "";
+/** the indices of rows 0..count-1 that stay in the list; marked: the row the radio mark is on;
+ * the default count is the table's length */
+const shown = (marked: number, hide: number, lut = LUT, count = lut.split(",").length) =>
+  run(["shown", lut, String(marked), String(hide), String(count)])[0]?.[0] ?? "";
 const ALL = () => (1 << types().length) - 1;
 
 test("mod.json has a show_<type> switch per type, in the table's order, all on by default", () => {
@@ -53,11 +54,15 @@ test("hidden types drop out, the others keep their table indices", () => {
   assert.equal(shown(-1, bit(159) | bit(289) | bit(120)), "0 2 3 5 6 7 9");
 });
 
-test("the selected aircraft stays listed when hidden", () => {
+test("the marked aircraft stays listed when hidden", () => {
   assert.equal(shown(7, bit(141) | bit(140)), "0 1 2 3 4 5 7 8 9");
 });
 
-test("everything hidden and nothing selected leaves no row of DJI's", () => {
+test("a mark outside the table (analog's ANALOG at the table's length) keeps no hidden row", () => {
+  assert.equal(shown(10, bit(126) | bit(141), LUT, 11), "0 1 2 3 4 5 6 8 10");
+});
+
+test("everything hidden and nothing marked leaves no row of DJI's", () => {
   assert.equal(shown(-1, ALL()), "");
 });
 

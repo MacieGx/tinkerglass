@@ -1,6 +1,6 @@
 /* Host driver for view.h. stdin, one tab-separated command per line; every answer ends with "--":
  *   types                                    AL_TYPES, one per line
- *   shown <types,> <selected> <hide> <rows>  of indices 0..rows-1 (rows may pass the table's end,
+ *   shown <types,> <marked> <hide> <rows>    of indices 0..rows-1 (rows may pass the table's end,
  *                                            as another mod's do), those not left out, space-separated
  * SPDX-License-Identifier: AGPL-3.0-or-later */
 #include <stdio.h>
