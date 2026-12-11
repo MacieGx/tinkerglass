@@ -115,7 +115,8 @@ qualifies; `./tg dev test --container` provides an executable tmpfs.
   `<version>-pr-<n>-<commit>` (`TG_VERSION_SUFFIX`), main and local builds (`./tg dev build`,
   `./tg web`) `<version>-dev-<commit>`, so they differ from releases and other builds: the app
   offers the release over them, never them over the release. Only release.yml and site.yml set
-  `TG_VERSION_SUFFIX=none` for the plain version.
+  `TG_VERSION_SUFFIX=none` for the plain version, and both fail unless the built bundle's version
+  is the release's.
 - Release: bump `version` in `package.json`, tag `v<version>`, push the tag →
   [release.yml](../.github/workflows/release.yml). Every release file gets a build-provenance attestation: `gh attestation verify tinkerglass-<v>.zip -R
   tinkerglass-org/tinkerglass` shows the commit and workflow run that built it (no signing keys involved).
