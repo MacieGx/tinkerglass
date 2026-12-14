@@ -156,11 +156,13 @@ static void marking(void) {
 
 static void reporting(void) {
     const hb_t h = { { 0 }, { 0 }, { 1, 0 } };
-    hb_report_t r = hb_report(hb_word1(&h, 1, 1) | 0xabcdefu, hb_word2(-2048) | 0x123456u);
-    CHECK(r.on[0] == 1 && r.on[1] == 0 && r.looked == 1 && r.side == 1 && r.gain == -64);
+    hb_report_t r = hb_report(hb_word1(&h, 1, 1, 0) | 0xabcdefu, hb_word2(-2048) | 0x123456u);
+    CHECK(r.on[0] == 1 && r.on[1] == 0 && r.looked == 1 && r.side == 1 && !r.used && r.gain == -64);
+    r = hb_report(hb_word1(&h, 1, 1, 1), 0);        /* the look that led back to the fold-out antenna */
+    CHECK(!r.on[1] && r.looked && r.side == 1 && r.used);
     CHECK(hb_report(0, hb_word2(HB_ONE)).gain == 127 && hb_report(0, hb_word2(-HB_ONE)).gain == -127);
     r = hb_report(0x00ffffffu, 0x00ffffffu);
-    CHECK(!r.on[0] && !r.on[1] && !r.looked && r.gain == 0);
+    CHECK(!r.on[0] && !r.on[1] && !r.looked && !r.used && r.gain == 0);
 }
 
 int main(void) {

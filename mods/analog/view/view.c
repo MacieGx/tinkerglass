@@ -487,14 +487,13 @@ static void headband_heard(uint32_t run, const hb_report_t *r, int signal) {
     static uint8_t was[HB_SIDES]; static uint32_t was_run;
     if (run != was_run) { was_run = run; memset(was, 0, sizeof was); }
     const int s = r->side, changed = (r->on[0] != was[0]) + (r->on[1] != was[1]);
-    const int used = was[s];            /* at the look: before any change it has led to */
-    const double db = r->looked && used ? headband_db(r->gain) : 0;
+    const double db = r->looked && r->used ? headband_db(r->gain) : 0;
     was[0] = r->on[0]; was[1] = r->on[1];
     if (!r->looked && !changed) return;
     pthread_mutex_lock(&C.mu);
     g_looks.changes += (unsigned)changed;
     if (r->looked) {
-        g_looks.looks[s]++; g_looks.on[s] += (unsigned)used; g_looks.db += db;
+        g_looks.looks[s]++; g_looks.on[s] += r->used; g_looks.db += db;
         if (signal < WEAK_DB) { g_looks.weak++; g_looks.weak_db += db; }
     }
     pthread_mutex_unlock(&C.mu);

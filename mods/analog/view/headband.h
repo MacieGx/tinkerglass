@@ -163,10 +163,11 @@ HB_FN uint32_t hb_how(hb_marks_t *m, uint32_t pos, uint32_t n)
 }
 
 /* ---- The report ---- in the top bytes of an IQP_FMT_IQ8_MRC4 frame's second and third word (iq_pack.h) */
-typedef struct { uint8_t on[HB_SIDES], looked, side; int gain; } hb_report_t;  /* gain: of hb_gain, in 1 / 128, before any change */
-static inline uint32_t hb_word1(const hb_t *h, int looked, int side)
+/* used: at the look the headband's was in use at that side; gain: of hb_gain, in 1 / 128. Both from before any change it led to */
+typedef struct { uint8_t on[HB_SIDES], looked, side, used; int gain; } hb_report_t;
+static inline uint32_t hb_word1(const hb_t *h, int looked, int side, int used)
 {
-    return (uint32_t)(h->on[0] | h->on[1] << 1 | (looked ? 4 : 0) | side << 3) << 24;
+    return (uint32_t)(h->on[0] | h->on[1] << 1 | (looked ? 4 : 0) | side << 3 | used << 4) << 24;
 }
 static inline uint32_t hb_word2(int32_t gain)
 {
@@ -176,6 +177,6 @@ static inline uint32_t hb_word2(int32_t gain)
 static inline hb_report_t hb_report(uint32_t w1, uint32_t w2)
 {
     const uint32_t b = w1 >> 24;
-    return (hb_report_t){ { (uint8_t)(b & 1u), (uint8_t)(b >> 1 & 1u) }, (uint8_t)(b >> 2 & 1u), (uint8_t)(b >> 3 & 1u), (int8_t)(w2 >> 24) };
+    return (hb_report_t){ { (uint8_t)(b & 1u), (uint8_t)(b >> 1 & 1u) }, (uint8_t)(b >> 2 & 1u), (uint8_t)(b >> 3 & 1u), (uint8_t)(b >> 4 & 1u), (int8_t)(w2 >> 24) };
 }
 #endif

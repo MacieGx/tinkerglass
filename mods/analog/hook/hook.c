@@ -624,7 +624,7 @@ static struct {
     uint32_t due, room, due_pos;    /* when, how long it may wait (cycles), and where in the stream that is */
     uint32_t next;              /* not before this position */
     hb_marks_t m;
-    uint32_t looked; int32_t gain;  /* for the next frame's report */
+    uint32_t looked, used; int32_t gain;    /* for the next frame's report */
 } g_hb;
 
 static uint32_t hb_pin(uint32_t side) { return (REG32(HB_PINS) >> side & 1u) ^ side; }     /* 1: the headband's */
@@ -994,6 +994,7 @@ COLD static void hb_take(uint32_t t0)
     hb_sum(&b, w1, step, ref);
     const int32_t gain = hb_gain(&a, &b, (int)side, ref);
     g_hb.gain = gain;
+    g_hb.used = on;
     g_hb.looked = 1u;
     if (!hb_look(&g_hb.h, (int)side, gain)) return;
     hb_switch(side, !on);
@@ -1557,7 +1558,7 @@ COLD static void run_iq_stream_packed(void *dev, uint32_t a0, uint32_t a1, uint3
             uint32_t *const ant_dst = (uint32_t *)(void *)(buf + sizeof(*fh));
             for (int a = 0; a < 4; a++) ant_dst[a] = IQP_IQ8_MRC4_POWER(cp->ant_p[a]);
             ant_dst[0] |= g_cp_fine << 24;
-            ant_dst[1] |= hb_word1(&g_hb.h, (int)g_hb.looked, (int)g_hb.side);
+            ant_dst[1] |= hb_word1(&g_hb.h, (int)g_hb.looked, (int)g_hb.side, (int)g_hb.used);
             ant_dst[2] |= hb_word2(g_hb.gain);
             g_hb.looked = 0u;
             g_cp_fine = cp_up(peak >> 4);
