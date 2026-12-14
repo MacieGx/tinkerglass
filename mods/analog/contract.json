@@ -20,5 +20,14 @@
     "amplifier": "/sys/class/gpio/gpio91/value",
     "sync": "/sys/class/gpio/gpio83/value",
     "up_ms": 60000
+  },
+  "clock": {
+    "$comment": "The panel's pixel clock (view/trim.c): media0_pll, a PLL with a 24-bit fraction, found through the device tree. Only its fraction is written, through /dev/mem, by no more than most_ppm either way: that is the range the picture's clock follows the camera in (view/pace.h). version is the kernel driver's name for this PLL's register layout (dji,clk-version); with another one, or without the mark that the kernel leaves the PLL's rate alone (fixed), nothing is written.",
+    "node": "/proc/device-tree/clocks/media0_pll",
+    "reference": "/proc/device-tree/clocks/clk_tcxo/clock-frequency",
+    "mem": "/dev/mem",
+    "version": 32,
+    "fixed": "dji,no-change-rate",
+    "most_ppm": 100
   }
 }

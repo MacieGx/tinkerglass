@@ -18,4 +18,11 @@
 #define TG_GFSK_SYNC "/sys/class/gpio/gpio83/value"
 #define TG_GFSK_UP_MS 60000
 
+#define TG_CLOCK_NODE "/proc/device-tree/clocks/media0_pll"
+#define TG_CLOCK_REFERENCE "/proc/device-tree/clocks/clk_tcxo/clock-frequency"
+#define TG_CLOCK_MEM "/dev/mem"
+#define TG_CLOCK_VERSION 32
+#define TG_CLOCK_FIXED "dji,no-change-rate"
+#define TG_CLOCK_MOST_PPM 100
+
 #endif /* TG_ANALOG_CONTRACT_H */

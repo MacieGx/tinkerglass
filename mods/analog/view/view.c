@@ -42,6 +42,7 @@
 #include "scan.h"
 #include "screen.h"
 #include "service.h"
+#include "trim.h"
 #include "video.h"
 #include "tg_contract.h"
 
@@ -88,7 +89,8 @@ static void pace_now(void) {
     double missed = 0, first = 0, t[SYNCS];
     pthread_mutex_lock(&G.mu);
     h = G.p.h1; v = G.p.v1;
-    const double at = G.p.at, T = h * (double)v / PACE_PIXELS, warm = G.p.warm;
+    const int lock = G.p.lock;
+    const double at = G.p.at, T = h * (double)v / PACE_PIXELS / (1 + G.p.clock * 1e-6), warm = G.p.warm;
     pthread_mutex_unlock(&G.mu);
     do {
         int h0, v0;
@@ -105,7 +107,7 @@ static void pace_now(void) {
         if (ok) missed = pace_missed(at, T, t, n);
         if (!tries) first = missed;
         fast = pace_same(after + missed, SCREEN_START_FAST, T);         /* the next one is rather of the same kind */
-    } while (++tries < STARTS && ok && pace_again(missed, tries));
+    } while (++tries < STARTS && ok && pace_again(missed, tries, lock));
     pthread_mutex_lock(&G.mu);
     pace_set(&G.p);
     G.on = ok; G.sets += (unsigned)tries;
@@ -126,7 +128,11 @@ static void *pacer(void *arg) {
         const double t = (double)now_us();
         pthread_mutex_lock(&G.mu);
         pace_vsync(&G.p, t);
+        const double clock = pace_clock(&G.p);
+        const int move = clock != G.p.clock;
+        G.p.clock = clock;
         pthread_mutex_unlock(&G.mu);
+        if (move) trim_set(clock);
     }
 }
 
@@ -169,7 +175,7 @@ static void clock_keep(void) {
     snprintf(t, sizeof t, "skew_ppm=%.2f\n", p.skew * 1e6);
     if (!later(LATER_CLOCK, g_clock, t)) return;
     next = s + 60;
-    snprintf(t, sizeof t, "panel: skew %.2f ppm, field %.3f us, rows %.1f ms ahead\n", p.skew * 1e6, p.field, p.ahead / 1e3);
+    snprintf(t, sizeof t, "panel: skew %.2f ppm, field %.3f us, rows %.2f ms ahead, clock %+.1f ppm\n", p.skew * 1e6, p.field, p.ahead / 1e3, p.clock);
     later(LATER_LOG, "", t);
 }
 
@@ -853,6 +859,7 @@ int main(int argc, char **argv) {
     if (g_status) beside_status(g_clock, sizeof g_clock, "radio-clock");
     clock_read();
     pace_init(&G.p, skew_now(&g_skew));
+    G.p.lock = g_chase && trim_open() == 0;
     if ((G.on = g_chase && screen_timing(&h, &v) == 0)) { G.p.h = h; G.p.v = v; }
     if (pthread_create(&pa, NULL, pacer, NULL) != 0) goto out;
     pacing = 1;
@@ -944,6 +951,7 @@ out:
     }
     hud_stop();
     later_stop();
+    trim_close();
     screen_close();
     radio_close();
     fflush(NULL);
