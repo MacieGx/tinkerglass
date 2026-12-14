@@ -33,13 +33,17 @@ static double video(double n) {
     return -0.65;
 }
 
+static double fake[2];                          /* where a broad pulse comes that is none of the camera's; 0: none */
+
 static int run(long n, int noise) {
     static uint8_t ph[2048];
     int fields = 0;
     while (n > 0) {
         const int k = n < 2048 ? (int)n : 2048;
         for (int i = 0; i < k; i++) {
-            phase += video((double)(fed + i)) + 0.08 * (urand() + urand() + urand() - 1.5);
+            const double at = (double)(fed + i);
+            const int f = (at >= fake[0] && at < fake[0] + 20 * US) || (at >= fake[1] && at < fake[1] + 20 * US);
+            phase += (f && fake[0] > 0 ? -0.65 - 0.45 : video(at)) + 0.08 * (urand() + urand() + urand() - 1.5);
             ph[i] = noise ? (uint8_t)(urand() * 256) : (uint8_t)((long)lrint(phase * 256 / (2 * M_PI)) & 255);
         }
         fields += fm_cvbs_process_phase8(&d, ph, (uint32_t)k);
@@ -181,8 +185,46 @@ static void field_edge_gaps(void) {
     steady(150, "after a gap at a field's end");
 }
 
+/* Two pulses as wide as a field sync at line 154, one to three fields apart, while the camera's own come on time: the
+ * picture stays. (It jumped for a field: one frame of a flight's recording, 2026-12-14, from just that line.) */
+static void false_field_syncs(void) {
+    for (int fields = 1; fields <= 3; fields++) {
+        memset(&d, 0, sizeof d);
+        fm_cvbs_init(&d, (uint32_t)FS, 1);
+        fed = 0; phase = 0; n0 = 400.3; rs = 88172645463325252ull;
+        run((long)(0.25 * FS), 0);
+        calibrate();
+        while (d.cur_line != 100) run(16, 0);
+        const double line0 = (double)(fed - d.ph_pend_n - d.vb_len) + d.line_start - 100 * PL;
+        fake[0] = line0 + 154.3 * PL;
+        fake[1] = fake[0] + fields * 262.5 * PL;
+        run((long)(70 * PL), 0);
+        CHECK(d.v_cand == 1, "the first false pulse was not seen as one: %d", d.v_cand);
+        const uint32_t seen = d.vsync_count;
+        steady(150, fields == 1 ? "false field syncs, one field apart" : fields == 2 ? "two fields apart" : "three fields apart");
+        CHECK(d.vsync_count - seen >= 10, "the second was not seen: %u field syncs", d.vsync_count - seen);
+        fake[0] = fake[1] = 0;
+    }
+}
+
+/* The camera's fields move by whole lines, its lines stay: the other phase is still taken, and soon */
+static void fields_move(void) {
+    for (int lines = 30; lines <= 230; lines += 50) {
+        memset(&d, 0, sizeof d);
+        fm_cvbs_init(&d, (uint32_t)FS, 1);
+        fed = 0; phase = 0; n0 = 400.3; rs = 88172645463325252ull;
+        run((long)(0.25 * FS), 0);
+        calibrate();
+        n0 += lines * PL;
+        run((long)(0.06 * FS), 0);
+        steady(100, "after the fields moved by whole lines");
+    }
+}
+
 int main(void) {
     scenario(1);
+    false_field_syncs();
+    fields_move();
     starts_in_noise();
     field_edge_gaps();
     scenario(0);                        /* the old decoder: runs through, its errors are not judged */

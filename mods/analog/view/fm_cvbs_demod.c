@@ -1744,6 +1744,7 @@ static int field_sync(fm_cvbs_demod_t *d, float frac)
             /* the window judges the next one: only the rest of this vertical interval is skipped, so that field
              * syncs at another phase are seen (a camera restarted) */
             d->vsync_cooldown = 12;
+            d->v_cand = 0;                  /* the camera is where it was: what came elsewhere was not its field sync */
             d->frames_completed++;
             update_fly(d);
             return 1;
