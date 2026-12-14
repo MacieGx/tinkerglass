@@ -199,9 +199,9 @@ int main(void) {
         g_miss = k * 400;                                               /* a start up to 2 ms late is not done again */
         const result_t r = fly(k * field / 6, d * 20e-6, k & 1 ? d * 20e-6 : 0, field, 0, 900);
         CHECK(r.sets == 1 && !r.off, "%s, phase %d, %d: set %d times", name, k, d, r.sets);
-        CHECK(fabs(r.mean - PACE_AIM) < 60 && r.ahead[0] > 0 && r.ahead[1] < PACE_AIM + 400, "%s, phase %d, %d: %.0f ahead, %.0f..%.0f", name, k, d, r.mean, r.ahead[0], r.ahead[1]);
+        CHECK(fabs(r.mean - PACE_AHEAD) < 60 && r.ahead[0] > 0 && r.ahead[1] < PACE_AHEAD + 400, "%s, phase %d, %d: %.0f ahead, %.0f..%.0f", name, k, d, r.mean, r.ahead[0], r.ahead[1]);
         CHECK(r.held_late * 250 < r.held, "%s, phase %d, %d: %d of %d fields late", name, k, d, r.held_late, r.held);
-        CHECK(r.soon_late * 100 < r.soon && r.soon_mean > PACE_AIM - 60, "%s, phase %d, %d: %d of %d fields late in the first two minutes, %.0f ahead", name, k, d, r.soon_late, r.soon, r.soon_mean);
+        CHECK(r.soon_late * 100 < r.soon && r.soon_mean > PACE_AHEAD - 60, "%s, phase %d, %d: %d of %d fields late in the first two minutes, %.0f ahead", name, k, d, r.soon_late, r.soon, r.soon_mean);
         CHECK(r.trim[0] > -PACE_TRIM + 15 && r.trim[1] < PACE_TRIM - 15, "%s, phase %d, %d: clock %.1f..%.1f ppm", name, k, d, r.trim[0], r.trim[1]);
         CHECK(r.step <= PACE_STEP + 1e-9 && r.most <= PACE_TRIM + 1e-9, "%s, phase %d, %d: the clock moved by %.2f ppm at once, up to %.1f", name, k, d, r.step, r.most);
         if (!k && !d) printf("%s, clock follows: %.0f us ahead (%.0f..%.0f), %d of %d fields late, clock %.1f..%.1f ppm\n", name, r.mean, r.ahead[0], r.ahead[1], r.held_late, r.held, r.trim[0], r.trim[1]);
@@ -211,7 +211,7 @@ int main(void) {
     for (int pal = 0; pal < 2; pal++) for (int b = -1; b <= 1; b += 2) for (int k = 0; k < 4; k++) {
         g_bias = b * 8e-6;
         const result_t r = fly(k * NTSC / 4, 18e-6, 18e-6, pal ? PAL : NTSC, 0, 900);
-        CHECK(r.sets == 1 && fabs(r.mean - PACE_AIM) < 25, "%s, rate off by %d ppm, phase %d: set %d times, %.0f ahead", pal ? "PAL" : "NTSC", b * 8, k, r.sets, r.mean);
+        CHECK(r.sets == 1 && fabs(r.mean - PACE_AHEAD) < 25, "%s, rate off by %d ppm, phase %d: set %d times, %.0f ahead", pal ? "PAL" : "NTSC", b * 8, k, r.sets, r.mean);
     }
     g_bias = 0;
     {   /* far from the aim with the clock at the end of its range, nothing is learnt; and no start asks for more than the range */
@@ -220,7 +220,7 @@ int main(void) {
         p.lock = 1; p.field = NTSC;
         pace_timing(&p, &p.h1, &p.v1);
         pace_set(&p);
-        for (int i = 0; i < 200; i++) { p.ahead = PACE_AIM + 5000; p.middle = p.ahead + p.gap; pace_follow(&p); }
+        for (int i = 0; i < 200; i++) { p.ahead = PACE_AHEAD + 5000; p.middle = p.ahead + p.gap; pace_follow(&p); }
         CHECK(p.trim == PACE_TRIM && fabs(p.learnt) < 1, "at the end of the range: %.1f ppm, %.1f learnt", p.trim, p.learnt);
         p.learnt = PACE_TRIM - 5;
         p.field = NTSC * (1 - 15e-6);           /* the timing set is now 15 ppm too long */

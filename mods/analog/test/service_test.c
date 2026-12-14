@@ -34,8 +34,8 @@ int gfsk_quiet(void) { g_quiets++; if (g_quiet_fails) return -1; g_quiet = 1; re
 void gfsk_back(void) { g_quiet = 0; }
 int radio_stock(int wait) { (void)wait; g_late |= g_quiet; g_stocks++; g_hooked = 0; return 0; }
 /* The panel's clock */
-static _Atomic int g_backs;
-void trim_back(void) { g_backs++; }
+static _Atomic int g_backs, g_back_fails;
+int trim_back(void) { g_backs++; return g_back_fails ? -2 : 0; }
 
 static int fails;
 #define CHECK(c) do { if (!(c)) { printf("FAIL %s:%d %s (loads %d stocks %d)\n", __func__, __LINE__, #c, g_loads, g_stocks); fails++; } } while (0)
@@ -259,6 +259,18 @@ static void view_retune_leave(void) {
     CHECK(g_rc == 0 && g_stocks == 1 && !has("radio", "-") && has("analog.status", "state=digital") && has("analog.conf", "mode=1"));
     CHECK(g_backs == 1);                        /* the panel's clock: once, for digital */
 }
+static void a_clock_that_stays_is_no_reason_to_stop(void) {
+    g_back_fails = 1;
+    start(R5, "crash");                         /* asked for after every picture that died, and for digital */
+    pthread_join(T, NULL);
+    CHECK(g_backs == MAX_FAILS + 1 && g_stocks == 1 && has("analog.status", "state=failed"));
+    start(R5, "good");
+    CHECK(until("analog.status", "name=R5"));
+    file("analog.cmd", "set-mode digital\n");
+    pthread_join(T, NULL);
+    CHECK(g_rc == 0 && g_backs == 1 && g_stocks == 1 && has("analog.status", "state=digital"));
+    g_back_fails = 0;
+}
 static void search_then_choose(void) {
     start("search common\n", "good");
     CHECK(until("analog.status", "searched") && has("scan-results.txt", "common"));
@@ -459,7 +471,7 @@ int main(int argc, char **argv) {
     snprintf(g_settings, sizeof g_settings, "%s/settings.conf", g_dir);
     setenv("SETTINGS", g_settings, 1);
     giving_up_keeps_unknown_keys();
-    log_stays_small(); log_stays_small_while_viewing(); linked_radio_is_loaded_again(); no_command_is_lost(); half_a_command_is_taken_back(); giving_up_spares_a_newer_choice(); an_armed_aircraft_keeps_its_radio(); nor_is_it_taken_by_a_second_try(); commands(); view_retune_leave(); search_then_choose(); crashes_end_in_digital(); hang_is_restarted();
+    log_stays_small(); log_stays_small_while_viewing(); linked_radio_is_loaded_again(); no_command_is_lost(); half_a_command_is_taken_back(); giving_up_spares_a_newer_choice(); an_armed_aircraft_keeps_its_radio(); nor_is_it_taken_by_a_second_try(); commands(); view_retune_leave(); a_clock_that_stays_is_no_reason_to_stop(); search_then_choose(); crashes_end_in_digital(); hang_is_restarted();
     stop_always_restores(); radio_that_does_not_load(); after_a_killed_service(); only_one(); list_gets_the_plane();
     narrow_after_wide_gets_a_fresh_radio(); search_without_samples_gets_a_fresh_radio();
     module_is_quiet_while_analog_is_on(); module_is_left_to_the_updater_at_the_start(); module_comes_back_after_a_killed_service();

@@ -137,6 +137,12 @@ static pid_t spawn(const char *self, const want_t *w) {
     return p;
 }
 
+/* The panel's clock to its own rate, for a picture that could not do it. Where that fails it stays within the range
+ * it is moved in until the next picture starts or the goggles do: no reason to keep the radio, so it is only said. */
+static void clock_back(void) {
+    if (trim_back() == -2) say("the panel's clock could not be put back: it stays as the picture left it");
+}
+
 /* A picture that ends like this has put the panel's clock back itself */
 static int ended_well(int st) { return WIFEXITED(st) && (WEXITSTATUS(st) == 0 || WEXITSTATUS(st) == VIEW_RESTART); }
 
@@ -146,13 +152,13 @@ static void finish(pid_t p) {
     for (int64_t end = mono_ms() + QUIT_MS; mono_ms() < end; usleep(10000)) {
         int st;
         if (waitpid(p, &st, WNOHANG) != p) continue;
-        if (!ended_well(st)) trim_back();       /* it died on its way out */
+        if (!ended_well(st)) clock_back();      /* it died on its way out */
         return;
     }
     say("pid %d does not stop; killing it", (int)p);
     kill(p, SIGKILL);
     waitpid(p, NULL, 0);
-    trim_back();                        /* a picture that was killed left the panel's clock as it had it */
+    clock_back();                       /* a picture that was killed left the panel's clock as it had it */
 }
 
 static int64_t status_age(int64_t since) {      /* ms since the child wrote it, or since it started */
@@ -266,7 +272,7 @@ int service(const char *dir, const char *self, const char *hook, volatile int *s
         int st;
         if (child && waitpid(child, &st, WNOHANG) == child) {
             child = 0;
-            if (now.what == W_VIEW && !ended_well(st)) trim_back();     /* it died */
+            if (now.what == W_VIEW && !ended_well(st)) clock_back();    /* it died */
             if (now.what == W_SCAN && WIFEXITED(st) && WEXITSTATUS(st) == 0) state("searched");     /* and wait for the choice */
             else if (now.what == W_VIEW && WIFEXITED(st) && WEXITSTATUS(st) == VIEW_RESTART) {
                 say("a setting changed: the picture starts again");
@@ -288,7 +294,7 @@ int service(const char *dir, const char *self, const char *hook, volatile int *s
     }
     if (taken) gfsk_back();             /* first: it takes no time, and tgd may not leave us any */
     finish(child);
-    trim_back();                        /* digital gets the panel's clock as it was, whatever became of the picture */
+    clock_back();                       /* digital gets the panel's clock as it was, whatever became of the picture */
     if (taken && unfit && access(F.flying, F_OK) == 0) say("the radio is put back once the aircraft is disarmed");    /* entry.c sees to it */
     else if (taken) {
         say(rc ? "giving up, back to digital" : "back to digital");

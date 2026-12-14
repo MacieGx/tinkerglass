@@ -3,9 +3,10 @@
 #ifndef ANALOG_TRIM_H
 #define ANALOG_TRIM_H
 #include "../gen/tg_analog_contract.h"
-int  trim_open(void);           /* 0: the clock can be moved, and runs at its own rate; -1: not on this firmware, and nothing was touched */
+int  trim_open(void);           /* 0: the clock can be moved, and runs at its own rate; -1: not the PLL that is known, nothing to do;
+                                 * -2: it is, and could not be reached. Nothing was touched then */
 void trim_set(double ppm);      /* faster by that much than its own rate; within TRIM_MOST */
 void trim_close(void);          /* its own rate again */
-void trim_back(void);           /* the same without having opened it: after a picture that did not end by itself */
+int  trim_back(void);           /* its own rate without having opened it, after a picture that did not end by itself: as trim_open */
 #define TRIM_MOST ((double)TG_CLOCK_MOST_PPM)
 #endif

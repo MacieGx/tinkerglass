@@ -166,11 +166,11 @@ demodulates, decodes line by line and scales every line as it comes in. It is sh
 A single-sample spike in the demodulated video, which is what a click of the receiver is, is replaced by the mean of its two
 neighbours (and only if it lies outside their range by more than 1.3 rad: edges are left as they are).
 
-**The panel.** The lines are written into the picture that is on the panel, 0.75 ms before it draws them, instead of
+**The panel.** The lines are written into the picture that is on the panel, 1 ms before it draws them, instead of
 collecting a field first. For that the panel has to run exactly as fast as the camera: its timing is set once per picture,
 to the camera's field rate (NTSC 59.94 Hz, PAL 50 Hz) within 20 millionths, and from then on its pixel clock follows the
 camera: the fraction of the PLL it comes from is moved by a few millionths, so that the lines stay that far ahead for the
-whole flight ([view/pace.h](view/pace.h), [view/trim.c](view/trim.c)). About one field in a thousand has a strip of rows
+whole flight ([view/pace.h](view/pace.h), [view/trim.c](view/trim.c)). About one field in several thousand has a strip of rows
 that comes too late for that and is shown one refresh later. Where the PLL is not the one known, the timing alone is set,
 within a few millionths, and the lines are 1 to 6 ms ahead. If setting the panel fails three times, whole fields are
 shown instead.
@@ -254,7 +254,8 @@ ANALOG row stays after DJI's rows, with a copy of the first aircraft tile that i
   registers read as its own rate, or as what a run that was killed may have left of it. While it follows, it moves by
   one millionth a refresh at most; it is put back in one step: by the picture when it ends, by the service after a
   picture that died or was killed and on every way back to digital. After a killed service it stays, within those 100
-  millionths, until the next picture starts, or a power cycle.
+  millionths, until the next picture starts, or a power cycle; so it does where the service cannot reach it, which it says
+  in its log.
 - No writes to `/system`, `/vendor` or any partition.
 
 ## Build and test

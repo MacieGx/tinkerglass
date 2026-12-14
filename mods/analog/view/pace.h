@@ -31,9 +31,9 @@
 #define PACE_V_MIN   1112               /* what is tried; the panel's own 100 Hz have 1112 */
 #define PACE_V_MAX   1320
 
-#define PACE_AHEAD   1000.0             /* aim: the latest rows are written this long before they are shown */
-#define PACE_AIM     750.0              /* the same with a clock that follows. Measured: a field's latest rows come 0.5 ms later than
-                                         * the aim is counted from in 0.6 % of the fields, 0.75 ms in 0.1 %, 1 ms in 0.015 % */
+#define PACE_AHEAD   1000.0             /* aim: the latest rows are written this long before they are shown. Measured: a field's latest
+                                         * rows come 0.5 ms later than the aim is counted from in 0.6 % of the fields, 0.75 ms in 0.1 %,
+                                         * 1 ms in 0.015 %; with a clock that follows, that is how many have rows shown a refresh late */
 #define PACE_LATE    150.0              /* closer than this, or further than that: set it again */
 #define PACE_FAR     6000.0
 #define PACE_NEAR    2500.0             /* instead of that when a new picture begins: then a blink costs least */
@@ -85,8 +85,6 @@ static inline double pace_in(const pace_t *p) { return (pace_pal(p) ? 288 * 64.0
 static inline double pace_row(const pace_t *p) { return p->h / PACE_PIXELS; }
 static inline double pace_period(const pace_t *p) { return (double)p->h * p->v / PACE_PIXELS / (1 + p->clock * 1e-6); }
 
-static inline double pace_aim(const pace_t *p) { return p->lock ? PACE_AIM : PACE_AHEAD; }
-
 static inline void pace_init(pace_t *p, double skew) { memset(p, 0, sizeof *p); p->h = PACE_H; p->v = PACE_V; p->skew = skew; p->gap = PACE_GAP0; }
 
 /* The panel's vertical sync was seen: single wake-ups come late, the rhythm does not change */
@@ -106,7 +104,7 @@ static inline double pace_wait(const pace_t *p, int row0, double t) {
 
 /* The same around the aim, so that "just missed" is a little too late and not nearly a period too early */
 static inline double pace_off(const pace_t *p, double wait) {
-    const double T = pace_period(p), x = wait - pace_aim(p);
+    const double T = pace_period(p), x = wait - PACE_AHEAD;
     return x > T * 0.6 ? x - T : x;
 }
 
@@ -136,7 +134,7 @@ static inline double pace_fit(const pace_t *p) {
 static inline void pace_follow(pace_t *p) {
     if (!p->lock || !p->set || p->field <= 0) return;
     p->gap += (p->middle - p->ahead - p->gap) / PACE_GAP;
-    const double e = p->middle - p->gap - PACE_AIM, fit = pace_fit(p);
+    const double e = p->middle - p->gap - PACE_AHEAD, fit = pace_fit(p);
     /* far from the aim it is on its way there: what would be learnt then holds it on the other side for a minute (seen) */
     const double near = e > PACE_CLOSE ? PACE_CLOSE : e < -PACE_CLOSE ? -PACE_CLOSE : e;
     const double learnt = p->learnt + PACE_LEARN * near * PACE_FIELDS * p->field * 1e-6, trim = fit + learnt + PACE_PULL * e;
@@ -181,9 +179,9 @@ static inline void pace_end(pace_t *p) {
         p->least[k] = x;
     }
     /* the third lowest: a single field held up by the goggles' other work is no reason */
-    if (!p->set) { p->at = pace_aim(p) - p->least[2]; p->due = 1; return; }
-    p->ahead = p->least[2] + pace_aim(p);
-    p->middle = p->least[PACE_FIELDS / 2] + pace_aim(p);
+    if (!p->set) { p->at = PACE_AHEAD - p->least[2]; p->due = 1; return; }
+    p->ahead = p->least[2] + PACE_AHEAD;
+    p->middle = p->least[PACE_FIELDS / 2] + PACE_AHEAD;
     pace_follow(p);
     /* a camera that was switched off and on begins its fields at another moment; after a fade it does not */
     const int moved = !p->sets && p->looks < PACE_FIRST && fabs(p->ahead - p->before) > PACE_MOVED;

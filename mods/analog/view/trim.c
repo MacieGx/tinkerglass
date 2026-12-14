@@ -43,7 +43,7 @@ int trim_open(void) {
     const int fd = open(TG_CLOCK_MEM, O_RDWR | O_SYNC | O_CLOEXEC);
     void *m = fd < 0 ? MAP_FAILED : mmap(NULL, reg[1], PROT_READ | PROT_WRITE, MAP_SHARED, fd, (off_t)reg[0]);
     if (fd >= 0) close(fd);
-    if (m == MAP_FAILED) { perror("trim: " TG_CLOCK_MEM); return -1; }
+    if (m == MAP_FAILED) { perror("trim: " TG_CLOCK_MEM); return -2; }
     volatile uint32_t *r = (volatile uint32_t *)((uint8_t *)m + shift[0]);
     const uint32_t a = r[0], f = r[2] & 0xffffff;
     const uint32_t M = a & 0xfff, N = a >> 12 & 0x3f, P1 = a >> 18 & 7, P2 = a >> 21 & 7;
@@ -74,4 +74,4 @@ void trim_close(void) {
     T.reg = NULL;
 }
 
-void trim_back(void) { if (trim_open() == 0) trim_close(); }
+int trim_back(void) { const int rc = trim_open(); if (rc == 0) trim_close(); return rc; }
