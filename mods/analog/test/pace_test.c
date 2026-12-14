@@ -28,12 +28,14 @@ static double measured(void) {
 }
 static int g_real;                      /* the rows of a field come that late */
 static double g_bias;                   /* the camera's rate is thought to be off by this part, for good */
+static int g_win_y0, g_win_rows = PACE_ROWS;
 /* skew: of the panel's clock against the radio's; known: what is thought of it; field: the camera's, true time */
 static result_t fly(double phase, double skew, double known, double field, double jitter, int seconds) {
     pace_t p;
     pace_init(&p, known);
     p.lock = g_lock;
     if (g_goes_on) { p = g_last; pace_new(&p); p.set = 0; p.vsync = 0; }
+    pace_window(&p, g_win_y0, g_win_rows);
     const double slow = 1 / (1 + skew);         /* the panel's us, the radio's being true */
     double vs = 1e6, f = vs + phase;
     result_t r = { 0, 0, 0, 1e9, -1e9, -1e9, { 1e9, -1e9 }, 0, 0, 0, 0, { 1e9, -1e9 }, 0, 0, 0, 0, 0, 0 };
@@ -66,13 +68,15 @@ static result_t fly(double phase, double skew, double known, double field, doubl
         pace_begin(&p);
         double least = 1e9;
         const double T = pace_period(&p) * slow;
-        for (int row = 0; row < PACE_ROWS; row += 72) {
-            if ((i == 30 || (g_away >= 0 && i == fields / 2 + 180)) && row == 144) p.field = field;         /* known in the middle of one */
+        const int step = g_win_rows / 15;
+        const double line_in = (field > 18000 ? 288 * 64.0 : 240 * 63.5556) / g_win_rows;
+        for (int row = 0; row < g_win_rows; row += step) {
+            if ((i == 30 || (g_away >= 0 && i == fields / 2 + 180)) && row == 2 * step) p.field = field;         /* known in the middle of one */
             static double late;
             if (!row) late = measured() + 301;
-            const double t = f + row * (field > 18000 ? 17.067 : 14.124) + (g_real ? late + rnd() * 100 : rnd() * jitter);
+            const double t = f + row * line_in + (g_real ? late + rnd() * 100 : rnd() * jitter);
             pace_rows(&p, row, t);
-            double w = fmod(vs + (PACE_BLANK + row) * pace_row(&p) * slow - t, T);
+            double w = fmod(vs + (PACE_BLANK + g_win_y0 + row) * pace_row(&p) * slow - t, T);
             if (w < 0) w += T;
             if (w > T * 0.8) w -= T;
             if (w < least) least = w;
@@ -236,6 +240,24 @@ int main(void) {
     CHECK(fabs(p.vsync - 1e6 - pace_period(&p)) < 20, "%.0f", p.vsync - 1e6 - pace_period(&p));
     pace_vsync(&p, 9e6);
     CHECK(p.vsync == 9e6, "%.0f", p.vsync);
+    /* centred 1280x960 window (Native 2x) on the 1080-row panel: y0 = 60, rows = 960 */
+    g_win_y0 = 60; g_win_rows = 960;
+    for (int pal = 0; pal < 2; pal++) for (int k = 0; k < 12; k++) {
+        const double field = pal ? PAL : NTSC;
+        const result_t r = fly(k * field / 12, 18e-6, 18e-6, field, 500, 300);
+        CHECK(r.sets == 1 && !r.late && r.high < 5000, "window %s phase %d: set %d times, %d late, %.0f..%.0f", pal ? "PAL" : "NTSC", k, r.sets, r.late, r.low, r.high);
+    }
+    /* the same window with a clock that follows: the panel runs down its rows faster than they come in, so the lowest decide */
+    g_lock = g_real = g_cold = 1;
+    for (int pal = 0; pal < 2; pal++) for (int k = 0; k < 6; k++) for (int d = -2; d <= 2; d++) {
+        const double field = (pal ? PAL : NTSC) * (1 + d * 35e-6);
+        const result_t r = fly(k * field / 6, d * 20e-6, k & 1 ? d * 20e-6 : 0, field, 0, 600);
+        CHECK(r.sets == 1 && !r.off && fabs(r.mean - PACE_AHEAD) < 60 && r.held_late * 250 < r.held && r.trim[0] > -PACE_TRIM + 15 && r.trim[1] < PACE_TRIM - 15,
+              "window %s, clock follows, phase %d, %d: set %d times, %.0f ahead, %d of %d late, clock %.1f..%.1f ppm", pal ? "PAL" : "NTSC", k, d, r.sets, r.mean, r.held_late, r.held, r.trim[0], r.trim[1]);
+        if (!k && !d) printf("window %s, clock follows: %.0f us ahead (%.0f..%.0f), %d of %d fields late, clock %.1f..%.1f ppm, panel %d x %d\n", pal ? "PAL" : "NTSC", r.mean, r.ahead[0], r.ahead[1], r.held_late, r.held, r.trim[0], r.trim[1], g_last.h, g_last.v);
+    }
+    g_lock = g_real = g_cold = 0;
+    g_win_y0 = 0; g_win_rows = PACE_ROWS;
     if (g_fails) printf("%d failed\n", g_fails); else printf("ok\n");
     return g_fails != 0;
 }

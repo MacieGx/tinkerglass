@@ -61,6 +61,7 @@
 
 typedef struct {
     int h, v;                           /* the panel's timing */
+    int rows, y0;                       /* the picture's rows, and where on the panel the first one lies */
     double vsync;                       /* a recent one; 0: none yet */
     double field;                       /* samples in one of the camera's fields, in us of the radio's clock; 0: not known */
     double warm;                        /* how much longer they will get, as a part of it */
@@ -81,11 +82,12 @@ typedef struct {
 
 static inline int pace_pal(const pace_t *p) { return p->field > 18000; }
 /* A row takes this long to come in */
-static inline double pace_in(const pace_t *p) { return (pace_pal(p) ? 288 * 64.0 : 240 * 63.5556) / PACE_ROWS; }
+static inline double pace_in(const pace_t *p) { return (pace_pal(p) ? 288 * 64.0 : 240 * 63.5556) / p->rows; }
 static inline double pace_row(const pace_t *p) { return p->h / PACE_PIXELS; }
 static inline double pace_period(const pace_t *p) { return (double)p->h * p->v / PACE_PIXELS / (1 + p->clock * 1e-6); }
 
-static inline void pace_init(pace_t *p, double skew) { memset(p, 0, sizeof *p); p->h = PACE_H; p->v = PACE_V; p->skew = skew; p->gap = PACE_GAP0; }
+static inline void pace_init(pace_t *p, double skew) { memset(p, 0, sizeof *p); p->h = PACE_H; p->v = PACE_V; p->rows = PACE_ROWS; p->skew = skew; p->gap = PACE_GAP0; }
+static inline void pace_window(pace_t *p, int y0, int rows) { p->y0 = y0; p->rows = rows; }
 
 /* The panel's vertical sync was seen: single wake-ups come late, the rhythm does not change */
 static inline void pace_vsync(pace_t *p, double t) {
@@ -98,7 +100,7 @@ static inline void pace_vsync(pace_t *p, double t) {
 
 /* Rows from row0 on are written at t: how long until the panel shows them, 0 to a period */
 static inline double pace_wait(const pace_t *p, int row0, double t) {
-    const double T = pace_period(p), w = fmod(p->vsync + (PACE_BLANK + row0) * pace_row(p) - t, T);
+    const double T = pace_period(p), w = fmod(p->vsync + (PACE_BLANK + p->y0 + row0) * pace_row(p) - t, T);
     return w < 0 ? w + T : w;
 }
 
@@ -117,7 +119,7 @@ static inline void pace_timing(const pace_t *p, int *h, int *v) {
     for (int i = PACE_V_MIN; i <= PACE_V_MAX; i++) {
         /* with a clock that follows, the rows' time counts: what the panel's differs by, the lower rows wait longer */
         for (double k = p->lock ? floor(want / i) : ceil(want / i), n = 0; n < (p->lock ? 2 : 1); n++, k++) {
-            const double ppm = (k * i / want - 1) * 1e6, rows = fabs(k / PACE_PIXELS - pace_in(p)) * PACE_ROWS;
+            const double ppm = (k * i / want - 1) * 1e6, rows = fabs(k / PACE_PIXELS - pace_in(p)) * p->rows;
             const double cost = p->lock ? (fabs(ppm) > PACE_FIT ? 1e17 : rows + fabs(ppm)) : ppm * 150 + rows / 2;
             if (cost < best) { best = cost; *h = (int)k; *v = i; }
         }
@@ -156,7 +158,7 @@ static inline void pace_begin(pace_t *p) {
 }
 static inline double pace_rows(pace_t *p, int row0, double t) {
     const double w = pace_wait(p, row0, t);
-    const double x = p->set ? pace_off(p, w) : (PACE_BLANK + row0) * (p->h1 / PACE_PIXELS) - t;
+    const double x = p->set ? pace_off(p, w) : (PACE_BLANK + p->y0 + row0) * (p->h1 / PACE_PIXELS) - t;
     if (x < p->now) p->now = x;
     return w;
 }
