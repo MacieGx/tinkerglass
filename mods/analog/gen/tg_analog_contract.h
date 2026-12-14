@@ -8,10 +8,13 @@
 #define TG_RECORD_SETTLE_MS 20000
 #define TG_RECORD_MIN_FRAMES 150
 #define TG_RECORD_SLACK_MS 1000
-#define TG_RECORD_DJI_FPS_NUM 3276800
-#define TG_RECORD_DJI_FPS_DEN 65536
+#define TG_RECORD_PAL_FPS_NUM 3276800
+#define TG_RECORD_PAL_FPS_DEN 65536
 #define TG_RECORD_NTSC_FPS_NUM 60000
 #define TG_RECORD_NTSC_FPS_DEN 1001
+
+#define TG_CAPTURE_SERVER "/system/bin/dji_media_server"
+#define TG_CAPTURE_LIB "/system/lib64/libOmxLcdcWBSource.so"
 
 #define TG_GFSK_RESET "/sys/class/gpio/gpio56/value"
 #define TG_GFSK_AMPLIFIER "/sys/class/gpio/gpio91/value"

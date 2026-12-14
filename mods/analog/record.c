@@ -1,18 +1,20 @@
 /*
  * record — the goggles' recorder while the radio is analog (Goggles 3, fw 01.00.1600).
  *
- * DJI's media service encodes what the display shows (the display controller's write-back, 1080p at 30
- * frames a second) and writes the usual DJI_nnnn.MOV; it asks for no aircraft. Only the ways to it do: the
+ * DJI's media service encodes what the display shows (the display controller's write-back, 1080p, for a recording of
+ * ours every field: capture.c) and writes the usual DJI_nnnn.MOV; it asks for no aircraft. Only the ways to it do: the
  * shortcut bar's Record (stock_ui.c) and the handler of the buttons, "sdr state is disconnected, override
  * this trigger". While analog, both lead here. The UI shows DJI's own REC sign with the time.
  *
- * The frames come every second refresh of the panel, none lost (stopwatch over 7 min, a frame every 2.0000 refreshes).
- * The muxer puts each on a grid of the recorder's frame rate, 50 a second from DJI's recorder_cfg.json, by its gap to
+ * By itself DJI takes every second refresh of the panel, none lost (stopwatch over 7 min, a frame every 2.0000 refreshes).
+ * The muxer puts each on a grid of the recorder's frame rate (50 a second in this measurement), by its gap to
  * the one before; at the camera's 59.94 Hz the gaps of 33.4 ms round up more often than down and the file runs 4 to 6 %
  * slow (measured). So a recording of ours with NTSC starts with the recorder set to 59.94, through the client DJI's own
  * RecordManager uses, and the worker gives its rate back once the recorder is idle again: a session that ends meanwhile
- * leaves it to O4 only when it ends during such a recording. The file and the Album are then within 0.1 % (measured).
- * PAL's 25 frames already fit the grid of 50. What is left goes when a recording of ours is over: its files get one
+ * leaves it to O4 only when it ends during such a recording. The file and the Album are then within 0.1 % at every
+ * second field, DJI's own file 1.3 % slow at every field (measured).
+ * PAL gets a grid of 50 the same way: DJI's is 48, 50 or 60, as the last O4 stream had it. A recording whose grid is
+ * not the camera's stays at every second refresh. What is left goes when a recording of ours is over: its files get one
  * frame every so many fields, as many as the time it took says (movtime.c).
  *
  * SPDX-License-Identifier: AGPL-3.0-or-later
@@ -32,6 +34,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "capture.h"
 #include "movtime.h"
 #include "record.h"
 #include "stock_ui.h"
@@ -39,6 +42,9 @@
 
 enum { BY_QUICK_BAR = RECORD_BY_QUICK_BAR, BY_TOOL_BAR, BY_DEBUG_UI, BY_RC, BY_MOTOR_UP, BY_MOTOR_OFF };
 enum { IDLE = 1, STARTING, RECORDING, STOPPING };       /* media_rec_record_status_e */
+
+#define F_GET(x) __atomic_load_n(&(x), __ATOMIC_ACQUIRE)
+#define F_SET(x, v) __atomic_store_n(&(x), (v), __ATOMIC_RELEASE)
 
 static const tg_host *H;
 static struct { void *(*get)(void); int (*start)(void *), (*stop)(void *), (*state)(void *); void **instance; } R;
@@ -65,7 +71,8 @@ static pthread_mutex_t g_rate = PTHREAD_MUTEX_INITIALIZER;
 static struct {
     int (*get)(void *, rec_param_t *), (*set)(void *, rec_param_t *);
     uint32_t num, den, dji_num, dji_den;        /* the recorder's rate when known; DJI's as read before we changed it */
-    int known, fails, pause;                    /* fails and pause: the worker's */
+    int known, lent;                            /* lent: changed by us and not yet given back */
+    int fails, pause;                           /* the worker's */
 } P;
 
 static int rate(void *rm, int set, uint32_t *num, uint32_t *den)
@@ -82,17 +89,14 @@ static int rate(void *rm, int set, uint32_t *num, uint32_t *den)
 }
 
 static int is_ntsc(uint32_t num, uint32_t den) { return num == TG_RECORD_NTSC_FPS_NUM && den == TG_RECORD_NTSC_FPS_DEN; }
+static int is_fps(uint32_t num, uint32_t den, uint32_t to_num, uint32_t to_den) { return den && (uint64_t)num * to_den == (uint64_t)to_num * den; }
 
-int record_rate(int start, int standard, int idle, int pending, uint32_t num, uint32_t den, uint32_t *to_num, uint32_t *to_den)
+int record_rate(int start, int standard, int idle, int pending, int lent, uint32_t num, uint32_t den, uint32_t *to_num, uint32_t *to_den)
 {
-    const int ours = is_ntsc(num, den);
-    if (!den) return 0;
-    if (start && standard == RECORD_NTSC && !ours) { *to_num = TG_RECORD_NTSC_FPS_NUM; *to_den = TG_RECORD_NTSC_FPS_DEN; return 1; }
-    if (ours && (start ? standard == RECORD_PAL : idle && !pending)) {
-        *to_num = TG_RECORD_DJI_FPS_NUM; *to_den = TG_RECORD_DJI_FPS_DEN;
-        return 1;
-    }
-    return 0;
+    if (!den || (start ? !standard : !idle || pending || !(lent || is_ntsc(num, den)))) return 0;
+    *to_num = start && standard == RECORD_NTSC ? TG_RECORD_NTSC_FPS_NUM : TG_RECORD_PAL_FPS_NUM;
+    *to_den = start && standard == RECORD_NTSC ? TG_RECORD_NTSC_FPS_DEN : TG_RECORD_PAL_FPS_DEN;
+    return !start || !is_fps(num, den, *to_num, *to_den);
 }
 
 /* Under g_rate: the rate read if not known; 0 when known */
@@ -101,20 +105,38 @@ static int rate_known(void *rm)
     if (P.known) return 0;
     if (rate(rm, 0, &P.num, &P.den)) return -1;         /* no recorder yet: no call made */
     P.known = 1;
-    if (!is_ntsc(P.num, P.den) && P.den) { P.dji_num = P.num; P.dji_den = P.den; }
+    if (!P.lent && !is_ntsc(P.num, P.den) && P.den) { P.dji_num = P.num; P.dji_den = P.den; }
     return 0;
 }
 
-/* Under g_rate: sets the rate record_rate wants, DJI's own as read in place of the constant; 1: a call made */
+/* Under g_rate: sets the rate record_rate wants, or gives DJI's own back as read, 50 when never read; 1: a call made */
 static int rate_change(void *rm, int start, int standard, int idle, int pending)
 {
     uint32_t n, d;
-    if (rate_known(rm) || !record_rate(start, standard, idle, pending, P.num, P.den, &n, &d)) return 0;
-    if (n == TG_RECORD_DJI_FPS_NUM && d == TG_RECORD_DJI_FPS_DEN && P.dji_den) { n = P.dji_num; d = P.dji_den; }
+    if (rate_known(rm) || !record_rate(start, standard, idle, pending, P.lent, P.num, P.den, &n, &d)) return 0;
+    if (!start && P.dji_den) { n = P.dji_num; d = P.dji_den; }
     const int r = rate(rm, 1, &n, &d);
+    if (!r) P.lent = start;
     TG_LOG(H, r ? TG_WARN : TG_INFO, "recording: frame rate %u/%u, was %u/%u: %d", n, d, P.num, P.den, r);
     P.known = 0;                        /* read back next time */
     return 1;
+}
+
+/* Under g_rate: 1 while the capture may take every refresh, at first too: a session that ended during a recording left
+ * it so */
+static int g_full = 1;
+static int g_full_pause;                /* rounds until the next try to give it back */
+
+/* Under g_rate, at a start of ours, after its rate was set */
+static void capture_start(void *rm, int standard)
+{
+    if (!standard || rate_known(rm)) return;
+    if (standard == RECORD_NTSC ? !is_ntsc(P.num, P.den) : !is_fps(P.num, P.den, TG_RECORD_PAL_FPS_NUM, TG_RECORD_PAL_FPS_DEN)) return;
+    const int r = capture_full(1);
+    F_SET(g_full, 1);
+    g_full_pause = 0;
+    if (r < 0) TG_LOG(H, TG_WARN, "recording: every second field, DJI's capture is not changed: %d", r);
+    else TG_LOG(H, TG_INFO, "recording: every field");
 }
 
 static volatile int g_ours;             /* started while analog */
@@ -135,8 +157,6 @@ static char g_last[64];                 /* worker only: the last file retimed (o
 static const char *g_dcim = TG_RECORD_DCIM;
 
 static int64_t now_ns(clockid_t c) { struct timespec t; clock_gettime(c, &t); return (int64_t)t.tv_sec * 1000000000 + t.tv_nsec; }
-#define F_GET(x) __atomic_load_n(&(x), __ATOMIC_ACQUIRE)
-#define F_SET(x, v) __atomic_store_n(&(x), (v), __ATOMIC_RELEASE)
 
 double record_period(double wall, unsigned frames, double field)
 {
@@ -173,6 +193,24 @@ static void rate_step(void *rm)
     pthread_mutex_unlock(&g_rate);
 }
 
+/* DJI's every second refresh back: once the recorder is idle, or at once when analog is off, whatever it records then.
+ * Before record_start too, H is NULL there */
+static void capture_step(void *rm, int analog)
+{
+    if (!F_GET(g_full)) return;
+    const int s = state_of(rm);         /* before the lock, as in rate_step */
+    pthread_mutex_lock(&g_rate);
+    if (g_full_pause > 0) g_full_pause--;
+    else if (g_full && (!analog || (s == IDLE && !F_GET(F.pending)))) {
+        const int r = capture_full(0);
+        if (r == CAPTURE_LATER) g_full_pause = RATE_PAUSE;
+        else F_SET(g_full, 0);
+        if (H && r == CAPTURE_CHANGED) TG_LOG(H, TG_INFO, "recording: DJI's every second refresh again");
+        if (H && r == CAPTURE_UNKNOWN) TG_LOG(H, TG_WARN, "recording: DJI's capture is not the one we know: every second field");
+    }
+    pthread_mutex_unlock(&g_rate);
+}
+
 int record_press(int trigger, int long_press)
 {
     if (!R.get || !stock_ui_analog()) return 0;
@@ -181,7 +219,10 @@ int record_press(int trigger, int long_press)
     if (want) {
         pthread_mutex_lock(&g_rate);
         F_SET(F.pending, now_ns(CLOCK_MONOTONIC));
-        rate_change(R.get(), 1, F_GET(F.standard), 1, 1);
+        const int standard = F_GET(F.standard);
+        P.known = 0;                    /* DJI's changes with the O4 stream */
+        rate_change(R.get(), 1, standard, 1, 1);
+        capture_start(R.get(), standard);
         pthread_mutex_unlock(&g_rate);
     }
     int r = want ? R.start(R.get()) : R.stop(R.get());
@@ -293,6 +334,7 @@ void record_step(int analog, const char *status)
     if (!g_field) g_field = REC_FIELD_NTSC;
     F_SET(F.standard, analog && standard ? (pal ? RECORD_PAL : RECORD_NTSC) : 0);
     if (rm) rate_step(rm);
+    capture_step(rm, analog);
     if (rm && F_GET(F.armed)) retime_step(rm);
     if (analog || !g_ours) return;
     g_ours = 0;
@@ -314,5 +356,8 @@ void record_start(const tg_host *host)
     *(void **)&P.set = dlsym(RTLD_DEFAULT, "media_recorder_set_param");
     if (get && R.start && R.stop && R.state) *(void **)&R.get = get;
     else TG_LOG(H, TG_WARN, "no recording while analog: missing symbols");
-    if (!R.instance || !P.get || !P.set) TG_LOG(H, TG_WARN, "recording: the frame rate and times of DJI's files stay as DJI has them: missing symbols");
+    if (!R.instance || !P.get || !P.set) {
+        P.get = P.set = NULL;           /* without the manager the worker would give nothing back */
+        TG_LOG(H, TG_WARN, "recording: the frame rate and times of DJI's files stay as DJI has them: missing symbols");
+    }
 }

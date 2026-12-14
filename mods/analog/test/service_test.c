@@ -32,6 +32,8 @@ int radio_load(const char *hook, const volatile int *stop) {
 static _Atomic int g_quiet, g_quiets, g_quiet_fails, g_late;      /* late: still quiet when the radio was put back */
 int gfsk_quiet(void) { g_quiets++; if (g_quiet_fails) return -1; g_quiet = 1; return 0; }
 void gfsk_back(void) { g_quiet = 0; }
+static int g_full;                      /* a recording's change in DJI's capture */
+int capture_full(int on) { const int was = g_full; g_full = on; return was == on ? CAPTURE_OK : CAPTURE_CHANGED; }
 int radio_stock(int wait) { (void)wait; g_late |= g_quiet; g_stocks++; g_hooked = 0; return 0; }
 
 static int fails;
@@ -392,6 +394,11 @@ static void module_is_quiet_while_analog_is_on(void) {
     start(R5, "crash");
     pthread_join(T, NULL);
     CHECK(g_rc == 1 && !g_quiet);
+    g_full = 1;                 /* the UI ended while it recorded */
+    start(R5, "good");
+    CHECK(quiet_comes() && g_full);
+    end();
+    CHECK(!g_full);
     CHECK(!g_late);             /* before the radio, which may take longer than tgd waits */
 }
 static void module_is_left_to_the_updater_at_the_start(void) {

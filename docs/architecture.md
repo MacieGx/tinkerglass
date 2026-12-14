@@ -82,7 +82,8 @@ policy or `file_contexts` file is edited. Nothing in the runtime uses `/data/loc
 ## Processes and SELinux domains
 
 Nothing of ours runs inside DJI's daemons except the stock UI, `dji_glasses`, and only when `tgd`
-started it. Which domain a part runs in depends on who started `tgd`:
+started it (the analog mod changes one instruction in `dji_media_server`'s memory while it records: I13 in
+[safety.md](safety.md)). Which domain a part runs in depends on who started `tgd`:
 
 | Part | Process | Started by | Domain at boot start | Domain in a host session |
 |---|---|---|---|---|
