@@ -285,6 +285,7 @@ int service(const char *dir, const char *self, const char *hook, volatile int *s
         if (radio_stock(!*stop) == 0) unlink(F.radio);
         else rc = 1;
     }
+    capture_full(0);                    /* again: until here the UI could start another, and the first may have failed */
     if (rc) forget_mode();
     state(rc ? "failed" : "digital");
     close(lock);

@@ -36,6 +36,7 @@
 #include <unistd.h>
 
 #include "capture.h"
+#include "files_lock.h"
 #include "movtime.h"
 #include "record.h"
 #include "stock_ui.h"
@@ -72,7 +73,7 @@ static pthread_mutex_t g_rate = PTHREAD_MUTEX_INITIALIZER;
 static struct {
     int (*get)(void *, rec_param_t *), (*set)(void *, rec_param_t *);
     uint32_t num, den, dji_num, dji_den;        /* the recorder's rate when known; DJI's as read before we changed it */
-    int known, lent;                            /* lent: changed by us and not yet given back */
+    int known, lent;                            /* lent: the rate is one of ours, not yet given back */
     int asked;                                  /* the note of a session before this one was looked for */
     int fails, pause;                           /* the worker's */
 } P;
@@ -101,14 +102,11 @@ static void boot_id(char *b, size_t n)
     b[strcspn(b, "\n")] = 0;
 }
 
-static void note_write(uint32_t num, uint32_t den)
+static int note_write(uint32_t num, uint32_t den)
 {
-    char boot[64];
-    FILE *f = fopen(g_note, "we");
-    if (!f) return;
+    char boot[64], line[96];
     boot_id(boot, sizeof boot);
-    fprintf(f, "%u %u %s\n", num, den, boot);
-    fclose(f);
+    return files_replace(g_note, line, (size_t)snprintf(line, sizeof line, "%u %u %s\n", num, den, boot));
 }
 
 static int note_read(uint32_t *num, uint32_t *den)
@@ -128,9 +126,12 @@ static int note_read(uint32_t *num, uint32_t *den)
 static int is_ntsc(uint32_t num, uint32_t den) { return num == TG_RECORD_NTSC_FPS_NUM && den == TG_RECORD_NTSC_FPS_DEN; }
 static int is_fps(uint32_t num, uint32_t den, uint32_t to_num, uint32_t to_den) { return den && (uint64_t)num * to_den == (uint64_t)to_num * den; }
 
-int record_rate(int start, int standard, int idle, int pending, int lent, uint32_t num, uint32_t den, uint32_t *to_num, uint32_t *to_den)
+/* DJI writes its rates over 65536, its 50 too: these are only ever ours */
+static int is_ours(uint32_t num, uint32_t den) { return is_ntsc(num, den) || (num == TG_RECORD_PAL_FPS_NUM && den == TG_RECORD_PAL_FPS_DEN); }
+
+int record_rate(int start, int standard, int idle, int pending, uint32_t num, uint32_t den, uint32_t *to_num, uint32_t *to_den)
 {
-    if (!den || (start ? !standard : !idle || pending || !(lent || is_ntsc(num, den)))) return 0;
+    if (!den || (start ? !standard : !idle || pending || !is_ours(num, den))) return 0;
     *to_num = !start ? TG_RECORD_DJI_FPS_NUM : standard == RECORD_NTSC ? TG_RECORD_NTSC_FPS_NUM : TG_RECORD_PAL_FPS_NUM;
     *to_den = !start ? TG_RECORD_DJI_FPS_DEN : standard == RECORD_NTSC ? TG_RECORD_NTSC_FPS_DEN : TG_RECORD_PAL_FPS_DEN;
     return !start || !is_fps(num, den, *to_num, *to_den);
@@ -142,10 +143,10 @@ static int rate_known(void *rm)
     if (P.known) return 0;
     if (rate(rm, 0, &P.num, &P.den)) return -1;         /* no recorder yet: no call made */
     P.known = 1;
-    if (!P.asked) { P.asked = 1; P.lent = note_read(&P.dji_num, &P.dji_den); }
-    if (P.den && !is_ntsc(P.num, P.den) && !(P.lent && is_fps(P.num, P.den, TG_RECORD_PAL_FPS_NUM, TG_RECORD_PAL_FPS_DEN))) {
-        P.dji_num = P.num; P.dji_den = P.den;   /* none of ours: DJI set it, meanwhile too */
-        P.lent = 0;
+    if (!P.asked) { P.asked = 1; note_read(&P.dji_num, &P.dji_den); }
+    P.lent = is_ours(P.num, P.den);
+    if (P.den && !P.lent) {
+        P.dji_num = P.num; P.dji_den = P.den;   /* DJI set it, meanwhile too */
         unlink(g_note);
     }
     return 0;
@@ -156,9 +157,10 @@ static int rate_change(void *rm, int start, int standard, int idle, int pending)
 {
     uint32_t n, d;
     if (!start && P.lent && idle && !pending) P.known = 0;      /* an O4 stream may have set its own meanwhile */
-    if (rate_known(rm) || !record_rate(start, standard, idle, pending, P.lent, P.num, P.den, &n, &d)) return 0;
+    if (rate_known(rm) || !record_rate(start, standard, idle, pending, P.num, P.den, &n, &d)) return 0;
     if (!start && P.dji_den) { n = P.dji_num; d = P.dji_den; }
-    if (start && P.dji_den) note_write(P.dji_num, P.dji_den);
+    if (start && P.dji_den && note_write(P.dji_num, P.dji_den))         /* still known as ours by a later session */
+        TG_LOG(H, TG_WARN, "recording: DJI's frame rate is not written down: 60 if this session ends before it is given back");
     const int r = rate(rm, 1, &n, &d);
     if (!r) P.lent = start;
     if (!P.lent) unlink(g_note);

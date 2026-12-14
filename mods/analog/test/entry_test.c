@@ -43,6 +43,7 @@ static int fake_run_path(int kind, const char *mod, char *out, int n) {
 /* A recorder of DJI's, as record.c uses it */
 static struct { int state, start_slow, start_fails, set_fails, full, full_result, gives_back, full_at_start; uint32_t num, den; uint8_t manager[64]; void *instance; } D;
 #define DJI48 3145728
+#define DJI50 3276800
 #define DJI60 3932160                   /* over 65536: DJI's own after an O4 stream of 60 or 120 */
 int capture_full(int on)
 {
@@ -59,8 +60,8 @@ static int rec_state(void *rm) { (void)rm; return D.state; }
 static int rec_get_param(void *h, rec_param_t *p) { (void)h; p->fps_num = D.num; p->fps_den = D.den; return 0; }
 static int rec_set_param(void *h, rec_param_t *p) { (void)h; if (!D.set_fails) { D.num = p->fps_num; D.den = p->fps_den; } return D.set_fails; }
 
-static int logged;
-static void count_log(char level, const char *mod, const char *fmt, ...) { (void)level; (void)mod; (void)fmt; logged++; }
+static int logged, g_warned;
+static void count_log(char level, const char *mod, const char *fmt, ...) { (void)mod; (void)fmt; logged++; g_warned += level == TG_WARN; }
 
 int main(void)
 {
@@ -271,24 +272,24 @@ int main(void)
 
     /* ---- the recorder's frame rate: 59.94 while analog is on with NTSC, DJI's otherwise ---- */
     {
-        const uint32_t dn = TG_RECORD_PAL_FPS_NUM, dd = TG_RECORD_PAL_FPS_DEN, nn = TG_RECORD_NTSC_FPS_NUM, nd = TG_RECORD_NTSC_FPS_DEN;
+        const uint32_t dn = DJI50, dd = 65536, pn = TG_RECORD_PAL_FPS_NUM, pd = TG_RECORD_PAL_FPS_DEN, nn = TG_RECORD_NTSC_FPS_NUM, nd = TG_RECORD_NTSC_FPS_DEN;
         uint32_t n = 0, d = 0;
         const int N = RECORD_NTSC, P = RECORD_PAL;
-        CHECK(record_rate(1, N, 1, 1, 0, dn, dd, &n, &d) == 1 && n == nn && d == nd, "a start with NTSC: the grid of 59.94");
-        CHECK(record_rate(1, N, 1, 1, 0, nn, nd, &n, &d) == 0, "already so: no call");
-        CHECK(record_rate(1, P, 1, 1, 0, dn, dd, &n, &d) == 0, "a start with PAL: 50 fits");
-        CHECK(record_rate(1, P, 1, 1, 0, DJI60, dd, &n, &d) == 1 && n == dn && d == dd, "a start with PAL, DJI's at 60: 50");
-        CHECK(record_rate(1, P, 1, 1, 0, 50, 1, &n, &d) == 0, "50 in other words");
-        CHECK(record_rate(0, 0, 1, 0, 1, dn, dd, &n, &d) == 1 && record_rate(0, 0, 1, 1, 1, dn, dd, &n, &d) == 0, "a lent 50 goes back too, not for a start pending");
-        CHECK(record_rate(1, P, 1, 1, 0, nn, nd, &n, &d) == 1 && n == dn && d == dd, "a start with PAL after NTSC: 50");
-        CHECK(record_rate(1, 0, 1, 1, 0, dn, dd, &n, &d) == 0 && record_rate(1, 0, 1, 1, 0, nn, nd, &n, &d) == 0,
+        CHECK(record_rate(1, N, 1, 1, dn, dd, &n, &d) == 1 && n == nn && d == nd, "a start with NTSC: the grid of 59.94");
+        CHECK(record_rate(1, N, 1, 1, nn, nd, &n, &d) == 0, "already so: no call");
+        CHECK(record_rate(1, P, 1, 1, dn, dd, &n, &d) == 0, "a start with PAL: 50 fits");
+        CHECK(record_rate(1, P, 1, 1, DJI60, dd, &n, &d) == 1 && n == pn && d == pd, "a start with PAL, DJI's at 60: 50");
+        CHECK(record_rate(1, P, 1, 1, 50, 1, &n, &d) == 0, "50 in other words");
+        CHECK(record_rate(0, 0, 1, 0, pn, pd, &n, &d) == 1 && n == DJI60 && record_rate(0, 0, 1, 1, pn, pd, &n, &d) == 0, "our 50 goes back too, not for a start pending");
+        CHECK(record_rate(1, P, 1, 1, nn, nd, &n, &d) == 1 && n == pn && d == pd, "a start with PAL after NTSC: 50");
+        CHECK(record_rate(1, 0, 1, 1, dn, dd, &n, &d) == 0 && record_rate(1, 0, 1, 1, nn, nd, &n, &d) == 0,
               "a start with the standard not known (picture paused): as it is");
-        CHECK(record_rate(0, N, 1, 0, 0, nn, nd, &n, &d) == 1 && n == DJI60 && d == dd,
+        CHECK(record_rate(0, N, 1, 0, nn, nd, &n, &d) == 1 && n == DJI60 && d == dd,
               "idle with no start pending: DJI's back, analog on or not (also what a crash left)");
-        CHECK(record_rate(0, N, 1, 0, 0, dn, dd, &n, &d) == 0, "the worker never sets the camera's");
-        CHECK(record_rate(0, N, 1, 1, 0, nn, nd, &n, &d) == 0, "a start pending: kept for it");
-        CHECK(record_rate(0, 0, 0, 0, 0, nn, nd, &n, &d) == 0, "not while starting, recording or stopping");
-        CHECK(record_rate(1, N, 1, 1, 0, 0, 0, &n, &d) == 0 && record_rate(0, 0, 1, 0, 0, 0, 0, &n, &d) == 0, "a rate not read");
+        CHECK(record_rate(0, N, 1, 0, dn, dd, &n, &d) == 0, "DJI's own 50 is not taken for ours");
+        CHECK(record_rate(0, N, 1, 1, nn, nd, &n, &d) == 0, "a start pending: kept for it");
+        CHECK(record_rate(0, 0, 0, 0, nn, nd, &n, &d) == 0, "not while starting, recording or stopping");
+        CHECK(record_rate(1, N, 1, 1, 0, 0, &n, &d) == 0 && record_rate(0, 0, 1, 0, 0, 0, &n, &d) == 0, "a rate not read");
     }
 
     /* ---- a recording of ours takes every field: from before its start until the recorder is idle again ---- */
@@ -337,9 +338,9 @@ int main(void)
         CHECK(D.num == DJI60, "and the rate, its 60 and not our 50");
 
         record_step(1, ntsc_on);
-        D.num = TG_RECORD_PAL_FPS_NUM;  /* another O4 stream meanwhile */
+        D.num = DJI50; D.den = 65536;   /* another O4 stream meanwhile */
         record_press(BY_QUICK_BAR, 0); record_step(1, ntsc_on); D.state = IDLE; record_step(1, ntsc_on);
-        CHECK(D.num == TG_RECORD_PAL_FPS_NUM, "DJI's rate is read again at each start");
+        CHECK(D.num == DJI50, "DJI's rate is read again at each start");
 
         record_step(1, ntsc_on); D.set_fails = 1; record_press(BY_QUICK_BAR, 0);
         CHECK(D.state == STARTING && !D.full_at_start, "the rate does not change: recorded, every second field");
@@ -381,7 +382,18 @@ int main(void)
 
         NEW_SESSION(); D.num = DJI60; record_step(1, pal_on); record_press(BY_QUICK_BAR, 0);
         NEW_SESSION(); record_step(0, NULL);
-        CHECK(D.num == DJI60 && access(note, F_OK), "PAL too, though its 50 could be DJI's own");
+        CHECK(D.num == DJI60 && access(note, F_OK), "PAL too");
+
+        NEW_SESSION(); D.num = DJI60; record_step(1, pal_on); record_press(BY_QUICK_BAR, 0); unlink(note);
+        NEW_SESSION(); record_step(0, NULL);
+        CHECK(D.num == DJI60 && D.den == 65536, "our 50 without a note: known as ours, 60");
+
+        g_note = "/nonexistent/recorder.rate";
+        NEW_SESSION(); D.num = DJI48; g_warned = 0; record_step(1, pal_on); record_press(BY_QUICK_BAR, 0);
+        CHECK(D.full_at_start && g_warned, "the note cannot be written: said, and recorded all the same");
+        record_step(1, pal_on); D.state = RECORDING; record_step(1, pal_on); D.state = IDLE; record_step(1, pal_on);
+        CHECK(D.num == DJI48 && D.den == 65536, "this session still gives DJI's back");
+        g_note = note;
 
         NEW_SESSION(); record_step(1, ntsc_on); record_press(BY_QUICK_BAR, 0);
         NEW_SESSION(); D.num = DJI48; D.den = 65536; record_step(0, NULL);
@@ -394,9 +406,15 @@ int main(void)
 
         NEW_SESSION(); D.num = DJI48; record_step(1, ntsc_on); record_press(BY_QUICK_BAR, 0);
         record_step(1, ntsc_on); D.state = RECORDING; record_step(1, ntsc_on);
-        D.num = TG_RECORD_PAL_FPS_NUM + 1; D.den = 65536;      /* an O4 stream came before ours was over */
+        D.num = DJI50; D.den = 65536;   /* an O4 stream came before ours was over */
         D.state = IDLE; record_step(1, ntsc_on); record_step(1, ntsc_on);
-        CHECK(D.num == TG_RECORD_PAL_FPS_NUM + 1 && access(note, F_OK), "a rate DJI set during our recording is not overwritten");
+        CHECK(D.num == DJI50 && access(note, F_OK), "DJI's 50 set during our recording is not overwritten");
+
+        NEW_SESSION(); D.num = DJI60; record_step(1, pal_on); record_press(BY_QUICK_BAR, 0);
+        record_step(1, pal_on); D.state = RECORDING; record_step(1, pal_on);
+        D.num = DJI50; D.den = 65536;
+        D.state = IDLE; record_step(1, pal_on); record_step(1, pal_on);
+        CHECK(D.num == DJI50 && D.den == 65536 && access(note, F_OK), "nor with PAL, where ours is 50 too");
         unlink(note);
         memset(&R, 0, sizeof R); memset(&P, 0, sizeof P); F_SET(F.armed, 0);
     }
