@@ -10,10 +10,11 @@
  * The muxer puts each on a grid of the recorder's frame rate (50 a second in this measurement), by its gap to
  * the one before; at the camera's 59.94 Hz the gaps of 33.4 ms round up more often than down and the file runs 4 to 6 %
  * slow (measured). So a recording of ours with NTSC starts with the recorder set to 59.94, through the client DJI's own
- * RecordManager uses, and the worker gives its rate back once the recorder is idle again: a session that ends meanwhile
- * leaves it to O4 only when it ends during such a recording. The file and the Album are then within 0.1 % at every
+ * RecordManager uses, and the worker gives its rate back once the recorder is idle again. DJI sets its own only when the
+ * rate of the O4 stream changes, so one of ours left there makes the next O4 recordings slow or fast: what DJI had is
+ * written down meanwhile (g_note), for the session after one that ended during such a recording. The file and the Album are then within 0.1 % at every
  * second field, DJI's own file 1.3 % slow at every field (measured).
- * PAL gets a grid of 50 the same way: DJI's is 48, 50 or 60, as the last O4 stream had it. A recording whose grid is
+ * PAL gets a grid of 50 the same way: DJI's is 48, 50 or 60, by the last O4 stream. A recording whose grid is
  * not the camera's stays at every second refresh. What is left goes when a recording of ours is over: its files get one
  * frame every so many fields, as many as the time it took says (movtime.c).
  *
@@ -72,6 +73,7 @@ static struct {
     int (*get)(void *, rec_param_t *), (*set)(void *, rec_param_t *);
     uint32_t num, den, dji_num, dji_den;        /* the recorder's rate when known; DJI's as read before we changed it */
     int known, lent;                            /* lent: changed by us and not yet given back */
+    int asked;                                  /* the note of a session before this one was looked for */
     int fails, pause;                           /* the worker's */
 } P;
 
@@ -88,14 +90,49 @@ static int rate(void *rm, int set, uint32_t *num, uint32_t *den)
     return r;
 }
 
+/* DJI's rate while ours is set: "num den boot-id". The folder outlives a session, the recorder's rate not a boot */
+static const char *g_note = TG_PATH_ANALOG_DIR "/recorder.rate";
+
+static void boot_id(char *b, size_t n)
+{
+    FILE *f = fopen("/proc/sys/kernel/random/boot_id", "re");
+    if (!f || !fgets(b, (int)n, f)) snprintf(b, n, "?");
+    if (f) fclose(f);
+    b[strcspn(b, "\n")] = 0;
+}
+
+static void note_write(uint32_t num, uint32_t den)
+{
+    char boot[64];
+    FILE *f = fopen(g_note, "we");
+    if (!f) return;
+    boot_id(boot, sizeof boot);
+    fprintf(f, "%u %u %s\n", num, den, boot);
+    fclose(f);
+}
+
+static int note_read(uint32_t *num, uint32_t *den)
+{
+    char boot[64], was[64];
+    uint32_t n, d;
+    FILE *f = fopen(g_note, "re");
+    if (!f) return 0;
+    const int ok = fscanf(f, "%u %u %63s", &n, &d, was) == 3 && n && d;
+    fclose(f);
+    boot_id(boot, sizeof boot);
+    if (!ok || strcmp(was, boot)) return 0;
+    *num = n; *den = d;
+    return 1;
+}
+
 static int is_ntsc(uint32_t num, uint32_t den) { return num == TG_RECORD_NTSC_FPS_NUM && den == TG_RECORD_NTSC_FPS_DEN; }
 static int is_fps(uint32_t num, uint32_t den, uint32_t to_num, uint32_t to_den) { return den && (uint64_t)num * to_den == (uint64_t)to_num * den; }
 
 int record_rate(int start, int standard, int idle, int pending, int lent, uint32_t num, uint32_t den, uint32_t *to_num, uint32_t *to_den)
 {
     if (!den || (start ? !standard : !idle || pending || !(lent || is_ntsc(num, den)))) return 0;
-    *to_num = start && standard == RECORD_NTSC ? TG_RECORD_NTSC_FPS_NUM : TG_RECORD_PAL_FPS_NUM;
-    *to_den = start && standard == RECORD_NTSC ? TG_RECORD_NTSC_FPS_DEN : TG_RECORD_PAL_FPS_DEN;
+    *to_num = !start ? TG_RECORD_DJI_FPS_NUM : standard == RECORD_NTSC ? TG_RECORD_NTSC_FPS_NUM : TG_RECORD_PAL_FPS_NUM;
+    *to_den = !start ? TG_RECORD_DJI_FPS_DEN : standard == RECORD_NTSC ? TG_RECORD_NTSC_FPS_DEN : TG_RECORD_PAL_FPS_DEN;
     return !start || !is_fps(num, den, *to_num, *to_den);
 }
 
@@ -105,18 +142,26 @@ static int rate_known(void *rm)
     if (P.known) return 0;
     if (rate(rm, 0, &P.num, &P.den)) return -1;         /* no recorder yet: no call made */
     P.known = 1;
-    if (!P.lent && !is_ntsc(P.num, P.den) && P.den) { P.dji_num = P.num; P.dji_den = P.den; }
+    if (!P.asked) { P.asked = 1; P.lent = note_read(&P.dji_num, &P.dji_den); }
+    if (P.den && !is_ntsc(P.num, P.den) && !(P.lent && is_fps(P.num, P.den, TG_RECORD_PAL_FPS_NUM, TG_RECORD_PAL_FPS_DEN))) {
+        P.dji_num = P.num; P.dji_den = P.den;   /* none of ours: DJI set it, meanwhile too */
+        P.lent = 0;
+        unlink(g_note);
+    }
     return 0;
 }
 
-/* Under g_rate: sets the rate record_rate wants, or gives DJI's own back as read, 50 when never read; 1: a call made */
+/* Under g_rate: sets the rate record_rate wants, or gives DJI's own back as read, 60 when never read; 1: a call made */
 static int rate_change(void *rm, int start, int standard, int idle, int pending)
 {
     uint32_t n, d;
+    if (!start && P.lent && idle && !pending) P.known = 0;      /* an O4 stream may have set its own meanwhile */
     if (rate_known(rm) || !record_rate(start, standard, idle, pending, P.lent, P.num, P.den, &n, &d)) return 0;
     if (!start && P.dji_den) { n = P.dji_num; d = P.dji_den; }
+    if (start && P.dji_den) note_write(P.dji_num, P.dji_den);
     const int r = rate(rm, 1, &n, &d);
     if (!r) P.lent = start;
+    if (!P.lent) unlink(g_note);
     TG_LOG(H, r ? TG_WARN : TG_INFO, "recording: frame rate %u/%u, was %u/%u: %d", n, d, P.num, P.den, r);
     P.known = 0;                        /* read back next time */
     return 1;

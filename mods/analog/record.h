@@ -22,7 +22,7 @@ int record_wanted(int trigger, int long_press, int running);
 double record_period(double wall, unsigned frames, double field);
 
 /* The recorder's frame rate wanted: 1 and `to` when it is to change. At a start of ours (`start`), the camera's grid
- * (`standard`: RECORD_NTSC, RECORD_PAL, 0 not known: as it is); else DJI's (50 here: the caller knows better), when it is
+ * (`standard`: RECORD_NTSC, RECORD_PAL, 0 not known: as it is); else DJI's (60 here: the caller knows better), when it is
  * `lent` or a crash left NTSC's, only while the recorder is idle and no start of ours is pending */
 #define RECORD_NTSC 1
 #define RECORD_PAL 2
