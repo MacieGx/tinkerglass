@@ -3,6 +3,7 @@
  * pure noise, a transmitter restart at another phase, a radio pause and the setting switched off and on, every line
  * start lies on the camera's grid again and every line in its row. Off, the flywheel gives the old decoder. */
 #include "../view/fm_cvbs_demod.c"
+#include "../view/headband.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -181,8 +182,33 @@ static void field_edge_gaps(void) {
     steady(150, "after a gap at a field's end");
 }
 
+/* Where the decoder says the fields are: the looks at the headband's antennas (headband.h) that the radio times by it fall
+ * between the broad pulses and the picture, also 100 ms later */
+static void fields_known(void) {
+    int32_t ago = 0; float period = 0;
+    memset(&d, 0, sizeof d);
+    fm_cvbs_init(&d, (uint32_t)FS, 1);
+    fed = 0; phase = 0; n0 = 400.3; rs = 88172645463325252ull;
+    CHECK(!fm_cvbs_field(&d, &ago, &period), "a field before there is a signal");
+    run((long)(0.3 * FS), 0);
+    for (int k = 0; k < 40; k++) {
+        run(40000, 0);
+        CHECK(fm_cvbs_field(&d, &ago, &period), "no field with a clean picture");
+        const uint32_t a0 = hb_a0(64, (uint32_t)lrintf(period / 16)), a1 = hb_a1(15, (uint32_t)(fed - ago));
+        uint32_t room;
+        const uint32_t now = (uint32_t)fed + (uint32_t)(0.1 * FS) * (uint32_t)(k & 1), w = hb_wait(now, hb_at(a1, now), a0 >> 16, &room);
+        for (int end = 0; end < 2; end++) {
+            const double half = fmod(2 * ((double)now + w + (end ? room + HB_LASTS : 0) - n0) / PL, 525);     /* broad 6..12, picture from 42 */
+            CHECK(half > 12 && half < 36, "a look %s at half line %.1f", end ? "ends" : "begins", half);
+        }
+    }
+    d.flywheel = 0;
+    CHECK(!fm_cvbs_field(&d, &ago, &period), "fields known without the flywheel");
+}
+
 int main(void) {
     scenario(1);
+    fields_known();
     starts_in_noise();
     field_edge_gaps();
     scenario(0);                        /* the old decoder: runs through, its errors are not judged */

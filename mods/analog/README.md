@@ -43,7 +43,7 @@ through core.display's lease, which keeps it from the UI only while the UI shows
 | | |
 |---|---|
 | Channels | bands A, B, E, F, R and the others of the list between 5472 and 5967 MHz |
-| Antennas | all four of the goggles' antennas, combined |
+| Antennas | four of the goggles' six at a time, combined; the left and the right one each from the fold-out or the headband |
 | No signal | the noise stays visible, always: a pilot may still see something in it. DJI's message box names the channel |
 | Interference | lines torn by short bursts (Wi-Fi) are replaced by the previous field's, for two fields at most |
 | Recording | the Record button and the shortcut bar, with the goggles' own recorder: 29.97 fps (NTSC), the goggles' UI is in it. The file lasts as long as the flight: the recorder's frame rate is set to the camera's for each recording and given back after, and the frame times of a finished recording are made even |
@@ -161,6 +161,25 @@ With `cp_offload` off, or when the CP hook is unavailable or times out, the AP h
 combine all four antennas on Linux NEON ([view/mrc4.c](view/mrc4.c)).
 The 8-bit rounding is about 16 times coarser than the 16-bit samples', so the gain goes up to +35 dB instead of +20 in this mode.
 
+**The headband's antennas.** The goggles have six antennas for the radio's four receivers. The crossed pair in the middle
+has two of its own; the left and the right receiver each have a switch between a fold-out antenna and one in the headband.
+DJI's firmware picks among them for O4, on reference signals of the aircraft. For analog it names the fold-outs, so until
+now the headband's were never in use. Both switches are pins of the radio (0x5200c818, bits 0 and 1), and a switch goes over
+in about 1 us without losing a sample.
+
+With `cp_offload` the hook looks at the antenna not in use inside the vertical blanking, the left side in one field and
+the right in the next ([view/headband.h](view/headband.h)): 50 us of samples, counted only as far as they have the
+transmitter in common with another receiver, so that a noisy antenna does not pass for a good one. What decides is the
+sum of all four receivers, averaged over 8 looks (a quarter of a second; at first from the 4th on): from 5 % more on,
+the antennas change places, also in the blanking. The combining leaves its weights alone during a look and takes fresh
+ones after a change. The goggles tell the radio with each request where the fields are. With no picture for a second
+there is nothing to spoil, and the looks go on at any time. With `sync_flywheel` off, or a picture it has not locked
+onto for a second, the fold-outs are in use. Simulated with fading at 10 m/s and antennas 6 dB apart: 1.2 to 1.3 dB more
+in the weakest tenth of the time. In flight (2026-12-14, some 8 minutes) it was 0.14 dB on average: the fold-outs were
+mostly the better ones. The headband's help where a fold-out is covered, folded or badly turned. radio.log has a line
+every 10 s: the share of the looks with the headband's antenna in use (left/right), looks a second, changes, and the sum
+in dB against the same looks with the fold-outs.
+
 **The picture.** `analog_view` ([view/view.c](view/view.c) has the map of its threads) takes out the receiver's DC offset,
 demodulates, decodes line by line and scales every line as it comes in. It is shown on the video plane below the stock UI.
 A single-sample spike in the demodulated video, which is what a click of the receiver is, is replaced by the mean of its two
@@ -273,7 +292,8 @@ size; a change shows within a second.
 - Battery: the goggles' battery percentage and charging indicator are read from `dji_sys`'s blackbox log every 2 s (`--%`
   after about 14 s without a new report). DJI's own icon is hidden only while the HUD is on the screen and has a value
   (`hud_battery` in analog.status, core.display's `overlay_shown`).
-- Antennas: those in use are lit. With all four combined each has the bars of its own power; with two, both have the
+- Antennas: those in use are lit. A2 and A3 become H2 and H3 while that receiver is on its antenna in the headband, and the
+  icon lights that half of the band over the goggles instead of the fold-out antenna. With all four combined each has the bars of its own power; with two, both have the
   stronger one's, the only level known. 4/3/2/1 bars from -55/-65/-75/-85 dB.
 - Colour: how well the picture holds, from the lines whose sync came on time in the last second: green (cyan with one
   antenna) from about 80 %, amber from about 60 %, red below and on NO SIG (`video` in analog.status, where the bars are

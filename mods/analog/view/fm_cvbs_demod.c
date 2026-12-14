@@ -2359,3 +2359,11 @@ int fm_cvbs_process_i16_strided(fm_cvbs_demod_t *d, const int16_t *iq, uint32_t 
     if (stride_i16 < 2u) stride_i16 = 2u;
     return process_any(d, iq, count, stride_i16, sat16(dc_i), sat16(dc_q));
 }
+
+int fm_cvbs_field(const fm_cvbs_demod_t *d, int32_t *ago, float *period)
+{
+    if (!d->flywheel || !d->hsync_locked || !d->v_locked) return 0;
+    *ago = (int32_t)((float)(d->ph_pend_n + d->vb_len) - d->line_start + (float)d->cur_line * d->p_est);
+    *period = d->v_len * d->p_est;
+    return 1;
+}

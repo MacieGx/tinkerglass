@@ -34,6 +34,7 @@
 #include "iqlp.h"
 #include "gain.h"
 #include "gfsk.h"
+#include "headband.h"
 #include "hud.h"
 #include "later.h"
 #include "pace.h"
@@ -399,7 +400,7 @@ static unsigned g_pairs[2];             /* two-antenna frames with one antenna, 
 static double g_antp[4];                /* all four combined: each antenna's power, summed over frames */
 static float g_antnow[4];               /* the same, smoothed (70 ms), for the HUD; atomic */
 #define BLOCKS 128u
-typedef struct { uint64_t t_us; double ideal; uint32_t lost, epoch; int n, ant, gain, led; uint8_t ph[OFFSET_BLOCK]; } block_t;
+typedef struct { uint64_t t_us; double ideal; uint32_t lost, epoch, pos, run; int n, ant, gain, led; uint8_t ph[OFFSET_BLOCK]; } block_t;
 static struct {
     pthread_mutex_t mu; pthread_cond_t cv;
     block_t b[BLOCKS];
@@ -410,7 +411,8 @@ static struct {
 } C = { .mu = PTHREAD_MUTEX_INITIALIZER, .cv = PTHREAD_COND_INITIALIZER };
 
 static int g_peak[4], g_ant;            /* by antenna; the one in use */
-/* The last frame's for the HUD, in one atomic word: peak, gain + 128 at bit 16, the antennas in it at bit 24. No lock: the
+/* The last frame's for the HUD, in one atomic word: peak, gain + 128 at bit 16, the antennas in it at bit 24, the
+ * headband's in place of A2 and A3 at bit 28. No lock: the
  * HUD's thread is last in line for a core, and while it held one the radio's frames would wait for it. */
 static uint32_t g_heard;
 static int g_peak_gain[4];              /* the gain each peak was taken at (the cleaner's g_gain then) */
@@ -455,6 +457,11 @@ static int g_lowpass;                   /* settings' channel_filter, atomic: rea
 static int g_gain, g_auto = 1;
 static uint32_t g_flags;                /* the stream's, IQP_F_* */
 
+/* the frames' peak (full scale 2047) less the gain it was taken at: not an RSSI */
+static int signal_db(int peak, int gain) {
+    return (int)lrint(20 * log10((peak < 1 ? 1 : peak) / 2047.0)) - gain - 30;
+}
+
 /* A frame's four antenna powers, for radio.log and the HUD; `frames` in about 70 ms */
 static void four_heard(const float p[4], int frames) {
     pthread_mutex_lock(&C.mu);
@@ -462,6 +469,30 @@ static void four_heard(const float p[4], int frames) {
     pthread_mutex_unlock(&C.mu);
     for (int a = 0; a < 4; a++) { float f = g_antnow[a] + (p[a] - g_antnow[a]) / (float)frames; __atomic_store(&g_antnow[a], &f, __ATOMIC_RELAXED); }
     __atomic_fetch_add(&g_pairs[1], 1u, __ATOMIC_RELAXED);
+}
+
+/* The radio's looks at the headband's antennas, for radio.log: how many, how many of them found the headband's in use, the
+ * changes, and what they brought: the sum of the four receivers against the same with the fold-out antennas, in dB */
+#define WEAK_DB (-75)
+typedef struct { unsigned looks[HB_SIDES], on[HB_SIDES], changes, weak; double db, weak_db; } looks_t;
+static looks_t g_looks;                 /* under C.mu */
+/* The sum with the antenna in use over the sum with the other one, from hb_gain's 1 / 128 */
+static double headband_db(int gain) { return gain > 0 ? 10 * log10(1 - gain / 128.0) : -10 * log10(1 + gain / 128.0); }
+static void headband_heard(uint32_t run, const hb_report_t *r, int signal) {
+    static uint8_t was[HB_SIDES]; static uint32_t was_run;
+    if (run != was_run) { was_run = run; memset(was, 0, sizeof was); }
+    const int s = r->side, changed = (r->on[0] != was[0]) + (r->on[1] != was[1]);
+    const int used = was[s];            /* at the look: before any change it has led to */
+    const double db = r->looked && used ? headband_db(r->gain) : 0;
+    was[0] = r->on[0]; was[1] = r->on[1];
+    if (!r->looked && !changed) return;
+    pthread_mutex_lock(&C.mu);
+    g_looks.changes += (unsigned)changed;
+    if (r->looked) {
+        g_looks.looks[s]++; g_looks.on[s] += (unsigned)used; g_looks.db += db;
+        if (signal < WEAK_DB) { g_looks.weak++; g_looks.weak_db += db; }
+    }
+    pthread_mutex_unlock(&C.mu);
 }
 
 /* A frame is a block: waiting for more would only add delay */
@@ -473,7 +504,7 @@ static void clean(const radio_frame_t *r) {
     const uint8_t *src = r->u.bytes + sizeof r->u.h;
     block_t *b = &C.b[C.wr % BLOCKS];
     b->n = r->u.h.n; b->ant = (int)IQP_FMT_ANT(r->u.h.fmt); b->lost = lost; b->epoch = r->gain_epoch; b->ideal = skew_ideal(&g_skew);
-    b->gain = r->gain; b->led = r->led;
+    b->gain = r->gain; b->led = r->led; b->pos = r->pos; b->run = r->run;
     lost = 0;
     if ((r->u.h.fmt & IQP_FMT_MASK) == IQP_FMT_IQ44) {
         if (!iq44[0]) iqp_build_iq44_lut(iq44);
@@ -510,8 +541,26 @@ static void clean(const radio_frame_t *r) {
         float now[4];
         for (int a = 0; a < 4; a++) now[a] = (float)IQP_IQ8_MRC4_POWER(p[a]);
         four_heard(now, 128);
+        const hb_report_t hb = hb_report(p[1], p[2]);
+        headband_heard(r->run, &hb, signal_db(r->u.h.peak, r->gain));
     } else memcpy(b->ph, src, (size_t)b->n);
     block_done(b, r->t_us);
+}
+
+/* A field has ended: the radio hears where line 0 of the new one was, for its looks at the headband's antennas.
+ * `end`: the stream position after the last sample the decoder has */
+#define LOST_AFTER 60                   /* fields without a picture: nothing to spoil */
+static void fields_tell(const block_t *b, uint32_t end) {
+    if (g_file) return;
+    static int unknown;                 /* fields in a row */
+    int32_t ago = 0;
+    float period;
+    uint32_t len16 = HB_NONE;
+    if (fm_cvbs_field(&D, &ago, &period)) { len16 = (uint32_t)lrintf(period / 16.0f); unknown = 0; }
+    else if (!D.flywheel) len16 = HB_HOME;
+    else if (g_bad >= LOST_AFTER) { len16 = HB_FREE; unknown = 0; }
+    else if (++unknown >= LOST_AFTER) len16 = HB_HOME;     /* a picture, but the flywheel does not lock onto it */
+    radio_fields(b->run, end - (uint32_t)ago, len16);
 }
 
 #define PIECE 2048u                     /* samples: the scaler gets new lines this often, 2 at a time */
@@ -529,7 +578,7 @@ static void decode(const block_t *b) {
         k = n < PIECE ? n : PIECE;
         const int ends = fm_cvbs_process_phase8(&D, ph, k) > 0;
         V.sent = b->ideal - (n - k + (unsigned)D.ph_pend_n + D.vb_len - (double)D.line_start) * 1e6 / RADIO_RATE;
-        if (ends) { field_end(b->t_us); field_begin(); }
+        if (ends) { field_end(b->t_us); field_begin(); fields_tell(b, b->pos + (unsigned)b->n - (n - k)); }
         else field_grow(D.cur_line - (D.out_h == 288 ? 23 : 20));
         K.samples += k;
         camera_rate();
@@ -627,7 +676,13 @@ static uint32_t heard(const radio_frame_t *r) {
     const uint8_t *pl = r->u.bytes + sizeof *h;
     const uint32_t fmt = h->fmt & IQP_FMT_MASK;
     uint32_t ants = 1u << IQP_FMT_ANT(h->fmt);
-    if (fmt == IQP_FMT_IQ8X4 || fmt == IQP_FMT_IQ8_MRC4) ants = 15u;
+    if (fmt == IQP_FMT_IQ8_MRC4) {
+        uint32_t p[3];
+        memcpy(p, pl, sizeof p);
+        const hb_report_t hb = hb_report(p[1], p[2]);
+        ants |= (uint32_t)(hb.on[0] | hb.on[1] << 1) << 4;
+    }
+    if (fmt == IQP_FMT_IQ8X4 || fmt == IQP_FMT_IQ8_MRC4) ants |= 15u;
     else if (fmt == IQP_FMT_PH8X2 && (pl[2] & IQP_PH8X2_PAIR)) ants |= 1u << (pl[0] & 3u);
     return h->peak | (uint32_t)(hud_peak_gain(g_file != NULL, r->gain, g_gain) + 128) << 16 | ants << 24;
 }
@@ -677,11 +732,6 @@ static int still_wanted(void) {
     return !g_exit;
 }
 
-/* the frames' peak (full scale 2047) less the gain it was taken at: not an RSSI */
-static int signal_db(int peak, int gain) {
-    return (int)lrint(20 * log10((peak < 1 ? 1 : peak) / 2047.0)) - gain - 30;
-}
-
 static int g_width = PIC_W;             /* the picture's, set before the HUD starts */
 static int g_video = 1;                 /* status()'s verdict; atomic */
 
@@ -690,7 +740,8 @@ static int g_video = 1;                 /* status()'s verdict; atomic */
 static void hud_sample(hud_in_t *in) {
     static hud_lines_t lines;
     const uint32_t w = __atomic_load_n(&g_heard, __ATOMIC_RELAXED);
-    in->ants = w >> 24;
+    in->ants = w >> 24 & 15u;
+    in->headband = w >> 28 & 3u;
     for (int a = 0; a < 4; a++) __atomic_load(&g_antnow[a], &in->power[a], __ATOMIC_RELAXED);
     in->video = w ? __atomic_load_n(&g_video, __ATOMIC_RELAXED) : 0;
     in->sync = hud_lines(&lines, __atomic_load_n(&g_kept, __ATOMIC_RELAXED));
@@ -737,7 +788,7 @@ static void beside_status(char *out, size_t n, const char *name) {
  * the radio's numbers, and every break of the stream as it happens. Wall time, so that it lines up with the flight.
  * Written by later.h's thread; a line that comes while the one before is still being written is dropped. */
 static void flight_log(const char *f, ...) {
-    char path[300], line[512];
+    char path[300], line[640];
     if (!g_status) return;
     beside_status(path, sizeof path, "radio.log");
     const time_t t = time(NULL);
@@ -784,9 +835,20 @@ static void flight_report(int mhz, uint64_t t, uint64_t start) {
     double ap[4], at = 0;
     pthread_mutex_lock(&C.mu);
     for (int a = 0; a < 4; a++) { ap[a] = g_antp[a]; at += ap[a]; g_antp[a] = 0; }
+    const looks_t lk = g_looks;
+    memset(&g_looks, 0, sizeof g_looks);
     pthread_mutex_unlock(&C.mu);
-    char share[48] = "";
+    char share[160] = "";
     if (at > 0) snprintf(share, sizeof share, " | antennas %.0f/%.0f/%.0f/%.0f %%", ap[0] * 100 / at, ap[1] * 100 / at, ap[2] * 100 / at, ap[3] * 100 / at);
+    const unsigned looks = lk.looks[0] + lk.looks[1];
+    if (looks) {
+        const size_t k = strlen(share);
+        snprintf(share + k, sizeof share - k, " | headband %u/%u %%, %.0f looks/s, %u changes, %+.1f dB",
+                 lk.on[0] * 100 / (lk.looks[0] ? lk.looks[0] : 1), lk.on[1] * 100 / (lk.looks[1] ? lk.looks[1] : 1), looks / s, lk.changes,
+                 lk.db / looks * HB_SIDES);
+        const size_t w = strlen(share);
+        if (lk.weak) snprintf(share + w, sizeof share - w, " (%+.1f in %u%% under %d dB)", lk.weak_db / lk.weak * HB_SIDES, lk.weak * 100 / looks, WEAK_DB);
+    }
     single0 += one; pair0 += two;
     flight_log("t=%.0f %d MHz bw=%s fields/s=%.1f synced=%u%% noise=%.1f%% signal_db=%d gain=%d | lost: decoder %.2f%% ring %.2f%% "
                "pauses %u (%.0f ms) | gain changes %u, restarts %u | hook %.1f cycles/sample, usb %.1f | pairs %u%%%s",
